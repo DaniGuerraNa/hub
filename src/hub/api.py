@@ -2927,6 +2927,48 @@ def encargo(con: sqlite3.Connection, encargo_id: str) -> dict[str, Any] | None:
     }
 
 
+def informes_fallos() -> dict[str, Any]:
+    """Lo que enseña la Guía en «Informes de fallos» (C-0510, decisión 476):
+    si está dada de alta (y a qué servidor, sólo su nombre), el envío
+    automático, los pendientes con el texto exacto que se mandaría y los
+    enlaces de lo especial. Nunca la llave."""
+    from urllib.parse import urlsplit
+
+    from . import extensiones, informes
+
+    alta = informes.alta()
+    return {
+        "alta": {"servidor": urlsplit(alta["url"]).hostname, "desde": alta["desde"]} if alta else None,
+        "automatico": informes.automatico(),
+        "pendientes": informes.pendientes(),
+        "enviados": len(informes.enviados()),
+        "enlaces": list(extensiones.cargar().enlaces),
+    }
+
+
+def permisos_ventana(componente: str | None = None) -> dict[str, Any]:
+    """Cómo se abre la ventana de un «Preparar con Claude» (C-0522, 480): la
+    forma que eligió la última vez, si aquí se ofrece «Sin pedir permiso» y,
+    si no, por qué, y lo que queda prohibido dicho en llano.
+
+    `componente` es el de `componentes.preparar` (`navegador-lab`,
+    `actualizacion`…) o `acceso`. Sin él (aplicar kits, Ajustes) no hay una
+    carpeta que mirar: se ofrece, y la ruta abre en `manual` donde el
+    proyecto no lo admita (`permisos_ventana.NoAqui`)."""
+    from . import componentes, permisos_ventana as pv
+
+    if componente == "acceso":
+        posible, motivo = pv.posible(config.RAIZ_REPO, red=True)
+    elif componente:
+        posible, motivo = componentes.permisos(componente)
+    else:
+        posible, motivo = True, ""
+    elegida = pv.preferencia()
+    return {"preferencia": elegida if posible else pv.PEDIR, "posible": posible,
+            "motivo": motivo, "prohibido": list(pv.PROHIBIDO_EN_LLANO),
+            "sin_ofrecer_en": list(pv.SIN_OFRECER_EN)}
+
+
 def guia(con: sqlite3.Connection) -> dict[str, Any]:
     """Los primeros pasos —medidos— y el mapa de pantallas (decisión 271)."""
     from . import guia as _guia, orquestador
@@ -2971,13 +3013,16 @@ def actualizacion() -> dict[str, Any]:
 def actualizaciones() -> dict[str, Any]:
     """Lo que pinta /actualizaciones: tu versión, la actualización y lo que la
     pararía (C-0100). Mirar si hay una publicada nueva no va aquí: sale a la
-    red, y cuándo se mira lo decide quien abre la pantalla."""
+    red, y cuándo se mira lo decide quien abre la pantalla. `resolver` va en
+    falso: la ruta lo enciende cuando no se pudo lanzar desde la pantalla y se
+    ofrece «Resolver con Claude» (C-0509), que es de esa visita, no del hub."""
     from . import actualizacion as _actualizacion
     return {
         # `vers` y no `v`: base.html hace `{% set v = rail.version %}` y lo pisaría.
         "vers": _version.para_la_guia(),
         "a": actualizacion(),
         "cambios": _actualizacion.cambios_locales(),
+        "resolver": False,
     }
 
 
@@ -3158,7 +3203,7 @@ def componentes() -> dict[str, Any]:
 # ───────────────────────────── el Puente KVM ─────────────────────────────
 
 
-def puente(local: bool) -> dict[str, Any]:
+def puente(local: bool, nombre_de_fuera: str | None = None) -> dict[str, Any]:
     """Lo que pinta /puente (decisión 438): si está encendido, cómo está el
     puente y qué le falta.
 
@@ -3189,6 +3234,23 @@ def puente(local: bool) -> dict[str, Any]:
     }
     if local:
         datos["direccion"] = _p.direccion()
+    # «Ver el Mac» desde el teléfono (472): su puerto del teléfono, por el mismo
+    # nombre por el que se entró aquí, y sólo si ese nombre es uno de fuera
+    # admitido en acceso.yml (`nombre_de_fuera` lo valida quien llama). Es otra
+    # aplicación del puente, sin terminal ni control; su propia puerta vuelve a
+    # comprobar el aparato con el hub.
+    movil = estado.get("movil") or {}
+    # Apagado también: su página lo dice y lo enciende desde el teléfono
+    # (enmienda de la 472, 28-nov).
+    if nombre_de_fuera and movil.get("puerto"):
+        datos["ver_el_mac"] = f"https://{nombre_de_fuera}:{movil['puerto']}/movil"
+    datos["movil"] = movil
+    # Los avisos al teléfono que salen de él (471): cuáles están encendidos,
+    # leídos del archivo de disparadores, sin preguntarle nada al puente.
+    from .secretario import disparadores as _disp
+    datos["avisos"] = _disp.de_puente()
+    datos["avisos_por_omision"] = {k: {o: v for o, v in d.items() if o not in ("frase", "nombre")}
+                                   for k, d in _disp.PUENTE.items()}
     return datos
 
 

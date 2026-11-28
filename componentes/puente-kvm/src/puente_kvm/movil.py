@@ -1,0 +1,358 @@
+"""Ver el Mac desde el teléfono: la puerta `/movil`, en su propio puerto (decisión 472 del hub).
+
+La web del puente (`app.py`) tiene dentro una terminal con Claude Code y el
+teclado del Mac: no se publica nunca. Esto es otra cosa, en **otro puerto**
+(`PUENTE_PUERTO_MOVIL`, 8797) y con **otra aplicación**: sólo la imagen del
+Mac, lo que vio la vigilancia de Teams y, en la fase 4, el chat de sólo mirar
+(`navegar.py`). Sin terminal, sin control, sin ajustes. Es lo único del puente
+que se puede publicar en la red privada (`tailscale serve`, lo hace la persona
+con «Preparar con Claude» del hub), y la separación es estructural: lo que
+llega por ese puerto lo atiende `crear_app_movil` y nada más (`por_puerto`),
+así que una ruta nueva de la web del puente no queda publicada por descuido.
+
+Tres puertas, en este orden, en cada petición:
+
+1. **El nombre** por el que se entra tiene que ser uno de la red privada que
+   el hub admite (su `acceso.yml`), exacto: los de casa no valen aquí.
+2. **El aparato**: el mismo alta por QR del hub. Su cookie (`hub_dispositivo`)
+   llega también a este puerto, porque una cookie no distingue puertos
+   (medido con Chromium por http y por https, C-0512); el puente no sabe de
+   aparatos, así que se lo pregunta al hub por su puerta de lectura
+   (`GET /api/acceso/aparato`, sólo desde esta máquina). Una respuesta buena
+   se recuerda `RECORDAR_S`: revocar un aparato en el hub corta el teléfono
+   en esos segundos, no en la petición siguiente.
+
+3. **El interruptor** «Ver el Mac desde el teléfono»: apagado de fábrica, y
+   **es de ella**: se guarda (`PUENTE_HOME/movil.json`), sobrevive a los
+   reinicios y a las actualizaciones, y se enciende y se apaga en Ajustes del
+   puente o desde el propio teléfono (enmienda de la 472, 28-nov: el uso
+   desde el teléfono es justo para cuando está fuera, y un reinicio no puede
+   dejarla sin él). Apagado, del teléfono sólo contesta lo mínimo —la página
+   que lo dice y su botón de encender, tras comprobar el nombre y el
+   aparato—; la imagen, el estado y Claude siguen cerrados.
+
+Si el hub no contesta, no se entra: sin poder comprobar el aparato, la puerta
+se queda cerrada.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import io
+import json
+import os
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import httpx
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from fastapi.templating import Jinja2Templates
+
+AQUI = Path(__file__).parent
+plantillas = Jinja2Templates(directory=AQUI / "plantillas")
+
+PUERTO = int(os.environ.get("PUENTE_PUERTO_MOVIL", "8797"))
+#: Dónde pregunta por los aparatos: el hub de esta máquina.
+PUERTO_HUB = int(os.environ.get("PUENTE_HUB_PUERTO") or os.environ.get("HUB_PORT") or "8787")
+COOKIE = "hub_dispositivo"
+RECORDAR_S = 10.0
+ESPERA_HUB_S = 2.0
+#: El ancho de la imagen que se manda, como mucho: la del Mac.
+ANCHO_MIN, ANCHO_MAX = 320, 1920
+#: Cada cuánto se apunta en la bitácora que un aparato está mirando.
+APUNTAR_CADA_S = 30 * 60
+
+
+class Cerrada(Exception):
+    """No se entra, y por qué, dicho para quien está en el teléfono."""
+
+    def __init__(self, motivo: str, codigo: int = 403):
+        super().__init__(motivo)
+        self.motivo, self.codigo = motivo, codigo
+
+
+@dataclass
+class Estado:
+    """El interruptor, guardado en `PUENTE_HOME/movil.json`, y quién ha mirado
+    (esto sólo en memoria)."""
+
+    encendido: bool = False
+    desde: float = 0.0
+    #: Por aparato del hub (su id), su nombre y cuándo miró por última vez.
+    vistos: dict = field(default_factory=dict)
+
+    @staticmethod
+    def archivo() -> Path:
+        from . import config
+        return config.hogar() / "movil.json"
+
+    @classmethod
+    def cargar(cls) -> "Estado":
+        """Lo guardado. Sólo un `true` de verdad enciende: un archivo que falta,
+        roto o con otra cosa es apagado, y nunca lanza (se llama al arrancar)."""
+        try:
+            datos = json.loads(cls.archivo().read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return cls()
+        return cls(encendido=isinstance(datos, dict) and datos.get("encendido") is True)
+
+    def poner(self, encendido: bool) -> None:
+        """Primero al disco (`.tmp` y `replace`, atómico) y sólo después en
+        memoria: si no se puede guardar, lanza y nada cambia, para que memoria y
+        disco no digan cosas distintas tras un reinicio."""
+        ruta = self.archivo()
+        ruta.parent.mkdir(parents=True, exist_ok=True)
+        tmp = ruta.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"encendido": encendido}), encoding="utf-8")
+        tmp.replace(ruta)
+        self.encendido, self.desde = encendido, time.time()
+
+    def publico(self) -> dict:
+        return {"encendido": self.encendido, "puerto": PUERTO,
+                "vistos": [{"nombre": v["nombre"], "t": round(v["t"], 1)}
+                           for v in sorted(self.vistos.values(), key=lambda v: -v["t"])[:5]]}
+
+
+async def preguntar_al_hub(testigo: str, host: str) -> dict:
+    """La puerta de lectura del hub: si `host` es un nombre suyo de fuera y el
+    testigo, el de un aparato dado de alta. Lanza `Cerrada` si no contesta."""
+    try:
+        async with httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=ESPERA_HUB_S) as c:
+            r = await c.get(f"http://127.0.0.1:{PUERTO_HUB}/api/acceso/aparato",
+                            headers={"X-Hub-Dispositivo": testigo, "X-Hub-Host": host})
+    except httpx.HTTPError:
+        raise Cerrada("No puedo preguntarle al hub si este aparato está dado de alta: ¿está en marcha?",
+                      503) from None
+    if r.status_code != 200:
+        raise Cerrada(f"El hub no contestó como esperaba (HTTP {r.status_code}).", 503)
+    try:
+        return r.json()
+    except ValueError:
+        raise Cerrada("El hub contestó algo que no se entiende.", 503) from None
+
+
+class Puerta:
+    def __init__(self, preguntar=None):
+        self.preguntar = preguntar or preguntar_al_hub
+        self._buenas: dict[tuple[str, str], tuple[float, dict]] = {}
+
+    async def aparato(self, testigo: str | None, host: str | None) -> dict:
+        """El aparato que entra, o `Cerrada`."""
+        if not host:
+            raise Cerrada("Sin nombre no se entra.")
+        if not testigo:
+            raise Cerrada("Este aparato no está dado de alta en el hub. En la PC, pantalla Acceso del hub, "
+                          "«Generar el QR», y escanéalo con este teléfono.")
+        clave = (hashlib.sha256(testigo.encode()).hexdigest(), host.lower())
+        ahora = time.monotonic()
+        recordado = self._buenas.get(clave)
+        if recordado and ahora - recordado[0] < RECORDAR_S:
+            return recordado[1]
+        r = await self.preguntar(testigo, host)
+        if not r.get("host"):
+            raise Cerrada("Por este nombre no se entra: el teléfono tiene que llegar por la red privada, "
+                          "con el nombre que el hub tiene en Acceso.")
+        aparato = r.get("aparato")
+        if not isinstance(aparato, dict) or not aparato.get("id"):
+            self._buenas.pop(clave, None)
+            raise Cerrada("Este aparato no está dado de alta en el hub (o se quitó). En la PC, pantalla Acceso "
+                          "del hub, «Generar el QR», y escanéalo con este teléfono.")
+        self._buenas[clave] = (ahora, aparato)
+        return aparato
+
+
+def _codificar(img, ancho: int) -> bytes:
+    from PIL import Image
+
+    if img.width > ancho:
+        img = img.resize((ancho, round(img.height * ancho / img.width)), Image.BILINEAR)
+    buf = io.BytesIO()
+    img.convert("RGB").save(buf, "JPEG", quality=70)
+    return buf.getvalue()
+
+
+def crear_app_movil(principal: FastAPI, puerta: Puerta | None = None) -> FastAPI:
+    """La aplicación del puerto del teléfono. Comparte el `Puente` de la principal
+    (el único que habla con el aparato), pero no sus rutas."""
+    puerta = puerta or Puerta()
+    app = FastAPI(title="Puente KVM · teléfono", docs_url=None, redoc_url=None, openapi_url=None)
+
+    @app.middleware("http")
+    async def solo_lo_suyo(req: Request, siguiente):
+        if not req.url.path.startswith("/movil"):
+            return JSONResponse({"detail": "aquí sólo está /movil"}, status_code=404)
+        r = await siguiente(req)
+        r.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
+        r.headers["X-Frame-Options"] = "DENY"
+        r.headers["Referrer-Policy"] = "no-referrer"
+        r.headers.setdefault("Cache-Control", "no-store")
+        return r
+
+    def puente(req: Request):
+        return principal.state.puente
+
+    async def aparato_de(req: Request) -> dict:
+        """El nombre y el aparato, sin mirar el interruptor: es lo que basta
+        para ver que está apagado y encenderlo."""
+        origen, host = req.headers.get("origin"), req.headers.get("host")
+        if origen and origen not in (f"https://{host}", f"http://{host}"):
+            raise Cerrada("Origen no admitido.")
+        return await puerta.aparato(req.cookies.get(COOKIE), host)
+
+    async def entrar(req: Request) -> dict:
+        p = puente(req)
+        aparato = await aparato_de(req)
+        if not p.movil.encendido:
+            raise Cerrada("«Ver el Mac desde el teléfono» está apagado: enciéndelo en la página del teléfono "
+                          "o en Ajustes de la web del puente.")
+        visto = p.movil.vistos.get(aparato["id"])
+        if visto is None or time.time() - visto["t"] > APUNTAR_CADA_S:
+            p.bitacora.apuntar("movil", f"«{aparato.get('nombre') or 'un aparato'}» está viendo el Mac desde "
+                                        "el teléfono", quien="persona")
+        p.movil.vistos[aparato["id"]] = {"nombre": aparato.get("nombre") or "un aparato", "t": time.time()}
+        return aparato
+
+    @app.exception_handler(Cerrada)
+    async def cerrada(req: Request, e: Cerrada):
+        if req.url.path == "/movil":
+            return plantillas.TemplateResponse(req, "movil.html", {"cerrada": e.motivo, "titulo": "Puente KVM"},
+                                               status_code=e.codigo)
+        return JSONResponse({"detail": e.motivo}, status_code=e.codigo)
+
+    @app.get("/movil", response_class=HTMLResponse)
+    async def pagina(req: Request):
+        p = puente(req)
+        aparato = await aparato_de(req)
+        if not p.movil.encendido:
+            # Lo mínimo: que está apagado y su botón. Ni imagen, ni estado, ni Claude.
+            return plantillas.TemplateResponse(req, "movil.html", {"cerrada": None, "apagado": True,
+                                                                   "titulo": "Puente KVM",
+                                                                   "aparato": aparato.get("nombre")})
+        aparato = await entrar(req)
+        return plantillas.TemplateResponse(req, "movil.html", {"cerrada": None, "apagado": False,
+                                                               "titulo": "Puente KVM",
+                                                               "aparato": aparato.get("nombre")})
+
+    @app.get("/movil/estado")
+    async def estado(req: Request):
+        await entrar(req)
+        p = puente(req)
+        try:
+            disp = p.dispositivo.estado()
+        except Exception:
+            disp = {}
+        from . import vigilancia
+        return {"vigilancia": p.vigilante.publico(p.ajustes), "recientes": p.vigilante.desde(max(0, p.vigilante.n - 5)),
+                "vista": vigilancia.vista_de(disp), "ancho": disp.get("ancho"), "alto": disp.get("alto"),
+                "control": p.control.modo, "t": time.time(), "pedidos": p.pedidos.publico(),
+                "agenda": p.agenda}
+
+    @app.get("/movil/pantalla.jpg")
+    async def pantalla(req: Request, ancho: int = 1280):
+        await entrar(req)
+        p = puente(req)
+        ancho = max(ANCHO_MIN, min(int(ancho), ANCHO_MAX))
+        try:
+            img = await p.dispositivo.miniatura(ancho)
+        except Exception as e:
+            raise HTTPException(503, f"no llega la imagen del Mac: {e}") from e
+        return Response(await asyncio.to_thread(_codificar, img, ancho), media_type="image/jpeg")
+
+    # ── pedirle a Claude que mire (decisión 473 del hub) ────────────────────
+    def del_telefono(req: Request) -> None:
+        # Un POST sólo desde la propia página del teléfono: con su Origin, exacto.
+        host = req.headers.get("host")
+        if req.headers.get("origin") not in (f"https://{host}", f"http://{host}"):
+            raise Cerrada("Origen no admitido.")
+
+    @app.post("/movil/interruptor")
+    async def interruptor(req: Request):
+        """Encender o apagar «Ver el Mac desde el teléfono» desde el propio
+        teléfono (enmienda de la 472): Origin exacto y aparato dado de alta."""
+        del_telefono(req)
+        aparato = await aparato_de(req)
+        try:
+            datos = await req.json()
+        except ValueError:
+            datos = {}
+        encendido = (datos or {}).get("encendido") if isinstance(datos, dict) else None
+        if not isinstance(encendido, bool):
+            return JSONResponse({"detail": "«encendido» va como verdadero o falso"}, status_code=400)
+        p = puente(req)
+        p.movil.poner(encendido)
+        p.bitacora.apuntar("movil", f"ver el Mac desde el teléfono: {'encendido' if encendido else 'apagado'} "
+                                    f"desde «{aparato.get('nombre') or 'un aparato'}»", quien="persona")
+        return {"encendido": p.movil.encendido}
+
+    @app.post("/movil/pedir")
+    async def pedir(req: Request):
+        del_telefono(req)
+        await entrar(req)
+        p = puente(req)
+        try:
+            datos = await req.json()
+        except ValueError:
+            datos = {}
+        from .pedidos import NoAhora
+        try:
+            pedido = await p.pedidos.pedir(p, str((datos or {}).get("texto") or ""))
+        except NoAhora as e:
+            return JSONResponse({"detail": str(e)}, status_code=409)
+        return pedido.publico()
+
+    @app.post("/movil/parar")
+    async def parar(req: Request):
+        del_telefono(req)
+        await entrar(req)
+        p = puente(req)
+        return {"parado": p.pedidos.parar(p)}
+
+    @app.get("/movil/movil.js")
+    async def guion(req: Request):
+        return FileResponse(AQUI / "static" / "movil.js", media_type="text/javascript")
+
+    @app.get("/movil/app.css")
+    async def estilos(req: Request):
+        return FileResponse(AQUI / "static" / "app.css", media_type="text/css")
+
+    return app
+
+
+def por_puerto(principal, movil, puerto_movil: int = PUERTO):
+    """Una sola aplicación ASGI para el servidor: lo que llega por el puerto del
+    teléfono lo atiende `movil`; lo demás, la principal (también el arranque y
+    la parada, que son de la principal). Se decide por el socket por el que
+    entró la conexión, nunca por el `Host`, que lo pone quien llama."""
+
+    async def aplicacion(scope, receive, send):
+        if scope["type"] in ("http", "websocket") and (scope.get("server") or ("", 0))[1] == puerto_movil:
+            return await movil(scope, receive, send)
+        return await principal(scope, receive, send)
+
+    return aplicacion
+
+
+def explicar() -> str:
+    """`puente-kvm movil`: el puerto del teléfono, si contesta, y la orden exacta
+    para publicarlo en la red privada. Lo lee la sesión de «Preparar con Claude»
+    del hub; el de la web del puente se nombra para que no se publique."""
+    import socket
+
+    from . import config
+
+    try:
+        with socket.create_connection(("127.0.0.1", PUERTO), timeout=1):
+            contesta = "contesta"
+    except OSError:
+        contesta = "no contesta (¿está arrancado el puente?)"
+    return (f"Puerto del teléfono del puente (/movil, sólo mirar): {PUERTO} — {contesta}.\n"
+            "Para verlo desde el teléfono, publícalo en tu red privada, y sólo ese:\n\n"
+            f"    tailscale serve --bg --https={PUERTO} http://127.0.0.1:{PUERTO}\n\n"
+            "(desde WSL, con el de Windows: tailscale.exe serve …)\n"
+            f"🔴 El de la web del puente ({config.PUERTO}) no se publica nunca: tiene una terminal con "
+            "Claude Code y el teclado del Mac.\n"
+            "Después, en la web del puente, Ajustes → «Ver el Mac desde el teléfono» → Encender "
+            "(también se enciende desde el teléfono, y se queda así tras un reinicio).\n")

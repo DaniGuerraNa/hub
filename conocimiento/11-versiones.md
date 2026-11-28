@@ -67,11 +67,20 @@ Si algo falla, para ahí y lo dice, y la versión no se da por instalada.
 Arregla lo que diga y vuelve a correrlo: retoma desde el principio sin
 problema. Si ya bajaste el código a mano, usa `--sin-bajar`.
 
-Falla también si, después de reiniciar, el muestreo no late en un minuto o un
-servicio que reinició no sigue en marcha: el hub contestaría, pero sin
-muestreo no se guarda qué ventanas tenías. Si lo que aún no late es el
-secretario, sólo te avisa: su primer latido puede tardar un minuto, y se ve en
-[Máquina](/maquina).
+Falla también si, después de reiniciar, el muestreo no late en un minuto o no
+sigue en marcha: el hub contestaría, pero sin muestreo no se guarda qué
+ventanas tenías. **Lo opcional no la para:** si el asistente no se pone al
+día, o el canal, los encargos o el secretario no arrancan, te lo dice, lo
+apunta como informe de fallo y la versión se instala igual; un servicio
+parado se arranca luego con su botón en [Máquina](/maquina).
+
+Si algo la para, en [Actualizaciones](/actualizaciones) sale **Resolver con
+Claude**: abre una ventana con Claude en la carpeta del hub y el encargo
+escrito —actualizar, y si para, averiguar por qué y arreglarlo—, pidiéndote
+permiso para cada paso o sin pedirlo, como elijas junto al botón (ver
+«Ventanas de Claude» en `10-mas-pantallas.md`). Lo lanzas tú con Enter. Cada fallo queda además
+apuntado, sin datos tuyos, en la Guía → [Informes de
+fallos](/guia#informes-fallos).
 
 ## Volver a la versión de antes
 

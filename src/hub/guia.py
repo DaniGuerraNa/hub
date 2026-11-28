@@ -97,7 +97,8 @@ PANTALLAS: list[dict[str, Any]] = [
                    "«Instalarlo y arrancarlo». Se abre una ventana en Trabajo con Claude y el encargo "
                    "ya escrito; hay que pulsar Enter en ella para que empiece",
                    "En esa ventana, Claude trae el kit, lo instala, lo arranca y comprueba que contesta, "
-                   "y pide permiso para cada paso: hay que contestarle. Si falta algo del sistema "
+                   "pidiendo permiso para cada paso (hay que contestarle) o sin pedirlo, según se elija junto "
+                   "al botón. Si falta algo del sistema "
                    "(Python, git o Claude Code), lo dice y espera a que se instale",
                    "Cuando Claude diga que contesta, volver a Estudio y pulsar «Volver a mirar»: sale "
                    "«En marcha» y el botón «Abrir el estudio»",

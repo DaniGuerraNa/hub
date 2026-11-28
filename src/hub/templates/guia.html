@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% import "_ui.html" as ui %}
+{% import "_preparar.html" as prep %}
 {% block contenido %}
 
 <style>
@@ -53,6 +54,15 @@
   .pantalla ul { margin:0; padding-left:18px; font-size:var(--letra-2); color:var(--texto-3); }
   .pantalla li { margin:2px 0; }
   .opcionales-intro { margin:0 0 12px; max-width:70ch; }
+  .inf-intro { margin:0 0 12px; max-width:70ch; }
+  .inf-acciones { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  .inf-alta { display:grid; gap:8px; }
+  .inf-alta input { font-family:ui-monospace, Menlo, Consolas, monospace; min-width:0; }
+  .inf-alta button { justify-self:start; }
+  .inf-pendiente { display:grid; gap:8px; }
+  .inf-pendiente pre { background:var(--lienzo); border:1px solid var(--borde); border-radius:var(--r-input);
+                       padding:10px 12px; margin:6px 0 0; font-size:var(--letra-2); white-space:pre-wrap;
+                       overflow-wrap:anywhere; max-height:320px; overflow-y:auto; }
 </style>
 
 <div class="guia-cabeza">
@@ -146,6 +156,87 @@
 </div>
 {% endfor %}
 </section>
+
+{# Cómo se abren las ventanas de «Preparar con Claude» (C-0522, decisión
+   480): lo mismo que recuerda cada formulario del botón, por si se quiere
+   cambiar sin abrir ninguna. Formulario normal, por instalación. #}
+<section id="ventanas-claude" aria-labelledby="ventanas-claude-titulo">
+<h2 class="con-placa" id="ventanas-claude-titulo">{{ ui.placa('ajustes') }}<span>Ventanas de Claude</span></h2>
+<p class="tenue opcionales-intro">«Preparar con Claude», «Resolver con Claude» y «Aplicar a…» abren una ventana con
+  Claude y el encargo escrito. Elige si te pide permiso para cada orden o si trabaja sin preguntar. Lo que elijas en
+  cualquiera de esos botones se recuerda aquí, y aquí se cambia.</p>
+<div class="tarjeta">
+  <form method="post" action="/permisos-ventana" class="con-permisos">
+    <input type="hidden" name="destino" value="/guia#ventanas-claude">
+    {{ prep.permisos(permisos_ventana(), por_proyecto=true) }}
+    <button class="principal">Guardar</button>
+  </form>
+</div>
+</section>
+
+{# Los informes de fallos (C-0510, decisiones 475 y 476): lo que el hub
+   apunta solo cuando algo falla, sin datos de la persona, y que sólo sale de
+   la máquina si ella lo manda. El texto que se enseña es exactamente el que
+   se manda; el envío automático viene apagado. #}
+{% if inf is defined %}
+<section id="informes-fallos" aria-labelledby="informes-fallos-titulo">
+<h2 class="con-placa" id="informes-fallos-titulo">{{ ui.placa('ajustes') }}<span>Informes de fallos</span></h2>
+<p class="tenue inf-intro">Cuando algo falla —al actualizar, al preparar algo con Claude, en una pantalla— el hub
+  apunta qué falló y en qué paso, sin nada tuyo: ni tus carpetas, ni tus proyectos, ni el nombre de tu equipo.
+  Se queda aquí hasta que lo mandes a quien mantiene el hub, que así lo puede arreglar sin preguntarte.</p>
+<div class="tarjeta" id="informes-alta">
+  {% if inf.alta %}
+  <div class="fila">
+    <div class="pila">
+      <strong>Dada de alta: los informes van a {{ inf.alta.servidor }}</strong>
+      <span class="tenue">Envío automático: {{ 'encendido, cada diez minutos se mandan los que haya' if inf.automatico else 'apagado, sólo se manda lo que tú mandes' }}.</span>
+    </div>
+    <div class="inf-acciones">
+      <form method="post" action="/informes-fallos/automatico">
+        <input type="hidden" name="encendido" value="{{ 'no' if inf.automatico else 'si' }}">
+        <button class="principal">{{ 'Apagar el envío automático' if inf.automatico else 'Mandarlos solos' }}</button>
+      </form>
+      <form method="post" action="/informes-fallos/baja" data-confirmar-titulo="Darse de baja"
+            data-confirmar-ok="Darse de baja" data-confirmar="Se borra el código de alta de esta máquina y ya no se manda nada. Los apuntados se quedan aquí.">
+        <button>Darse de baja</button>
+      </form>
+    </div>
+  </div>
+  {% else %}
+  <form method="post" action="/informes-fallos/alta" class="inf-alta">
+    <label for="informes-codigo">Código de alta</label>
+    <span class="tenue">Te lo da quien mantiene el hub. Sin él no se manda nada a ninguna parte.</span>
+    <input type="text" id="informes-codigo" name="codigo" placeholder="hubinf1.…" autocomplete="off" required>
+    <button class="cta">Darse de alta</button>
+  </form>
+  {% endif %}
+</div>
+{% for p in inf.pendientes %}
+<div class="tarjeta inf-pendiente" id="informe-{{ p.id }}">
+  <div class="pila">
+    <strong>{{ p.resumen }}</strong>
+    <span class="tenue">{{ ui.cuando(p.fecha, forma='ambos') }}</span>
+  </div>
+  <details><summary>Lo que se manda, tal cual</summary><pre>{{ p.texto }}</pre></details>
+  <div class="inf-acciones">
+    {% if inf.alta %}
+    <form method="post" action="/informes-fallos/enviar">
+      <input type="hidden" name="id" value="{{ p.id }}"><input type="hidden" name="visto" value="{{ p.visto }}">
+      <button class="aceptar">Reportar</button>
+    </form>
+    {% endif %}
+    <form method="post" action="/informes-fallos/descartar">
+      <input type="hidden" name="id" value="{{ p.id }}"><button>Descartar</button>
+    </form>
+  </div>
+</div>
+{% else %}
+<p class="tenue inf-intro">No hay ninguno apuntado{% if inf.enviados %}; mandados, {{ inf.enviados }}{% endif %}.</p>
+{% endfor %}
+<p class="tenue inf-intro">¿Algo que contar con tus palabras? <a href="/incidencia">Contar un fallo o una idea</a>.
+  {% for texto, ruta in inf.enlaces %}<a href="{{ ruta }}">{{ texto }}</a>.{% endfor %}</p>
+</section>
+{% endif %}
 
 {% if interfaz is defined and interfaz.disponible %}{# El interruptor de la
    interfaz nueva (C-0169): por aparato, una cookie y nada más (`POST

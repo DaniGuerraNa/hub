@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Mac del trabajo · Puente KVM</title>
+<link rel="stylesheet" href="/movil/app.css?v=17">
+<style>
+  /* El teléfono (decisión 472 del hub): sólo mirar. Una columna, la imagen
+     del Mac a lo ancho y lo nuevo de Teams debajo. Con los tokens de app.css. */
+  body { padding: 0; }
+  .movil { max-width: 720px; margin: 0 auto; padding: 14px 16px 28px; display: grid; gap: 12px; }
+  .movil-cabeza { display: flex; gap: 8px 12px; align-items: center; flex-wrap: wrap; }
+  .movil-cabeza h1 { margin: 0; flex: 1 1 auto; }
+  .movil-pantalla { background: var(--superficie); border: 1px solid var(--borde); border-radius: var(--r-tarjeta);
+                    overflow: auto; line-height: 0; max-height: 72vh; -webkit-overflow-scrolling: touch; }
+  .movil-pantalla img { width: 100%; height: auto; display: block; }
+  .movil-pantalla.cerca img { width: 220%; max-width: none; }
+  .movil-pantalla .sin { line-height: 1.5; padding: 28px 16px; color: var(--texto-3); }
+  .movil-novedades { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+  .movil-novedades > li { color: var(--texto-2); }
+  .movil-nota { color: var(--texto-3); margin: 0; }
+  .movil-cerrada { margin-top: 24px; }
+  .movil-pedir { display: grid; gap: 8px; }
+  .movil-pedir textarea { width: 100%; font: inherit; color: var(--texto); background: var(--lienzo);
+                          border: 1px solid var(--borde); border-radius: var(--r-input); padding: 10px; resize: vertical; }
+  .movil-respuestas { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 10px; }
+  .movil-respuestas > li { border-top: 1px solid var(--borde); padding-top: 8px; }
+  .movil-respuestas .pregunta { color: var(--texto-3); margin: 0 0 4px; }
+  .movil-respuestas .respuesta { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<main class="movil">
+{% if cerrada %}
+  <section class="tarjeta movil-cerrada" id="cerrada">
+    <h1>Puente KVM</h1>
+    <p>{{ cerrada }}</p>
+  </section>
+{% elif apagado %}
+  <section class="tarjeta movil-cerrada" id="apagado">
+    <h1>Mac del trabajo</h1>
+    <p>«Ver el Mac desde el teléfono» está apagado: no se ve la pantalla ni se le puede pedir nada a Claude.</p>
+    <div class="fila">
+      <button type="button" class="cta" id="movil-encender">Encender</button>
+      <span class="movil-nota" id="movil-interruptor-estado" role="status"></span>
+    </div>
+    {% if aparato %}<p class="movil-nota">{{ aparato }}</p>{% endif %}
+  </section>
+{% else %}
+  <header class="movil-cabeza">
+    <h1>Mac del trabajo</h1>
+    <span class="placa" id="movil-vista">…</span>
+  </header>
+  <div class="movil-pantalla" id="movil-pantalla">
+    <img id="movil-imagen" alt="La pantalla del Mac" hidden>
+    <p class="sin" id="movil-sin">Cargando la pantalla del Mac…</p>
+  </div>
+  <div class="fila">
+    <button type="button" id="movil-cerca">Acercar</button>
+    <span class="movil-nota" id="movil-hora"></span>
+  </div>
+  <section class="tarjeta" aria-labelledby="movil-claude">
+    <h2 id="movil-claude">Pedirle a Claude que mire</h2>
+    <form id="movil-pedir" class="movil-pedir">
+      <textarea id="movil-texto" rows="2" maxlength="500" placeholder="Entra a Teams y mira si tengo algo · Léeme la agenda de hoy"></textarea>
+      <div class="fila">
+        <button type="submit" class="cta" id="movil-enviar">Pedir</button>
+        <button type="button" id="movil-parar" hidden>Parar</button>
+        <span class="movil-nota" id="movil-pedido-estado" role="status"></span>
+      </div>
+    </form>
+    <ul class="movil-respuestas" id="movil-respuestas"></ul>
+    <p class="movil-nota">Claude sólo navega: mira, cambia de vista y desplaza. No escribe, no envía, no contesta
+      ni se une a nada.</p>
+  </section>
+  <section class="tarjeta" aria-labelledby="movil-teams">
+    <h2 id="movil-teams">Lo nuevo en Teams</h2>
+    <ul class="movil-novedades" id="movil-novedades"><li>Nada desde que arrancó el puente.</li></ul>
+  </section>
+  <p class="movil-nota">Desde aquí no se toca el Mac: lo mira Claude, sin escribir nada{% if aparato %} · {{ aparato }}{% endif %}.</p>
+  <div class="fila">
+    <button type="button" id="movil-apagar">Apagar «Ver el Mac desde el teléfono»</button>
+    <span class="movil-nota" id="movil-interruptor-estado" role="status"></span>
+  </div>
+{% endif %}
+</main>
+{% if not cerrada %}<script src="/movil/movil.js?v=3"></script>{% endif %}
+</body>
+</html>

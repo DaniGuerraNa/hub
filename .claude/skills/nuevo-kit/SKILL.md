@@ -128,6 +128,14 @@ qué deja. El procedimiento está en `producto/conocimiento/08-sala-limpia.md`.
 
 ## 6. Publica y da de alta
 
+Antes de etiquetar, que sus guiones funcionen en la máquina de otro —zsh, un
+`sh` que es `dash`, sin `shellcheck`— (decisión 478). Si dice algo que
+arreglar, se arregla antes del tag:
+
+```bash
+uv run --project <carpeta del hub> python -m hub.guiones revisar "$DESTINO"
+```
+
 ```bash
 git -C "$DESTINO" add -A
 git -C "$DESTINO" commit -m "Kit $ID 0.1"

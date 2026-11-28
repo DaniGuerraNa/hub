@@ -86,6 +86,17 @@ bash scripts/arrancar.sh             # Ctrl+C lo para
 siquiera «un momento». Dentro hay una terminal con Claude Code: quien llegue a
 esa web tiene una shell en este equipo y el teclado del Mac.
 
+Lo único que se puede publicar, y sólo en tu red privada, es **el puerto del
+teléfono** (8797, `PUENTE_PUERTO_MOVIL`): otra aplicación, sólo para mirar la
+pantalla del Mac y lo nuevo de Teams, sin terminal ni control, y que sólo deja
+entrar a un teléfono dado de alta en el Acceso del hub. Lo publica «Preparar
+con Claude» de la pantalla Puente KVM del hub, en «Ver el Mac desde el
+teléfono» (`uv run --frozen puente-kvm movil` dice el puerto y la orden). Se
+enciende en Ajustes → «Ver el Mac desde el teléfono» o desde el propio
+teléfono dado de alta, y se queda como lo dejes, también tras un reinicio o
+una actualización (se guarda en `PUENTE_HOME/movil.json`). Apagado, el
+teléfono sólo ve que está apagado y el botón de encender.
+
 ## 5. Comprobar que quedó funcionando
 
 1. `uv run --frozen puente-kvm comprobar --sin-entrar` (desde la carpeta del

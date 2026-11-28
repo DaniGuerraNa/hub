@@ -35,17 +35,42 @@ paso() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 bien() { printf '  ✓ %s\n' "$*"; }
 mal()  { printf '  ✗ %s\n' "$*" >&2; }
 
+# 🔴 Un informe de cada fallo (C-0510, decisión 475), como en actualizar.sh:
+# el paso, la orden que falló (sólo su nombre y opciones conocidas) y, si se
+# sabe, por qué. Sin rutas ni nombres. Se queda en esta máquina: se ve, y se
+# manda si se quiere, desde el hub (Guía → Informes de fallos). Funciona aunque
+# `uv` no esté aún, con el python3 del sistema, y si no puede no hace nada.
+PASO_FALLO=""; CAUSA_FALLO=""; ORDEN_FALLO=""
+fase() { PASO_FALLO=$1; CAUSA_FALLO=""; ORDEN_FALLO=""; }
+con_tope() { if command -v timeout >/dev/null 2>&1; then timeout 30 "$@"; else "$@"; fi; }
+informar_fallo() {
+  local salida
+  salida=$(HUB_HOME="$HUB_HOME" con_tope bash "$RAIZ/scripts/informe.sh" apuntar --clase instalar \
+             --paso "$PASO_FALLO" ${CAUSA_FALLO:+--causa "$CAUSA_FALLO"} --orden "$ORDEN_FALLO" --codigo "$1" 2>/dev/null) || return 0
+  case "$salida" in
+    apuntado*) printf '  · Apuntado un informe de este fallo, sin datos tuyos. Cuando el hub arranque lo ves, y lo mandas si quieres, en Guía → Informes de fallos.\n' >&2 ;;
+  esac
+}
+trap '[ -n "$ORDEN_FALLO" ] || ORDEN_FALLO=$BASH_COMMAND' ERR
+# 130 y 143 son Ctrl+C y una parada pedida: lo paró alguien, no es un fallo.
+trap 'rc=$?; if [ "$rc" -ne 0 ] && [ "$rc" -ne 130 ] && [ "$rc" -ne 143 ] && [ -n "$PASO_FALLO" ]; then informar_fallo "$rc"; fi; exit $rc' EXIT
+
 paso "1/5 · Entorno"
+fase entorno
 if ! bash "$RAIZ/scripts/doctor.sh"; then
+  CAUSA_FALLO=falta_programa; ORDEN_FALLO="bash doctor.sh"
   mal "falta algo imprescindible; no sigo"
   exit 1
 fi
 
 paso "2/5 · Dependencias"
+fase dependencias
+ORDEN_FALLO="uv sync --quiet"
 (cd "$RAIZ" && uv sync --quiet)
 bien "entorno de Python listo"
 
 paso "3/5 · Datos"
+fase datos
 mkdir -p "$HUB_HOME"
 bien "$HUB_HOME"
 if [ -f "$HUB_HOME/projects.yml" ]; then
@@ -56,6 +81,7 @@ else
 fi
 
 paso "4/5 · Servicios"
+fase servicios
 # Sin systemd de usuario no hay servicios que instalar: se cae al arranque a
 # mano en vez de fallar. Es lo que le pasa a un contenedor, a un Linux sin
 # systemd de usuario, y a WSL antes de activarlo.
@@ -71,6 +97,7 @@ if [ "$CON_SERVICIOS" -eq 0 ]; then
   printf '      cd %s && HUB_HOME=%s HUB_PORT=%s bash scripts/arrancar.sh\n' \
          "$RAIZ" "$HUB_HOME" "$HUB_PORT"
   (cd "$RAIZ" && HUB_HOME="$HUB_HOME" uv run --quiet python -m hub.version registrar)
+  PASO_FALLO=""
   printf '\nListo. Datos en %s\n' "$HUB_HOME"
   exit 0
 fi
@@ -107,6 +134,7 @@ systemctl --user daemon-reload
 # contestaba en la comprobación era el otro programa (visto el 14-oct).
 systemctl --user stop hub-web >/dev/null 2>&1 || true
 if (exec 3<>"/dev/tcp/$HUB_HOST/$HUB_PORT") 2>/dev/null; then
+  PASO_FALLO=puerto; CAUSA_FALLO=puerto_ocupado; ORDEN_FALLO=""
   mal "el puerto $HUB_PORT ya lo usa otro programa: el hub no podría arrancar"
   printf '    usa otro:  HUB_PORT=8788 bash scripts/instalar.sh
 ' >&2
@@ -130,6 +158,7 @@ bien "hub-encargos instalado y PARADO: arráncalo cuando configures encargos.yml
 bien "hub-secretario instalado y PARADO: enciéndelo cuando quieras usarlo, con «Encenderlo» en su pantalla del hub"
 
 paso "5/5 · Comprobación"
+fase comprobacion
 # Arrancar no es funcionar: se espera a que conteste de verdad. Dar por bueno un
 # `systemctl start` que devuelve 0 es la misma trampa que dar por enviado un
 # mensaje que sigue en pantalla.
@@ -140,6 +169,7 @@ for _ in $(seq 1 20); do
   sleep 0.5
 done
 if [ "${codigo:-}" != "200" ]; then
+  CAUSA_FALLO=no_contesta
   mal "el hub no contesta en $url (código ${codigo:-sin respuesta})"
   printf '    journalctl --user -u hub-web -n 40 --no-pager\n' >&2
   exit 1
@@ -166,7 +196,9 @@ fi
 bien "las pantallas responden"
 # La versión instalada, apuntada al TERMINAR (decisión 286): es lo que
 # `actualizar.sh` usa para saber qué pasos de versión le tocan a esta máquina.
+fase registrar
 (cd "$RAIZ" && HUB_HOME="$HUB_HOME" uv run --quiet python -m hub.version registrar)
+PASO_FALLO=""
 
 cat <<FIN
 

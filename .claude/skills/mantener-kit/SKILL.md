@@ -45,7 +45,10 @@ deliberado, se **declara con su motivo**; si no, se propaga.
 2. Sube la versión: `minor` si añade o corrige, `major` si rompe.
 3. Escribe el `CHANGELOG` con **qué cambió, cuándo y quién lo decidió**. Lo
    tercero es lo que permite reevaluarlo después.
-4. `git tag vX.Y`. **Un tag publicado no se mueve**: si hay que corregirlo, se
+4. Antes del tag, `uv run --project <carpeta del hub> python -m hub.guiones revisar <carpeta del kit>`:
+   que sus guiones funcionen en zsh, en un `sh` que es `dash` y sin
+   `shellcheck` (decisión 478). Lo que diga que arreglar, antes del tag.
+   `git tag vX.Y`. **Un tag publicado no se mueve**: si hay que corregirlo, se
    publica el siguiente. Reescribir un tag hace que toda la deriva medida contra
    él pase a mentir sin avisar.
 5. Aplica a cada consumidor con la skill `aplicar-kit`, **uno por uno**. Nunca

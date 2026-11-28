@@ -18,6 +18,25 @@ puente, y casi ninguna cambia el código.
 - Lo versionado no nombra a nadie: ni nombres, ni correos, ni rutas de la
   carpeta personal de nadie.
 - Español en el código, comentarios que explican el porqué.
+- 🔴 **Lo del teléfono va en `movil.py` y en nada más.** El servidor escucha
+  en dos puertos de `127.0.0.1`: la web (8794), que no se publica nunca, y el
+  del teléfono (8797), que la persona publica en su red privada.
+  `movil.por_puerto` decide por el socket, no por el `Host`, y por el del
+  teléfono sólo se llega a `crear_app_movil`: mirar, y pedirle a Claude que
+  mire (`pedidos.py`), cada petición con su interruptor, el nombre y el
+  aparato que confirma el hub (`/api/acceso/aparato`), y los POST con el
+  Origin exacto. Una ruta nueva para el teléfono se añade ahí, y nunca una
+  que teclee, haga clic, cambie ajustes o abra la terminal.
+- 🔴 **Lo que pide el teléfono va con el alcance «sólo navegar»**
+  (`navegar.py`), y se impone en `Motor._pulsar` y `Motor.clic`: si añades
+  otro camino al teclado o al ratón para Claude, pasa por esos dos o
+  comprueba `control.alcance`. La lista de teclas y el clic sólo en el icono
+  de Teams no se amplían con una tecla que escriba, envíe o confirme (Enter,
+  espacio, letras, Tab).
+- La vigilancia de Teams (`vigilancia.py`) no guarda imágenes: sólo la huella
+  reducida de la zona del icono en `ajustes.json`. Nunca escribas fotogramas
+  ni recortes a disco. El lector de nombres (`ocr.py`) recibe el recorte por
+  la entrada estándar y sólo devuelve un nombre de la lista de la persona.
 
 - **Las mediciones de uso (`mediciones.py`) son una lista cerrada.** Nunca
   añadas a `mediciones.ESQUEMA` una clave de texto libre (un nombre, una ruta,

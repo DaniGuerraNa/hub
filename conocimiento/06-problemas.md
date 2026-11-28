@@ -143,6 +143,33 @@ semanas (`hub-AAAAMMDD.db`): copia la que quieras como `hub.db`, con los
 servicios parados. `projects.yml`, el intercambio, las tareas del orquestador
 y sus permisos viven en archivos aparte y no se tocan.
 
+## Informes de fallos
+
+Cuando algo falla, el hub lo apunta solo: al instalar o actualizar (en qué
+paso y qué orden), al preparar algo con «Preparar con Claude» (Claude dice al
+acabar cómo fue, y si tuvo que rodear algo), en una pantalla que no pudo
+terminar, un servicio que está parado o un kit que no se pudo traer. Un mismo
+fallo no se apunta otra vez en seis horas.
+
+Lo ves en la [Guía](/guia#informes-fallos), en **Informes de fallos**. Cada
+uno enseña, en «Lo que se manda, tal cual», el texto exacto que saldría: qué
+falló, en qué paso, la versión del hub, el sistema (distribución y núcleo), tu
+shell, si hay systemd y un número al azar de esta instalación (sirve para
+contar en cuántas pasa un fallo; no sale de nada tuyo). **Nunca** rutas, tu usuario, el nombre del equipo, tus
+proyectos ni lo que dijo la orden que falló: el hub lo arma desde una lista
+cerrada de campos, sin texto libre.
+
+- **Nada sale sin alta.** Pega el código que te dé quien mantiene el hub y
+  pulsa «Darse de alta». La llave del código se guarda fuera de los datos del
+  hub (`~/.secretos/hub-informes.env`, sólo legible por ti).
+- **«Reportar»** manda ese informe, exactamente como lo ves. **«Descartar»**
+  lo borra sin mandarlo.
+- **«Mandarlos solos»** enciende el envío automático: cada diez minutos se
+  mandan los que haya. Viene apagado, y se apaga en el mismo sitio.
+- **«Darse de baja»** borra el código de esta máquina; lo apuntado se queda.
+
+Si prefieres contarlo con tus palabras, lo de abajo.
+
 ## Contárselo a quien mantiene el hub
 
 Si algo falla y no lo arregla nada de lo de arriba, o echas algo en falta,

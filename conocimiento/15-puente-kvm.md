@@ -105,7 +105,8 @@ tengas prohibido o te pregunta. Si tus ajustes dicen cómo autenticarse
 
 «Preparar con Claude» abre en `/trabajo` una ventana en su carpeta con `claude`
 y el encargo **escrito y sin lanzar**: pulsa Enter ahí. Esa sesión sigue el
-`INSTALAR.md` del puente y pide permiso antes de cada orden. A mano, en
+`INSTALAR.md` del puente, pidiendo permiso antes de cada orden o sin pedirlo,
+como elijas junto al botón (el del teléfono del puente, siempre pidiéndolo). A mano, en
 `componentes/puente-kvm` (siempre con `uv run --frozen`, y sin `git pull` ahí:
 el puente se actualiza con el hub):
 
@@ -243,6 +244,67 @@ empiezan, porque graba a otras personas.
   `componentes/puente-kvm`: `bash scripts/servicio.sh quitar`. Se quedan sus
   datos (`~/.local/share/puente-kvm`, con las reuniones grabadas), la contraseña y la carpeta de trabajo
   (`~/puente-trabajo`, con lo leído del Mac): bórralos a mano si quieres.
+
+## Teams en el teléfono: avisos y ver el Mac
+
+Para cuando no estás delante del Mac. Lo que ve el puente es tu pantalla de
+trabajo: **no se guarda ninguna imagen**, y del Mac sólo sale de tu PC el
+aviso a tu teléfono, sin lo que te escribieron.
+
+- **Avisos de Teams.** El puente mira, sin tocar el Mac, dos sitios de su
+  pantalla: el icono de Teams en el Dock (el globo rojo de «tienes algo») y
+  la franja donde salen los avisos, arriba. Se marcan una vez en la web del
+  puente, Ajustes → «Avisos de Teams en tu teléfono»: «Marcar el icono de
+  Teams» y arrastrar sobre él, «Marcar la franja de avisos» y arrastrar,
+  «Así se ve sin nada nuevo» con Teams sin globo, y encender. Después, en el
+  hub, pantalla Puente KVM → «Avisos al teléfono», encender «Algo nuevo en
+  Teams». Te lo manda el secretario, como sus recordatorios, y lo que llega
+  seguido sale junto (uno cada 5 min, se cambia ahí mismo). Mientras Claude o
+  tú usáis el Mac desde el puente no cuenta nada: lo que cambia entonces lo
+  habéis cambiado vosotros. No distingue un globo de «1» de uno de «2»: avisa
+  cuando aparece.
+- **De ciertas personas.** En la web del puente, Ajustes → «De ciertas
+  personas»: escribe los nombres (uno por línea, como salen en Teams), pulsa
+  «Instalar el lector» una vez (unos 500 MB, tarda unos minutos) y «Guardar
+  la lista». El aviso dice «Algo nuevo en Teams de Ana Pérez»; con «Avisarme
+  sólo de estas personas», los demás no avisan (el globo del icono tampoco,
+  que no dice de quién). El nombre se busca en la línea de quién escribe, no
+  en el mensaje.
+- **«No puedo ver tu Mac».** En el mismo sitio del hub: si el puente no ve la
+  pantalla (Mac en reposo, sin imagen, el puente caído) durante unos minutos,
+  te avisa una vez por corte, en el horario que elijas.
+- **Ver el Mac desde el teléfono.** Desde un teléfono dado de alta en
+  Acceso, en la pantalla Puente KVM del hub, «Ver el Mac»: la pantalla del
+  Mac, que se renueva cada 2 s (con «Acercar» para leer), y lo nuevo de
+  Teams. Desde allí no se escribe nada en el Mac, ni se llega a la web del
+  puente ni a la terminal de Claude. La primera vez, en la PC, en esa misma
+  pantalla, «Ver el Mac desde el teléfono» → «Preparar con Claude»: publica
+  en tu red privada sólo el puerto del teléfono del puente (8797), nunca su
+  web. **Viene apagado**: se enciende desde el propio teléfono («Ver el
+  Mac» → «Encender») o en la web del puente, Ajustes → «Ver el Mac desde el
+  teléfono», y se queda como lo dejes, también si el puente se reinicia o se
+  actualiza. Abajo de la página del teléfono está «Apagar». Apagado, el
+  teléfono sólo ve que está apagado y el botón. Si dice «no está dado de
+  alta», dale de alta en Acceso; si dice que no puede preguntarle al hub, el
+  hub de la PC no contesta.
+- **Pedirle a Claude que mire.** En «Ver el Mac», escribe por ejemplo «entra a
+  Teams y mira si tengo algo» o «léeme la agenda de hoy» y «Pedir»: Claude
+  mira y te contesta ahí mismo (un par de minutos). **Sólo navega**: cambia
+  de vista en Teams (Actividad, Chat, Calendario), desplaza y hace clic en el
+  icono de Teams del Dock (el que marcaste para los avisos; sin marcarlo, no
+  puede traer Teams al frente). No escribe, no pulsa Enter y no hace clic en
+  nada más, así que no puede contestar, enviar ni unirse a una reunión: si se
+  lo pides, te dirá que desde el teléfono no se puede. Si alguien está usando
+  el Mac por el puente, espera. «Parar» lo corta y devuelve el Mac.
+- **Avisos antes de cada reunión.** Cuando Claude lee la agenda (porque se
+  lo pides, o solo por la mañana si en la web del puente, Ajustes → «La
+  agenda de la mañana», pones una hora), apunta las reuniones de hoy. En el
+  hub, Puente KVM → «Avisos al teléfono», enciende «Antes de cada reunión de
+  Teams»: el secretario te avisa unos minutos antes de cada una, con su
+  título. La de la mañana sólo se lee si la pantalla lleva un par de minutos
+  quieta (si estás trabajando en el Mac, lo intenta más tarde, hasta dos
+  horas después) y necesita la vigilancia encendida. Una reunión añadida a
+  última hora te llega igual por el aviso de Teams («empieza en 15 min»).
 
 ## Si algo no va
 

@@ -21,6 +21,15 @@
   .puente-abrir { display:flex; gap:10px 14px; align-items:center; flex-wrap:wrap;
                   margin-top:16px; padding-top:14px; border-top:1px solid var(--borde); }
   .puente-abrir p { margin:0; color:var(--texto-3); font-size:var(--letra-3); max-width:64ch; }
+  .puente-abrir-primero { margin-top:0; padding-top:0; border-top:0; }
+  .puente-nota { margin:0 0 6px; font-size:var(--letra-3); max-width:72ch; }
+  .puente-aviso { display:flex; gap:10px 14px; align-items:center; justify-content:space-between; flex-wrap:wrap;
+                  padding:12px 0; border-top:1px solid var(--borde); }
+  .puente-aviso > .pila { flex:1 1 280px; min-width:0; }
+  .puente-aviso > .pila > span:not(.placa) { font-size:var(--letra-3); }
+  .puente-aviso .en-linea { display:inline-flex; gap:4px; align-items:center; }
+  .puente-aviso input[type=number] { width:4.5em; }
+  .puente-aviso input[type=text] { width:8.5em; }
   @media (max-width: 520px) {
     .puente-datos { grid-template-columns:minmax(0, 1fr); gap:0; }
     .puente-datos dd { margin-bottom:8px; }
@@ -77,6 +86,76 @@
         Desde este aparato ves cómo está.</p>
       {% endif %}
     </div>
+  </section>
+
+  {# «Ver el Mac» desde el teléfono (decisión 472): otra aplicación del
+     puente, en su propio puerto, sin terminal ni teclado; su puerta comprueba el
+     aparato con el hub. El enlace sólo sale entrando por un nombre de fuera
+     de acceso.yml y con su interruptor encendido en el puente. #}
+  {% if e.vivo %}
+  <section class="tarjeta{{ ' prep' if p.local and not p.ver_el_mac }}" id="ver-el-mac" aria-labelledby="puente-ver">
+    <h2 id="puente-ver">Ver el Mac desde el teléfono</h2>
+    {% if p.ver_el_mac %}
+    <div class="puente-abrir puente-abrir-primero">
+      <a class="boton cta" href="{{ p.ver_el_mac }}">Ver el Mac</a>
+      <p>La pantalla del Mac y lo nuevo de Teams, y pedirle a Claude que mire: desde allí no se escribe nada en el Mac.
+        {% if not p.movil.encendido %}Ahora está apagado: se enciende allí mismo.{% endif %}</p>
+    </div>
+    {% elif p.local %}
+    {{ prep.cabeza('Desde tu teléfono, en esta pantalla, «Ver el Mac»: la pantalla del Mac, lo nuevo de Teams y pedirle a Claude que mire (sólo navega, no escribe nada en el Mac). Hace falta, una vez, publicar en tu red privada el puerto del teléfono del puente (no su web, que tiene la terminal de Claude): «Preparar con Claude» lo hace contigo. «Ver el Mac desde el teléfono» se enciende y se apaga en los Ajustes del puente o desde el propio teléfono, y se queda así aunque el puente se reinicie: ahora está ' ~ ('encendido' if p.movil.encendido else 'apagado') ~ '.',
+                   'puente-kvm-movil', 'Ayúdame a ver el Mac del puente desde el teléfono.', rail.hay_asistente) }}
+    {% else %}
+    <p class="tenue puente-nota">{% if p.movil.puerto is defined %}Se ve desde un teléfono dado de alta que entra por tu red
+      privada: allí sale «Ver el Mac».{% else %}Este puente aún no sabe enseñar el Mac en el teléfono: hay que
+      actualizarlo.{% endif %}</p>
+    {% endif %}
+  </section>
+  {% endif %}
+
+  {# Los avisos al teléfono que salen del puente (decisión 471): dos
+     disparadores del secretario, que es quien los manda por Web Push. Lo
+     que mira el puente se marca en su web (Ajustes); aquí sólo se elige
+     si llega al teléfono. Formulario normal, sin JavaScript. #}
+  <section class="tarjeta" id="avisos" aria-labelledby="puente-avisos">
+    <h2 id="puente-avisos">Avisos al teléfono</h2>
+    <p class="tenue puente-nota">Te los manda el secretario, como sus recordatorios. Nunca llevan lo que te escribieron:
+      sólo que hay algo nuevo y, si en el puente elegiste a ciertas personas, de quién. Lo que mira el puente
+      (el icono de Teams y la franja de los avisos) se marca en su web, en Ajustes → «Avisos de Teams en tu teléfono».</p>
+    {% set a = p.avisos %}{% set d = p.avisos_por_omision %}
+    <form method="post" action="/puente/avisos" class="puente-aviso">
+      <input type="hidden" name="clase" value="teams">
+      <div class="pila">
+        <strong>Algo nuevo en Teams: {{ 'encendido' if a.teams else 'apagado' }}</strong>
+        <span class="tenue">Cuando aparece el globo en su icono o un aviso de Teams en la pantalla del Mac.
+          Lo que llegue seguido sale junto, como mucho uno cada
+          <label class="en-linea"><input type="number" name="pausa" min="1" max="1440" value="{{ (a.teams or d.teams).pausa }}"> min</label>.</span>
+      </div>
+      <div class="fila">{% if a.teams %}<button class="boton sutil" name="encendido" value="si">Guardar</button>
+        <button class="boton" name="encendido" value="no">Apagar</button>{% else %}<button class="boton" name="encendido" value="si">Encender</button>{% endif %}</div>
+    </form>
+    <form method="post" action="/puente/avisos" class="puente-aviso">
+      <input type="hidden" name="clase" value="sin_ver">
+      <div class="pila">
+        <strong>No puedo ver tu Mac: {{ 'encendido' if a.sin_ver else 'apagado' }}</strong>
+        <span class="tenue">Si el puente no ve la pantalla del Mac (en reposo, sin imagen, el puente caído) durante
+          <label class="en-linea"><input type="number" name="minutos" min="1" max="1440" value="{{ (a.sin_ver or d.sin_ver).minutos }}"> min</label>,
+          una vez por corte, de lunes a viernes entre
+          <label class="en-linea"><input type="text" name="horas" inputmode="numeric" size="11" value="{{ (a.sin_ver or d.sin_ver).horas }}"></label>.</span>
+      </div>
+      <div class="fila">{% if a.sin_ver %}<button class="boton sutil" name="encendido" value="si">Guardar</button>
+        <button class="boton" name="encendido" value="no">Apagar</button>{% else %}<button class="boton" name="encendido" value="si">Encender</button>{% endif %}</div>
+    </form>
+    <form method="post" action="/puente/avisos" class="puente-aviso">
+      <input type="hidden" name="clase" value="reuniones">
+      <div class="pila">
+        <strong>Antes de cada reunión de Teams: {{ 'encendido' if a.reuniones else 'apagado' }}</strong>
+        <span class="tenue">Las reuniones de hoy que Claude leyó de tu calendario de Teams (cuando se lo pides desde
+          «Ver el Mac», o solo por la mañana si lo eligiste en el puente), con su título,
+          <label class="en-linea"><input type="number" name="antes" min="1" max="1440" value="{{ (a.reuniones or d.reuniones).antes }}"> min</label> antes.</span>
+      </div>
+      <div class="fila">{% if a.reuniones %}<button class="boton sutil" name="encendido" value="si">Guardar</button>
+        <button class="boton" name="encendido" value="no">Apagar</button>{% else %}<button class="boton" name="encendido" value="si">Encender</button>{% endif %}</div>
+    </form>
   </section>
 
   {% if not p.listo %}

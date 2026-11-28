@@ -133,7 +133,7 @@ def test_instalar_algo_que_no_esta_en_el_catalogo_no_clona_nada(cliente, monkeyp
 
 def test_aplicar_prepara_la_ventana_del_proyecto_y_lleva_a_ella(cliente, catalogo_propio, monkeypatch):
     llamadas = []
-    monkeypatch.setattr(agentes, "preparar_kits", lambda con, p, ids: llamadas.append((p, ids))
+    monkeypatch.setattr(agentes, "preparar_kits", lambda con, p, ids, modo="manual": llamadas.append((p, ids))
                         or {"session": "app", "ventana": 3, "kits": ids, "ruta": "/tmp/app"})
     r = cliente.post("/kits/aplicar", data={"kit": "demo", "proyecto": "app"},
                      headers=ORIGEN, follow_redirects=False)

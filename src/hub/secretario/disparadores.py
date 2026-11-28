@@ -30,6 +30,10 @@ pantalla o a mano. Tres clases de «cuando», y sólo éstas:
 sonando: el agente de Windows ya lo cuenta en su latido. `antes_de_evento`
 mira la agenda cada pocos minutos, no en cada vuelta: es una llamada a Google.
 
+Y los del **Puente KVM** (`cuando: {puente: teams}` y `{puente: sin_ver}`,
+decisión 471), que no se escriben a mano: los enciende la persona en /puente
+y avisan sin `haz` ni `pide` (`por_puente`, al final).
+
 Lo que dispara queda en la bitácora. Nada de esto toca los slots (regla dura 3).
 """
 
@@ -139,7 +143,7 @@ def guardar_crudo(texto: str) -> list[dict]:
                 and not d.get("pide"):
             d["pide"] = d.pop("haz")
             cambiado = True
-        if not (d.get("haz") or d.get("pide")):
+        if not (d.get("haz") or d.get("pide")) and d["cuando"].get("puente") not in PUENTE:
             raise ValueError(f"el disparador {i} no dice qué hacer («pide:» con una pregunta, o «haz:» con una acción)")
         if d.get("haz") and d["haz"] not in piezas.acciones():
             raise ValueError(f"el disparador {i} usa «{d['haz']}», que no es una acción. Las que hay: "
@@ -238,6 +242,8 @@ def describir(d: dict) -> str:
         cuando = "al entrar a una reunión"
     elif "antes_de_evento" in c:
         cuando = f"{c['antes_de_evento']} min antes de cada evento"
+    elif c.get("puente") in PUENTE:
+        return PUENTE[c["puente"]]["frase"]
     else:
         partes = [f"de {c['fuente']}" if c.get("fuente") else "",
                   f"en «{c['conversacion']}»" if c.get("conversacion") else ""]
@@ -292,8 +298,13 @@ def quitar(indice: int) -> list[dict]:
     return guardar_crudo(yaml.safe_dump(datos, allow_unicode=True, sort_keys=False, width=1000))
 
 
+#: Los «cuando» que no son de un mensaje: un mensaje que llega no los dispara.
+#: `antes_de_evento` no estaba, y un disparador así saltaba con cada mensaje.
+NO_SON_DE_MENSAJE = {"horario", "estado", "antes_de_evento", "puente"}
+
+
 def _casa_evento(c: dict, e: sqlite3.Row) -> bool:
-    if "horario" in c or "estado" in c:
+    if NO_SON_DE_MENSAJE & set(c):
         return False
     if c.get("fuente") and c["fuente"] != e["fuente"]:
         return False
@@ -399,7 +410,7 @@ class _Seguro(dict):
 
 def por_eventos(con: sqlite3.Connection, ids: list[int]) -> int:
     """Los disparadores de fuente, sobre los eventos que acaban de entrar."""
-    lista = [d for d in leer() if not ({"horario", "estado"} & set(d["cuando"]))]
+    lista = [d for d in leer() if not (NO_SON_DE_MENSAJE & set(d["cuando"]))]
     if not lista or not ids:
         return 0
     n = 0
@@ -690,3 +701,213 @@ def por_estado(con: sqlite3.Connection, reunion: bool | None = None) -> int:
             _hacer(con, d, {})
             n += 1
     return n
+
+
+# ── el Puente KVM: lo nuevo en Teams y que no se ve el Mac (decisión 471) ────
+# El puente mira dos zonas de la pantalla del Mac sin tocarlo (su
+# `vigilancia.py`) y aquí se decide si eso le llega al teléfono. Es una clase
+# de aviso de la lista cerrada (regla dura 3, decisión 471): información que
+# desde fuera no se obtiene —en el teléfono no puede tener Teams—, nunca
+# gestión. Y sólo si la persona la encendió en /puente: cada uno es un
+# disparador `cuando: {puente: <clase>}` de este archivo, sin `haz` ni `pide`.
+
+#: Los avisos del puente, lista cerrada: la frase con que salen en la lista y
+#: sus opciones (`pausa`: minutos entre un aviso y el siguiente; `minutos`:
+#: lo que tiene que durar el corte para avisar; `horas` y `dias`: cuándo).
+PUENTE = {
+    "teams": {"frase": "Algo nuevo en Teams, del Puente KVM: te avisa", "nombre": "Algo nuevo en Teams",
+              "pausa": 5},
+    "sin_ver": {"frase": "Si el Puente KVM no puede ver tu Mac: te avisa", "nombre": "No puedo ver tu Mac",
+                "minutos": 10, "horas": "08:00-19:00", "dias": "L-V"},
+    # Las reuniones del día que Claude leyó del calendario de Teams por el
+    # puente (decisión 473): cuando ella se lo pidió desde el teléfono o a la
+    # hora de la mañana que eligió en el puente.
+    "reuniones": {"frase": "Antes de cada reunión de tu calendario de Teams, leído por el Puente KVM: te avisa",
+                  "nombre": "Antes de cada reunión de Teams", "antes": 10},
+}
+_TEXTOS_PUENTE = ("frase", "nombre")
+#: Lo que lleva un título de reunión o el nombre de un compañero sale sólo por
+#: Web Push, cifrado hasta su teléfono; nunca por el respaldo de Telegram (473).
+SOLO_CIFRADO = ("webpush",)
+_HORAS = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)-([01]?\d|2[0-3]):([0-5]\d)$")
+
+
+def de_puente() -> dict[str, dict]:
+    """Los avisos del puente que están encendidos, por clase, con sus opciones."""
+    salida: dict[str, dict] = {}
+    for d in leer():
+        clase = d["cuando"].get("puente")
+        if clase in PUENTE and clase not in salida:
+            salida[clase] = {k: d["cuando"].get(k, v) for k, v in PUENTE[clase].items() if k not in _TEXTOS_PUENTE}
+    return salida
+
+
+def poner_de_puente(clase: str, encendido: bool, **opciones) -> None:
+    """Enciende o apaga un aviso del puente: lo añade al archivo, o lo quita.
+    Lo pulsa la persona en /puente; lo demás del archivo no se toca."""
+    if clase not in PUENTE:
+        raise ValueError("ese aviso del puente no existe")
+    cuando: dict = {"puente": clase}
+    for k, por_omision in PUENTE[clase].items():
+        if k in _TEXTOS_PUENTE:
+            continue
+        valor = opciones.get(k) if opciones.get(k) not in (None, "") else por_omision
+        if k in ("pausa", "minutos", "antes"):
+            try:
+                valor = max(1, min(int(valor), 24 * 60))
+            except (TypeError, ValueError):
+                raise ValueError("los minutos van en número") from None
+        elif k == "horas":
+            valor = str(valor).replace(" ", "")
+            if not _HORAS.match(valor):
+                raise ValueError("las horas van como 08:00-19:00")
+        cuando[k] = valor
+    _quitar_de_puente(clase)
+    if encendido:
+        anadir({"nombre": PUENTE[clase]["nombre"], "cuando": cuando})
+
+
+def _quitar_de_puente(clase: str) -> None:
+    while True:
+        try:
+            datos = yaml.safe_load(limpiar(texto_crudo())) or []
+        except yaml.YAMLError:
+            return   # un archivo que no se entiende no se toca: lo dice su pantalla
+        datos = [datos] if isinstance(datos, dict) else datos
+        indice = next((i for i, d in enumerate(datos) if isinstance(d, dict)
+                       and isinstance(d.get("cuando"), dict) and d["cuando"].get("puente") == clase), None)
+        if indice is None:
+            return
+        quitar(indice)
+
+
+def _en_horas(c: dict, ahora: datetime) -> bool:
+    if ahora.weekday() not in _dias(c.get("dias")):
+        return False
+    m = _HORAS.match(str(c.get("horas") or "").replace(" ", ""))
+    if not m:
+        return True
+    a, b = int(m[1]) * 60 + int(m[2]), int(m[3]) * 60 + int(m[4])
+    t = ahora.hour * 60 + ahora.minute
+    return a <= t < b if a <= b else (t >= a or t < b)
+
+
+def por_puente(con: sqlite3.Connection, ahora: float | None = None, local: datetime | None = None,
+               preguntar=None) -> int:
+    """Los avisos del puente: un GET a sus novedades por vuelta, sólo con alguno
+    encendido y la herramienta encendida (438). Devuelve los avisos que salieron.
+
+    🔴 Lo que sale al teléfono no lleva lo que dice el aviso de Teams: «Algo
+    nuevo en Teams» y, si la persona eligió esa lista en el puente, de quién.
+    El puente tampoco lo da: aquí no llega."""
+    import time
+
+    from .. import opcionales
+    ds = de_puente()
+    if not ds or not opcionales.encendida("puente-kvm"):
+        return 0
+    if preguntar is None:
+        from .. import puente
+        preguntar = puente.novedades
+    ahora = time.time() if ahora is None else ahora
+    local = local or ahora_local()
+    cursor = memoria.leer(con, "puente:cursor") or {}
+    desde = int(cursor.get("n") or 0)
+    r = preguntar(desde)
+    if r.get("vivo") and cursor and r.get("arranque") != cursor.get("arranque"):
+        # Se reinició y su cuenta empezó de cero: lo suyo de ahora es todo nuevo.
+        desde = 0
+        r = preguntar(0)
+    if r.get("vivo"):
+        # La primera vez, lo que hubiera de antes no es nuevo para nadie.
+        nuevas = [x for x in r.get("novedades") or [] if x["n"] > desde] if cursor else []
+        memoria.poner(con, "puente:cursor", {"arranque": r.get("arranque"), "n": r.get("ultima") or 0})
+        if "teams" in ds and nuevas and _en_horas(ds["teams"], local):
+            pendiente = memoria.leer(con, "puente:teams") or {"quien": []}
+            pendiente["quien"] = list(dict.fromkeys([*pendiente.get("quien", []),
+                                                     *[x["quien"] for x in nuevas if x.get("quien")]]))[:5]
+            pendiente["hay"] = True
+            memoria.poner(con, "puente:teams", pendiente)
+    n = _avisar_teams(con, ds["teams"], ahora) if "teams" in ds else 0
+    if "sin_ver" in ds:
+        n += _avisar_sin_ver(con, ds["sin_ver"], r, ahora, local)
+    if "reuniones" in ds:
+        if r.get("vivo") and r.get("agenda"):
+            memoria.poner(con, "puente:agenda", r["agenda"])
+        n += _avisar_reuniones(con, ds["reuniones"], local)
+    return n
+
+
+def _avisar_reuniones(con: sqlite3.Connection, c: dict, local: datetime) -> int:
+    """Una vez por reunión de hoy, cuando falta `antes` minutos o menos. La
+    agenda se recuerda aquí: si el puente se cae, los avisos del día siguen."""
+    agenda = memoria.leer(con, "puente:agenda") or {}
+    if agenda.get("fecha") != local.strftime("%Y-%m-%d"):
+        return 0
+    antes = int(c.get("antes") or 10)
+    n = 0
+    for e in agenda.get("eventos") or []:
+        h, m = map(int, e["inicio"].split(":"))
+        faltan = (local.replace(hour=h, minute=m, second=0, microsecond=0) - local).total_seconds() / 60
+        clave = f"puente:reunion:{agenda['fecha']}:{e['inicio']}:{e['titulo']}"
+        if not (0 <= faltan <= antes) or memoria.leer(con, clave):
+            continue
+        # Se marca DESPUÉS de que salga (C-0063): sin canal, la vuelta siguiente lo reintenta.
+        canal = avisos.intentar(con, f"{e['titulo']} a las {e['inicio']}.", "disparador", reintenta=True,
+                                titulo=f"En {round(faltan)} min: reunión de Teams", enlace="/puente",
+                                solo=SOLO_CIFRADO)
+        if not canal:
+            continue
+        memoria.poner(con, clave, True)
+        memoria.apuntar(con, "disparador", nivel="auto", params={"nombre": "Antes de cada reunión de Teams"},
+                        resultado=f"aviso antes de una reunión de Teams, por {canal}")
+        n += 1
+    return n
+
+
+def _avisar_teams(con: sqlite3.Connection, c: dict, ahora: float) -> int:
+    pendiente = memoria.leer(con, "puente:teams") or {}
+    if not pendiente.get("hay"):
+        return 0
+    if ahora - float(memoria.leer(con, "puente:teams_avisado") or 0) < int(c.get("pausa") or 5) * 60:
+        return 0   # lo que llegue en la pausa sale junto, al acabarla
+    quien = pendiente.get("quien") or []
+    texto = "Algo nuevo en Teams" + (f" de {', '.join(quien)}" if quien else "") + "."
+    # Con nombres de su lista, sólo por Web Push (473); sin ellos, como cualquier aviso.
+    canal = avisos.intentar(con, texto, "disparador", reintenta=True, titulo="Teams", enlace="/puente",
+                            **({"solo": SOLO_CIFRADO} if quien else {}))
+    if not canal:
+        return 0
+    memoria.poner(con, "puente:teams", None)
+    memoria.poner(con, "puente:teams_avisado", ahora)
+    memoria.apuntar(con, "disparador", nivel="auto", params={"nombre": "Algo nuevo en Teams"},
+                    resultado=f"aviso del puente por {canal}" + (f", de {len(quien)} de su lista" if quien else ""))
+    return 1
+
+
+def _avisar_sin_ver(con: sqlite3.Connection, c: dict, r: dict, ahora: float, local: datetime) -> int:
+    """«No puedo ver tu Mac», una vez por corte que dure `minutos`."""
+    from .. import puente
+    if not r.get("vivo"):
+        motivo, desde = "el Puente KVM no contesta", None
+    elif not r.get("activa"):
+        motivo, desde = "el Puente KVM no está vigilando (se enciende en sus Ajustes)", None
+    elif r.get("vista") not in (None, "ok"):
+        motivo, desde = puente.VISTAS[r["vista"]], r.get("vista_desde")
+    else:
+        memoria.poner(con, "puente:sin_ver", None)
+        return 0
+    corte = memoria.leer(con, "puente:sin_ver") or {"desde": ahora if desde is None else desde, "avisado": False}
+    memoria.poner(con, "puente:sin_ver", corte)
+    if corte.get("avisado") or ahora - float(corte["desde"]) < int(c.get("minutos") or 10) * 60:
+        return 0
+    if not _en_horas(c, local):
+        return 0
+    canal = avisos.intentar(con, f"No puedo ver tu Mac: {motivo}.", "disparador", reintenta=True,
+                            titulo="Puente KVM", enlace="/puente")
+    if not canal:
+        return 0
+    memoria.poner(con, "puente:sin_ver", {**corte, "avisado": True})
+    memoria.apuntar(con, "disparador", nivel="auto", params={"nombre": "No puedo ver tu Mac"},
+                    resultado=f"aviso del puente por {canal}: {motivo}")
+    return 1

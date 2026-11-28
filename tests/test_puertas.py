@@ -265,7 +265,7 @@ def _codigo(archivo: str) -> str:
 
 
 @pytest.mark.parametrize("modulo, puerto, caminos", [
-    ("puente.py", r"\b8794\b|PUENTE_PUERTO", ['"/api/estado"']),
+    ("puente.py", r"\b8794\b|PUENTE_PUERTO", ['"/api/estado"', '"/api/novedades?desde={max(0, int(desde))}"']),
     ("estudio.py", r"\b8795\b|ESTUDIO_PUERTO", ['"/api/salud"', '"/api/proyectos"']),
 ])
 def test_el_puerto_de_un_programa_aparte_solo_aparece_en_su_modulo_y_ahi_no_hay_post(modulo, puerto, caminos):
@@ -279,7 +279,7 @@ def test_el_puerto_de_un_programa_aparte_solo_aparece_en_su_modulo_y_ahi_no_hay_
                         if re.search(puerto, a.read_text(encoding="utf-8")))
     assert con_puerto == [modulo], con_puerto
     codigo = _codigo(modulo)
-    assert re.findall(r'consulta_local\.pedir_json\(puerto\(\), ("/[^"]*")', codigo) == caminos, \
+    assert re.findall(r'consulta_local\.pedir_json\(puerto\(\), f?("/[^"]*")', codigo) == caminos, \
         "el vigía ya no ve sus preguntas"
     for prohibido in (r"\bPOST\b", r"\bPUT\b", r"\bDELETE\b", r"\bPATCH\b", r"urlopen", r"http\.client",
                       r"\bsocket\b", r"\.send", r"body\s*=", r"\.config", r"entorno", r"open\("):
@@ -307,13 +307,19 @@ def test_el_cliente_de_los_programas_aparte_solo_sabe_hacer_un_get_a_loopback():
 
 def test_solo_la_costura_de_lectura_le_pregunta_al_puente():
     """`puente.estado` se llama al pintar /puente, por `api.puente`, y en
-    ningún otro sitio: ni el raíl ni el muestreo le preguntan (438)."""
+    ningún otro sitio: ni el raíl ni el muestreo le preguntan (438). La única
+    otra pregunta es la de sus novedades de Teams y su agenda, y la hacen sólo
+    los disparadores del secretario (471): nunca su estado entero."""
     vigia = re.compile(r"from\s+\.+\s+import[^\n]*\bpuente\b|import\s+hub\.puente|\bpuente\.estado\(")
-    fuera = sorted(str(a.relative_to(SRC)) for a in SRC.rglob("*.py")
-                   if a.name not in ("api.py", "puente.py")
-                   and vigia.search(re.sub(r'""".*?"""|#[^\n]*', "", a.read_text(encoding="utf-8"), flags=re.S)))
+    sin_docs = {str(a.relative_to(SRC)): re.sub(r'""".*?"""|#[^\n]*', "", a.read_text(encoding="utf-8"), flags=re.S)
+                for a in SRC.rglob("*.py")}
+    fuera = sorted(n for n, codigo in sin_docs.items()
+                   if n not in ("api.py", "puente.py", "secretario/disparadores.py") and vigia.search(codigo))
     assert not fuera, f"le preguntan al puente por su cuenta: {fuera}"
     assert vigia.search((SRC / "api.py").read_text(encoding="utf-8")), "el vigía ya no ve a api.puente"
+    llamadas = set(re.findall(r"\bpuente\.([A-Za-z_]\w*)", sin_docs["secretario/disparadores.py"]))
+    assert llamadas and llamadas <= {"novedades", "VISTAS"}, \
+        f"los disparadores sólo le piden al puente sus novedades (con la agenda dentro): {llamadas}"
 
 
 def test_solo_la_costura_de_lectura_le_pregunta_al_estudio():
@@ -322,7 +328,9 @@ def test_solo_la_costura_de_lectura_le_pregunta_al_estudio():
 
     `componentes.py` importa el módulo para sus pasos y su encargo —el kit, el
     catálogo y el puerto, que no le preguntan nada (C-0503, 463)—, y lo que
-    mide se lo da `api.estudio`: puede importarlo, pero no llamar a `estado`."""
+    mide se lo da `api.estudio`: puede importarlo, pero no llamar a `estado`.
+    `web.py` ya no lo importa: publicar se hace en el chat del estudio
+    (C-0517, 485), no en una ventana que abra el hub."""
     vigia = re.compile(r"from\s+\.+\s+import[^\n]*\bestudio\b|import\s+hub\.estudio|\bestudio\.estado\(")
     pregunta = re.compile(r"\bestudio\.estado\b|from\s+\.+estudio\s+import[^\n]*\bestado\b")
     sin_comentarios = lambda a: re.sub(r'""".*?"""|#[^\n]*', "", a.read_text(encoding="utf-8"),  # noqa: E731

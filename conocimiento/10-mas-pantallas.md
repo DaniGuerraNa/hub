@@ -21,7 +21,7 @@ escribir comandos ni editar archivos:
    hasta `127.0.0.1` de esta máquina — con Tailscale, `tailscale serve` hacia
    `http://127.0.0.1:8787`. En Acceso, **«Preparar con Claude»** abre una
    ventana con el encargo escrito: lo lanzas tú con Enter y Claude te pide
-   permiso para cada paso. El hub no lo hace solo: la primera vez Tailscale
+   permiso para cada paso (aquí siempre: ver «Ventanas de Claude», más abajo). El hub no lo hace solo: la primera vez Tailscale
    puede pedir que actives serve en su consola, y eso sólo lo puedes hacer tú.
 2. **Nombres exactos.** El nombre de la máquina en esa red va en `hosts` de
    `~/.local/share/hub/acceso.yml`. Acceso lo pregunta a Tailscale y lo
@@ -69,7 +69,8 @@ desde el móvil u otro aparato faltan dos cosas»**, con dos pasos:
    para Claude: pulsa **Enter** para lanzarlo. Claude mira si Tailscale está
    instalado y con la sesión iniciada, publica el hub en la red privada
    (`tailscale serve` hacia `http://127.0.0.1:8787`) y guarda el nombre de la
-   máquina. Te pide permiso para cada orden. Si Tailscale pide activar
+   máquina. Aquí siempre te pide permiso para cada orden (no se ofrece «Sin
+   pedir permiso»: cambia lo que tu máquina deja ver a la red). Si Tailscale pide activar
    «serve» o https en su consola, Claude te da el enlace y espera: eso sólo
    lo puedes hacer tú, con tu cuenta. Al acabar, vuelve a Acceso: el paso sale
    «hecho».
@@ -133,6 +134,47 @@ vuelve a pulsar.
 
 Una IP en la lista no rompe nada, pero no sirve para el QR: Acceso la
 señala. El nombre bueno lo pone «Usar este nombre».
+
+## Ventanas de Claude — que te pida permiso o sin pedirlo
+
+«Preparar con Claude» (Navegante, Reuniones, Puente KVM, Estudio),
+«Resolver con Claude» (Actualizaciones) y «Aplicar a…» (los kits de
+Inventario) abren en Trabajo una ventana con Claude y el encargo escrito; la
+lanzas tú con Enter. Junto a cada botón eliges **cómo trabaja Claude en esa
+ventana**:
+
+- **«Que me pida permiso»**: antes de cada orden te pregunta, y la apruebas o
+  no. Es lo que sale si no eliges nada.
+- **«Sin pedir permiso»**: lo hace todo sin preguntarte —instalar, cambiar y
+  borrar archivos, correr programas—, y te va diciendo qué hace. Lo que el
+  encargo dice que haga «sólo si me dices que sí» lo sigue preguntando. Es el
+  modo en que más se trabaja con Claude Code, pero elígelo si te fías de lo
+  que le pides.
+
+En las dos formas Claude tiene **prohibidas unas cosas peligrosas**: abrir tu
+máquina a internet con un túnel (`tailscale funnel`, `cloudflared`, `ngrok`,
+`ssh -R`), leer tus llaves SSH y los archivos `.env`, usar `sudo`, borrar con
+`rm -rf` carpetas fuera del proyecto, borrar los datos de Docker
+(`docker compose down -v`), apagar o resetear el cortafuegos (`ufw`) y subir
+cambios con `git push`. Si lo intenta, la orden falla («has been denied») sin
+preguntarte. Es una red, no una garantía: una orden escrita de otra forma
+puede no casar, por eso el aviso dice «elígelo si te fías».
+
+Lo que elijas en un botón **se recuerda** para la próxima vez. También se
+cambia en [Ajustes → Guía](/guia#ventanas-claude), «Ventanas de Claude».
+
+**Dónde no sale «Sin pedir permiso»**, y el formulario dice por qué:
+
+- en un proyecto con guardrail `never` (en `projects.yml`): ahí siempre te
+  pide permiso;
+- en Acceso (preparar la red privada) y en el teléfono del Puente KVM: cambian
+  lo que tu máquina deja ver a la red, y cada paso se aprueba uno a uno;
+- si el registro de proyectos no se puede leer: no se sabría si el proyecto
+  lo permite.
+
+Si aun así llega (un formulario viejo, otra pestaña), la ventana se abre
+pidiéndote permiso y te lo dice al llegar a Trabajo. El chat (el asistente o el
+secretario) y el orquestador siempre abren sus ventanas pidiendo permiso.
 
 ## Canal — preguntas por Telegram
 

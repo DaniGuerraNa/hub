@@ -6,6 +6,7 @@
 - `diagnostico`: un informe sin secretos ni contenido del trabajo, para mandar.
 - `ocupado`: sale con 3 (y dice por qué) si el puente en marcha no se debe reiniciar ahora.
 - `mediciones resumir <zip>`: lo que dice un paquete de mediciones de uso (C-0483), legible.
+- `movil`: el puerto del teléfono (`/movil`, sólo mirar) y cómo publicarlo en la red privada.
 - `version`: la versión del código.
 """
 
@@ -13,7 +14,7 @@ from __future__ import annotations
 
 import sys
 
-USO = ("uso: puente-kvm [web|mcp|comprobar [--sin-entrar]|diagnostico|ocupado|version"
+USO = ("uso: puente-kvm [web|mcp|comprobar [--sin-entrar]|diagnostico|ocupado|movil|version"
        "|mediciones resumir <zip>]")
 
 
@@ -21,18 +22,9 @@ def main() -> None:
     orden = sys.argv[1] if len(sys.argv) > 1 else "web"
     resto = sys.argv[2:]
     if orden == "web":
-        import uvicorn
+        from .app import servir
 
-        from . import config
-        from .app import crear_app
-
-        # Sólo 127.0.0.1: el puente teclea en un Mac ajeno y no se abre a la red.
-        # Al pararlo, 5 s como mucho esperando a las peticiones abiertas: el
-        # directo no termina mientras una pestaña lo mira, y el 17-nov un stop
-        # tardó 93 s, hasta que systemd lo mató. Con el botón «Reiniciar el
-        # puente», eso son 93 s con la página esperando.
-        uvicorn.run(crear_app(), host=config.HOST, port=config.PUERTO, log_level="warning",
-                    timeout_graceful_shutdown=5)
+        servir()
     elif orden == "mcp":
         from .mcp_servidor import main as mcp
 
@@ -61,6 +53,10 @@ def main() -> None:
             print(resumir(Path(resto[1])), end="")
         except (OSError, ValueError, zipfile.BadZipFile) as e:  # un .zip que no está o no es un .zip: se dice, sin traza
             sys.exit(f"no puedo leer {resto[1]}: {e}")
+    elif orden == "movil":
+        from .movil import explicar
+
+        print(explicar(), end="")
     elif orden in ("version", "--version"):
         from . import config
 

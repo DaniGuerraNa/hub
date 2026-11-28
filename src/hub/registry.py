@@ -792,6 +792,20 @@ class Atribuidor:
         return None
 
 
+def de_carpeta(carpeta: str | Path) -> Proyecto | None:
+    """El proyecto del registro al que pertenece `carpeta`, o None si no es de ninguno.
+
+    Lee `projects.yml` en fresco, no el índice: lo usa quien decide si algo
+    se puede hacer en esa carpeta por su guardrail (regla dura 7, C-0522), y
+    ahí vale lo que el dueño escribió, no la última vuelta del snapshotter.
+    Un registro que no se puede leer lanza su `YamlInvalido`: quien protege
+    con él tiene que tratarlo como «no sé», nunca como «no es de nadie».
+    """
+    proyectos = cargar()
+    pid = Atribuidor(proyectos).atribuir(str(Path(carpeta).expanduser()))
+    return next((p for p in proyectos if p.id == pid), None)
+
+
 @tiempos.medido
 def atribuidor(con: sqlite3.Connection) -> Atribuidor:
     """El mismo repartidor que usa el snapshotter, armado desde el índice.

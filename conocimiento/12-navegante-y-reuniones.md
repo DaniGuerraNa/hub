@@ -17,8 +17,10 @@ hub preparar navegante          # o reuniones
 
 El botón (y `hub preparar`) abre en `/trabajo` una ventana en la carpeta del
 componente con `claude` y el encargo de prepararlo **escrito y sin lanzar**.
-Pulsa Enter ahí. Esa sesión pide permiso antes de cada orden, y lo que necesite
-`sudo` (Node, ffmpeg, Xvfb) te lo dice para que lo instales tú.
+Pulsa Enter ahí. Junto al botón eliges si esa sesión te pide permiso antes de
+cada orden o trabaja sin pedirlo (ver «Ventanas de Claude» en
+`10-mas-pantallas.md`); `hub preparar` siempre lo pide. Lo que necesite `sudo`
+(Node, ffmpeg, Xvfb) te lo dice para que lo instales tú.
 
 Se prepara con `uv sync --frozen` y `npm ci`, que no reescriben los archivos de
 bloqueo. Importa: `componentes/` está dentro del clon, y un archivo cambiado ahí

@@ -11,8 +11,10 @@ pantalla sólo sale en los menús si se enciende.
 🔴 **Preparar no instala nada por su cuenta.** Abre una ventana en la carpeta
 del componente con un encargo para Claude escrito y SIN Enter —el tercer caso
 de la regla dura 15, el mismo de los kits (decisión 287)—. La sesión que
-arranca la lanza la persona, y es ella la que da permiso a cada orden. Lo que
-pide `sudo` (Node, ffmpeg, Xvfb) se le dice, no se hace.
+arranca la lanza la persona, pidiéndole permiso a cada orden o sin pedirlo,
+como elija en el mismo botón (C-0522, decisión 480). Lo que pide `sudo`
+(Node, ffmpeg, Xvfb) se le dice, no se hace: `sudo` está prohibido en las
+dos (`permisos_ventana.PROHIBIDO`).
 
 El estudio no es un componente del clon sino un kit (decisión 461), pero se
 prepara por esta misma puerta (C-0503, decisión 463): sus pasos, su encargo y
@@ -34,7 +36,7 @@ NOMBRES = ("navegador-lab", "reuniones", "puente-kvm")
 ALIAS = {"navegante": "navegador-lab", "puente": "puente-kvm"}
 # La pantalla de cada uno: a donde se vuelve si prepararlo falla.
 PANTALLA = {"navegador-lab": "/navegante", "reuniones": "/reuniones", "puente-kvm": "/puente",
-            "estudio": "/estudio"}
+            "puente-kvm-movil": "/puente", "estudio": "/estudio", "actualizacion": "/actualizaciones"}
 
 # 🔴 Los componentes viven DENTRO del clon, y `actualizar.sh` se niega a
 # avanzar con cambios sin commit (paso 1). Por eso se preparan con
@@ -211,14 +213,14 @@ ENCARGOS = {
         "Prepara este laboratorio para la pantalla Navegante del hub, siguiendo README.md "
         "(«Arrancar de cero»), pero con uv sync --frozen y npm ci, que no reescriben los archivos "
         "de bloqueo; si no hay Chrome ni Chromium en el PATH, "
-        "npx playwright install chromium. Pide permiso antes de cada orden. Si falta algo del "
+        "npx playwright install chromium. Si falta algo del "
         "sistema (Node y npm, Xvfb), dime el comando exacto y espera a que lo instale yo: no uses "
         "sudo. Al terminar comprueba con bin/nav estado y dime que vuelva a la pantalla Navegante."
     ),
     "reuniones": (
         "Prepara el procesado de la pantalla Reuniones del hub en esta carpeta, siguiendo "
-        "README.md: uv sync --frozen, que no reescribe uv.lock. Comprueba si hay ffmpeg y una GPU NVIDIA (nvidia-smi). Pide permiso "
-        "antes de cada orden. Si falta algo del sistema, dime el comando exacto y espera a que lo "
+        "README.md: uv sync --frozen, que no reescribe uv.lock. Comprueba si hay ffmpeg y una GPU NVIDIA (nvidia-smi). "
+        "Si falta algo del sistema, dime el comando exacto y espera a que lo "
         "instale yo: no uses sudo. Al terminar dime que siga en la pantalla Reuniones, que "
         "guía la instalación del agente de Windows."
     ),
@@ -237,13 +239,34 @@ ENCARGOS = {
         "(PUENTE_TRABAJO=… bash scripts/servicio.sh unidad) y, si te digo que sí, instálala con "
         "la misma (PUENTE_TRABAJO=… bash scripts/servicio.sh instalar); sin systemd, dime que "
         "lo arranque yo en una ventana aparte con PUENTE_TRABAJO=… bash scripts/arrancar.sh. "
-        "Pide permiso antes de cada orden. Si falta algo del sistema, dime el comando exacto y "
+        "Si falta algo del sistema, dime el comando exacto y "
         "espera a que lo instale yo: no uses sudo. La contraseña del JetKVM NO la escribas, no "
         "la leas ni me la pidas: dime que va en ~/.config/puente-kvm/entorno como "
         "JETKVM_CLAVE=…, con permisos 600, y que la ponga yo; la dirección del aparato se elige "
         "en Ajustes, en la web del puente. Al terminar, uv run --frozen puente-kvm comprobar "
         "--sin-entrar (sin --sin-entrar entraría en el JetKVM y le cerraría su web), y dime que "
         "vuelva a la pantalla Puente KVM del hub, que dice si contesta."
+    ),
+    # 🔴 Publicar en la red privada SÓLO el puerto del teléfono del puente (su
+    # `/movil`: la imagen del Mac y nada más, decisión 472), nunca el de su
+    # web, que tiene una terminal y el teclado del Mac. El puerto lo dice el
+    # propio puente (`puente-kvm movil`): el hub no lo escribe aquí. Lo ejecuta
+    # la sesión con la persona delante, como el de Acceso (465): `hub-web`
+    # nunca ejecuta `tailscale serve`.
+    "puente-kvm-movil": (
+        "Prepara esta máquina para ver el Mac del Puente KVM desde el teléfono, por la red privada de "
+        "Tailscale. Desde WSL, Tailscale es el de Windows (tailscale.exe); si no, tailscale. 1) En esta "
+        "carpeta, uv run --frozen puente-kvm movil dice el puerto del teléfono del puente y la orden "
+        "exacta para publicarlo; publica SÓLO ese puerto, con esa orden (tailscale serve --bg "
+        "--https=<puerto> http://127.0.0.1:<puerto>), y compruébalo con tailscale serve status. Si pide "
+        "activar serve o https en la consola de Tailscale, dame el enlace y espera a que lo haga yo. "
+        "2) Comprueba que el hub ya está publicado en la red privada (tailscale serve status lo dice); si "
+        "no, dime que antes vaya a la pantalla Acceso del hub y siga «Preparar con Claude» de allí. "
+        "🔴 Nunca publiques el puerto de la web del puente (la que se abre en esta PC; puente-kvm movil también lo dice): tiene "
+        "una terminal con Claude Code y el teclado del Mac. Nunca tailscale funnel, nunca escuchar en "
+        "0.0.0.0, abrir puertos ni tocar el cortafuegos. Al terminar "
+        "dime que en el teléfono abra el hub, pantalla Puente KVM, «Ver el Mac», y lo encienda allí "
+        "(o en Ajustes de la web del puente): se queda encendido aunque el puente se reinicie."
     ),
     # 🔴 La ventana se abre en el clon del hub sólo para usar su scripts/kit.sh:
     # el encargo no toca nada más de esta carpeta. `install.sh` es de otro
@@ -270,13 +293,31 @@ ENCARGOS = {
         "http://127.0.0.1:{puerto}/api/salud tiene que decir \"vivo\": true y su \"version\" la "
         "del catálogo (con curl o con python3). Si no contesta, averigua por qué (con "
         "systemd, journalctl --user -u estudio -n 50; sin él, la ventana de tmux), arréglalo "
-        "si está en tu mano y vuelve a comprobar. Pide permiso antes de cada orden. Si falta "
+        "si está en tu mano y vuelve a comprobar. Si falta "
         "python3 3.10 o más, git o claude, dime qué es y el comando exacto, y espera a que lo "
         "instale yo: no uses sudo. Al terminar dime en llano si contesta, y que vuelva a la "
         "pantalla Estudio del hub y pulse «Volver a mirar». Su web escucha sólo en 127.0.0.1: "
         "no la abras a la red ni la publiques."
     ),
 }
+
+
+ENCARGOS["actualizacion"] = (
+    # «Resolver con Claude» en vez de «Córrela en una terminal» (C-0509,
+    # decisión 479): quien usa el hub no escribe órdenes. La ventana vive en
+    # el servidor de tmux, que tiene su propio scope (153, 344): reiniciar
+    # `hub-web` al actualizar no la mata.
+    "Pon al día el hub de esta carpeta, que es su clon: bash scripts/actualizar.sh, y lee lo que "
+    "dice. Si para, averigua por qué con lo que dice y arréglalo si está en tu mano. Si hay cambios "
+    "sin guardar en el clon, enséñame cuáles son (git status y git diff --stat), guarda una copia "
+    "(git diff > ~/cambios-hub-$(date +%Y%m%d).patch) y descártalos (git restore .) sólo si te digo "
+    "que sí. Si falta algo del sistema, dime qué es y el comando exacto, y espera a que lo instale "
+    "yo: no uses sudo. Después vuelve a correrlo, con --sin-bajar si el código ya bajó. No toques mis "
+    "datos (la carpeta de datos del hub, ~/.local/share/hub o la que diga HUB_HOME) ni restaures "
+    "copias de las bases por tu cuenta: si hiciera falta, dímelo y para. "
+    "Al terminar dime en llano si la versión quedó instalada, y que vuelva a la pantalla "
+    "Actualizaciones del hub."
+)
 
 
 def _encargo(nombre: str) -> str:
@@ -293,6 +334,8 @@ def _encargo(nombre: str) -> str:
 def _donde_se_prepara(nombre: str) -> Path:
     """La carpeta de la ventana: la del componente; la del estudio, el clon del
     hub, porque su kit puede no estar aún en disco."""
+    if nombre == "actualizacion":
+        return config.RAIZ_REPO
     if nombre == "estudio":
         from . import estudio, opcionales
         if not opcionales.encendida("estudio"):
@@ -304,21 +347,54 @@ def _donde_se_prepara(nombre: str) -> Path:
             raise ValueError("el kit «estudio» no está instalado ni en el catálogo de kits de este "
                              "hub, así que no hay de dónde traerlo")
         return config.RAIZ_REPO
+    if nombre == "puente-kvm-movil":
+        return carpeta("puente-kvm")
     return carpeta(nombre)
 
 
-def preparar(nombre: str) -> dict:
-    """La ventana en la carpeta del componente con el encargo escrito y sin Enter."""
-    from . import agentes, slots, tmux
+#: Los encargos que cambian lo que la máquina deja ver a la red: ahí la
+#: ventana siempre pide permiso (`permisos_ventana.posible`, decisión 480).
+DE_RED = frozenset({"puente-kvm-movil"})
+
+
+def permisos(nombre: str) -> tuple[bool, str]:
+    """Si la ventana de ese componente se puede abrir sin pedir permiso, y si
+    no, por qué (lo pinta el formulario, `api.permisos_ventana`)."""
+    nombre = ALIAS.get(nombre, nombre)
+    if nombre not in ENCARGOS:
+        return False, f"no hay ningún componente «{nombre}»"
+    try:
+        destino = _donde_se_prepara(nombre)
+    except ValueError as exc:
+        return False, str(exc)
+    from . import permisos_ventana
+    return permisos_ventana.posible(destino, red=nombre in DE_RED)
+
+
+def preparar(nombre: str, modo: str = "manual") -> dict:
+    """La ventana en la carpeta del componente con el encargo escrito y sin Enter,
+    en `modo` (`manual` o `bypassPermissions`, decisión 480).
+
+    🔴 Cada encargo acaba con su cierre obligatorio (C-0510 b, decisión 475):
+    Claude dice cómo fue con `scripts/informe.sh cerrar`, y lo que no salió
+    bien —o salió rodeando un fallo— queda apuntado como informe. Uno que no
+    se cierra en dos horas también cuenta (`informes.revisar_preparaciones`)."""
+    from . import agentes, informes
 
     nombre = ALIAS.get(nombre, nombre)
     if nombre not in ENCARGOS:
         raise ValueError(f"no hay ningún componente «{nombre}»: son navegante, reuniones, puente "
-                         "y estudio")
+                         "(y su puerto del teléfono, puente-kvm-movil), estudio y actualizacion")
     destino = _donde_se_prepara(nombre)
     if not destino.is_dir():
         raise ValueError(f"no está en {destino}")
-    pane_id = slots.abrir_en(str(destino), f"preparar-{nombre}", "hub",
-                             agentes.comando(_encargo(nombre)))
-    indice = next((p["window_idx"] for p in tmux.listar_paneles() if p["pane_id"] == pane_id), None)
-    return {"session": "hub", "ventana": indice}
+    cierre = informes.abrir_preparacion(nombre)
+    try:
+        return agentes.preparar_ventana(destino, f"preparar-{nombre}",
+                                        _encargo(nombre) + informes.instruccion_de_cierre(cierre),
+                                        modo=modo, red=nombre in DE_RED)
+    except BaseException:
+        # La ventana no se abrió, y eso ya se le dice a la persona: no cuenta
+        # como un encargo sin cerrar.
+        informes.olvidar_preparacion(cierre)
+        raise

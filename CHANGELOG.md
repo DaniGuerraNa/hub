@@ -15,6 +15,116 @@ cruzar.
 
 ## Sin publicar
 
+## 0.19.0 — 2026-11-28
+
+### Qué tienes que hacer
+
+- **Si usas el estudio**, actualízalo a su 0.10: en la pantalla **Estudio**
+  sale «Hay una versión nueva del estudio» → «Preparar con Claude», y en la
+  ventana, Enter. Trae publicar tu app en tu servidor desde su chat, copias
+  de seguridad e imágenes en el chat.
+- **Si usas el Puente KVM**, después de actualizar recarga su pantalla. Lo
+  nuevo del teléfono (avisos de Teams, ver el Mac) se enciende en la pantalla
+  **Puente KVM** del hub y en los Ajustes del puente.
+- El resto no pide nada: los servicios se reinician solos al actualizar.
+
+### Nuevo
+
+- **Informes de fallos.** Cuando algo falla —al instalar o actualizar, al
+  preparar algo con Claude, en una pantalla, un servicio que se cae— el hub
+  apunta qué falló y en qué paso, **sin nada tuyo**: ni tus carpetas, ni tus
+  proyectos, ni el nombre de tu equipo. Lo ves en la Guía, en «Informes de
+  fallos», con el texto exacto que se mandaría. Sólo sale de tu máquina si lo
+  mandas tú con «Reportar», y para eso hace falta pegar antes el código de
+  alta que te dé quien mantiene el hub. El envío automático existe, pero viene
+  apagado.
+- **Una página propia cuando algo falla** en vez de «Internal Server Error»,
+  que dice en llano qué pasó y dónde está su informe.
+
+- **Puente KVM: avisos de Teams en tu teléfono** (C-0512). El puente mira el
+  icono de Teams del Mac y la franja de sus avisos sin tocarlo, y el
+  secretario te manda «Algo nuevo en Teams» (sin lo que te escribieron) o «No
+  puedo ver tu Mac». Las zonas se marcan en la web del puente (Ajustes →
+  «Avisos de Teams en tu teléfono»), y los avisos se encienden en la pantalla
+  Puente KVM del hub, en «Avisos al teléfono».
+
+- **Puente KVM: ver el Mac desde el teléfono, sólo para mirar** (C-0512). En
+  la pantalla Puente KVM del hub, desde un teléfono dado de alta en Acceso,
+  «Ver el Mac» enseña la pantalla del Mac y lo nuevo de Teams; desde allí no
+  se toca nada. La primera vez, en la PC, «Preparar con Claude» en «Ver el Mac
+  desde el teléfono» publica en tu red privada el puerto del teléfono del
+  puente (nunca su web). «Ver el Mac desde el teléfono» se enciende y se
+  apaga desde el propio teléfono o en la web del puente (Ajustes), y se
+  queda como lo dejes aunque el puente se reinicie o se actualice.
+
+- **Puente KVM: pedirle a Claude que mire, desde el teléfono** (C-0512). En
+  «Ver el Mac», «Pedirle a Claude que mire»: «entra a Teams y mira si tengo
+  algo», «léeme la agenda». Claude sólo navega (cambia de vista, desplaza):
+  no escribe, no pulsa Enter y sólo hace clic en el icono de Teams, así que
+  no puede enviar, contestar ni unirse a nada.
+
+- **Puente KVM: avisos antes de cada reunión de Teams** (C-0512). Claude lee
+  la agenda de hoy cuando se lo pides, o solo por la mañana a la hora que
+  pongas en la web del puente (Ajustes → «La agenda de la mañana»), y el
+  secretario te avisa antes de cada reunión con su título (sólo por Web
+  Push, nunca por Telegram). Se enciende en la
+  pantalla Puente KVM, «Antes de cada reunión de Teams».
+
+- **Puente KVM: de ciertas personas** (C-0512). En la web del puente
+  (Ajustes → «De ciertas personas») escribes unos nombres e instalas el
+  lector con un botón; el aviso dice «de Ana Pérez», o sólo te avisa de esa
+  lista.
+
+- **Publicar una app del estudio en tu servidor, sin salir de su chat**
+  (C-0517, con el estudio 0.10). Le dices a Claude «quiero publicarla» o
+  pulsas «Publicar» en el estudio, y te guía ahí mismo:
+  - si aún no tienes servidor, te dice qué contratar;
+  - «Agregar mi servidor» crea su llave y te la enseña con «Copiar» para
+    pegarla en el panel de tu proveedor;
+  - «Ya la pegué» comprueba que entra;
+  - «Publicar en …» es tu sí. Ves cada paso («Instalando Docker», «Levantando
+    tu app»…) hasta el enlace de la app publicada.
+
+  Convive con lo que ya tenía tu servidor, y «Quitar del servidor» la saca
+  sin borrar sus datos. Sus claves no se guardan en el hub ni en el
+  proyecto, y su IP tampoco, salvo en la dirección de prueba si publicas sin
+  dominio.
+
+  Cada noche tu servidor guarda una copia de la app, y otra va a tu Google
+  Drive o a tu computadora, según elijas. Lo que ya contestaste no se vuelve
+  a preguntar, y sirven Ubuntu 22.04, 24.04 y Debian 12.
+
+### Qué cambia en lo que ya usabas
+
+- **Un disparador «antes de cada evento» ya no salta con cada mensaje que
+  llega**: sólo antes de cada evento, como decía.
+
+- **«Preparar con Claude», «Resolver con Claude» y «Aplicar a…» te dejan
+  elegir cómo trabaja Claude**: «Que me pida permiso» (para cada orden) o
+  «Sin pedir permiso», con un aviso de lo que eso supone. Lo que elijas se
+  recuerda para la próxima vez, y se cambia también en Ajustes → Guía,
+  «Ventanas de Claude». Sin elegir nada, pide permiso, como antes, aunque tu
+  Claude esté configurado para aprobar solo (C-0518); ahora también al
+  aplicar un kit a un proyecto, que antes no lo hacía.
+- **En las dos formas, Claude tiene prohibidas unas cuantas cosas
+  peligrosas**: abrir tu máquina a internet con un túnel, leer tus llaves SSH
+  y los archivos `.env`, usar `sudo`, borrar con `rm -rf` fuera de la carpeta,
+  borrar los datos de Docker (`down -v`), apagar el cortafuegos y `git push`.
+  Si lo intenta, falla sin preguntarte. Es una red, no una garantía.
+- **«Sin pedir permiso» no sale** en un proyecto con guardrail `never`, ni para preparar la red privada (Acceso) o el teléfono del Puente
+  KVM, que cambian lo que tu máquina deja ver a la red: ahí se dice por qué.
+- **Actualizar ya no se para por lo opcional.** Si el asistente no se pone al
+  día, o el canal, los encargos o el secretario no arrancan después, se dice,
+  se apunta y la versión se instala igual. Sólo la paran la web y el muestreo.
+- **«Resolver con Claude»** en Actualizaciones cuando algo frena (cambios sin
+  guardar, una actualización que falló o que no se puede lanzar desde la
+  pantalla), en vez de pedirte que abras una terminal.
+- **Un servicio parado se arranca con un botón** en Máquina, en vez de con una
+  orden que había que escribir.
+- Al terminar, cada encargo de «Preparar con Claude» le pide a Claude que diga
+  cómo fue con una orden de cierre: si elegiste que te pida permiso, verás que
+  te lo pide para ella.
+
 ## 0.18.9 — 2026-11-28
 
 ### Qué tienes que hacer

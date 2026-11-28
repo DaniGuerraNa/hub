@@ -112,8 +112,12 @@ def lanzar(sin_bajar: bool = False) -> dict:
     # Fuera del cgroup de `hub-web` (decisión 344): `actualizar.sh` lo reinicia,
     # y un hijo suyo moriría a mitad de la actualización.
     if con_systemd and not procesos.puede_desasir():
+        # Antes: «Córrela en una terminal». Quien usa el hub no escribe
+        # órdenes (C-0509, decisión 479): la pantalla ofrece «Resolver con
+        # Claude», que la corre desde una ventana de tmux, con su propio scope.
         raise RuntimeError("los servicios van con systemd pero no puedo lanzarla fuera de hub-web: "
-                           "moriría al reiniciarlo. Córrela en una terminal: bash scripts/actualizar.sh")
+                           "moriría al reiniciarlo. Pulsa «Resolver con Claude»: la corre desde una "
+                           "ventana aparte, que no muere al reiniciar")
     orden = f"bash {shlex.quote(str(guion))}" + (" --sin-bajar" if sin_bajar else "")
     if not con_systemd:
         # Sin servicios, actualizar.sh no reinicia nada: lo hace arrancar.sh.

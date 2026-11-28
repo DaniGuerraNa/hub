@@ -104,6 +104,14 @@ class Control:
     # sólo vale para la concesión en que se dio (C-0489).
     concesion: str = ""
     permiso: Permiso | None = None
+    #: «todo» con el control de la pantalla; «navegar» con el que pide el
+    #: teléfono (decisión 473 del hub): sólo las teclas y el clic de
+    #: `navegar.py`, que lo impone el motor en cada acción.
+    alcance: str = "todo"
+    zonas_clic: list = field(default_factory=list)
+    #: La sesión de Claude Code a la que se dio el «navegar» (su `--session-id`):
+    #: los hooks de esa sesión son de este pedido, no «otra sesión».
+    sesion: str = ""
 
     def dar(self, permisos: frozenset[str] = frozenset()) -> None:
         """Da el control con `permisos` (de `PERMISOS`). Sin ellos, ninguno: los
@@ -113,9 +121,20 @@ class Control:
             raise ValueError(f"permiso desconocido: {', '.join(sorted(desconocidos))}")
         self.modo, self.desde, self.motivo = CLAUDE, time.time(), "dado en la pantalla"
         self.ultima_accion = time.time()
+        self.alcance, self.zonas_clic, self.sesion = "todo", [], ""
         self.concesion = uuid.uuid4().hex[:12]
         # Sin casilla, ningún permiso: el de una concesión anterior no pasa a ésta.
         self.permiso = Permiso(self.concesion) if "correcciones" in permisos else None
+
+    def dar_navegar(self, zonas_clic: list, sesion: str = "") -> None:
+        """El control «sólo navegar», para lo que se pide desde el teléfono
+        (`pedidos.py`). Sin permiso de correcciones, y sólo `zonas_clic` para
+        hacer clic. Lo devuelve `retomar` como cualquier otro."""
+        self.modo, self.desde, self.motivo = CLAUDE, time.time(), "sólo navegar, pedido desde el teléfono"
+        self.ultima_accion = time.time()
+        self.alcance, self.zonas_clic, self.sesion = "navegar", list(zonas_clic), sesion
+        self.concesion = uuid.uuid4().hex[:12]
+        self.permiso = None
 
     def permiso_vigente(self) -> Permiso | None:
         """El permiso de correcciones pequeñas, si sigue valiendo.
@@ -168,6 +187,7 @@ class Control:
         e = {"modo": self.modo, "desde": self.desde, "motivo": self.motivo}
         if self.modo == CLAUDE:
             e["caduca"] = self.ultima_accion + INACTIVIDAD_S
+            e["alcance"] = self.alcance
         p = self.permiso_vigente()
         if p is not None:
             e["correcciones"] = {"lineas": p.lineas, "caracteres": p.caracteres,

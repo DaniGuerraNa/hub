@@ -10,6 +10,10 @@
 #   3. escribe su bloque en ~/.ssh/config
 #   4. comprueba que entra de verdad
 #
+# Los alias `estudio-…` no: los escribe sólo el estudio, que da de alta los
+# servidores donde se publican sus apps (C-0517, decisión 482). Un solo
+# escritor por prefijo, o los dos acabarían pisándose el bloque.
+#
 # 🔴 La contraseña no se pasa por argumento, ni se guarda, ni la ve este script:
 # la pide `ssh-copy-id` directamente. Un secreto en la línea de comandos queda
 # en el historial y en `ps`. Y es de un solo uso: después se entra con la clave.
@@ -19,51 +23,50 @@
 # que la protege son sus permisos (600) y que abre ese servidor y ninguno más.
 set -euo pipefail
 
-alias_="${1:-}"; host="${2:-}"; usuario="${3:-}"; puerto="${4:-22}"
-if [[ -z "$alias_" || -z "$host" || -z "$usuario" ]]; then
+config="$HOME/.ssh/config"
+
+uso() {
   echo "uso: bash scripts/alta-conexion.sh <alias> <host> <usuario> [puerto]" >&2
   echo "     p.ej. vps-ejemplo 203.0.113.10 root 22" >&2
   exit 2
-fi
-if [[ ! "$alias_" =~ ^[a-z0-9][a-z0-9._-]*$ ]]; then
-  echo "«$alias_» no sirve como alias: minúsculas, números, punto y guion" >&2
-  exit 2
-fi
+}
+
 # Los tres van tal cual a ~/.ssh/config: un salto de línea añadiría directivas
 # (`ProxyCommand` ejecuta lo que diga en cada conexión) y un guion delante se
 # leería como opción de ssh (C-0122). Se valida antes de crear nada.
-if [[ ! "$host" =~ ^[A-Za-z0-9_.:][A-Za-z0-9_.:-]*$ ]]; then
-  echo "«$host» no sirve como host: un nombre o una IP, sin espacios" >&2
-  exit 2
-fi
-if [[ ! "$usuario" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]]; then
-  echo "«$usuario» no sirve como usuario: letras, números, punto, guion y _" >&2
-  exit 2
-fi
-if [[ ! "$puerto" =~ ^[0-9]{1,5}$ ]] || (( 10#$puerto < 1 || 10#$puerto > 65535 )); then
-  echo "«$puerto» no es un puerto: un número entre 1 y 65535" >&2
-  exit 2
-fi
+validar_alias() {
+  if [[ ! "$1" =~ ^[a-z0-9][a-z0-9._-]*$ ]]; then
+    echo "«$1» no sirve como alias: minúsculas, números, punto y guion" >&2
+    exit 2
+  fi
+}
+validar_host() {
+  if [[ ! "$1" =~ ^[A-Za-z0-9_.:][A-Za-z0-9_.:-]*$ ]]; then
+    echo "«$1» no sirve como host: un nombre o una IP, sin espacios" >&2
+    exit 2
+  fi
+}
+validar_usuario() {
+  if [[ ! "$1" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]]; then
+    echo "«$1» no sirve como usuario: letras, números, punto, guion y _" >&2
+    exit 2
+  fi
+}
+validar_puerto() {
+  if [[ ! "$1" =~ ^[0-9]{1,5}$ ]] || (( 10#$1 < 1 || 10#$1 > 65535 )); then
+    echo "«$1» no es un puerto: un número entre 1 y 65535" >&2
+    exit 2
+  fi
+}
 
-config="$HOME/.ssh/config"
-clave="$HOME/.ssh/$alias_"
-mkdir -p "$HOME/.ssh"; chmod 700 "$HOME/.ssh"
+# Comparando en awk y no con `grep -E`: el punto que admite un alias sería
+# «cualquier letra» en una expresión regular.
+tiene_bloque() {
+  [[ -f "$config" ]] && awk -v a="$1" 'tolower($1) == "host" && $2 == a && NF == 2 { hay = 1 } END { exit !hay }' "$config"
+}
 
-# ── 1 · la clave ─────────────────────────────────────────────────────────────
-if [[ -f "$clave" ]]; then
-  echo "· ya había una clave en $clave; se reutiliza"
-else
-  ssh-keygen -t ed25519 -f "$clave" -N "" -C "hub -> $alias_" >/dev/null
-  echo "· clave nueva en $clave"
-fi
-chmod 600 "$clave"
-
-# ── 2 · el bloque en ~/.ssh/config ───────────────────────────────────────────
-# Antes de tocar nada: un alias repetido hace que ssh use el PRIMERO y el
-# segundo no se aplique nunca — un fallo mudo que se diagnostica fatal.
-if [[ -f "$config" ]] && grep -qiE "^[[:space:]]*Host[[:space:]]+$alias_[[:space:]]*$" "$config"; then
-  echo "· «$alias_» ya está en ~/.ssh/config; no se duplica (revísalo si cambió algo)"
-else
+escribir_bloque() {
+  local alias_="$1" host="$2" usuario="$3" puerto="$4" clave="$5"
   touch "$config"; chmod 600 "$config"
   # La línea en blanco delante evita pegar el bloque al `Host` anterior, que es
   # como un bloque acaba heredando opciones del de arriba.
@@ -75,6 +78,44 @@ else
     printf '    IdentityFile %s\n' "$clave"
     printf '    IdentitiesOnly yes\n'
   } >> "$config"
+}
+
+crear_clave() {
+  local alias_="$1" clave="$HOME/.ssh/$1"
+  if [[ -f "$clave" ]]; then
+    echo "· ya había una clave en $clave; se reutiliza"
+  else
+    ssh-keygen -t ed25519 -f "$clave" -N "" -C "hub -> $alias_" >/dev/null
+    echo "· clave nueva en $clave"
+  fi
+  chmod 600 "$clave"
+}
+
+case "${1:-}" in -*) uso ;; esac
+
+alias_="${1:-}"; host="${2:-}"; usuario="${3:-}"; puerto="${4:-22}"
+if [[ -z "$alias_" || -z "$host" || -z "$usuario" ]]; then
+  uso
+fi
+validar_alias "$alias_"; validar_host "$host"; validar_usuario "$usuario"; validar_puerto "$puerto"
+if [[ "$alias_" == estudio-* ]]; then
+  echo "✗ los alias «estudio-…» los da de alta el estudio, en la tarjeta del servidor de su chat: ponle otro nombre" >&2
+  exit 2
+fi
+
+clave="$HOME/.ssh/$alias_"
+mkdir -p "$HOME/.ssh"; chmod 700 "$HOME/.ssh"
+
+# ── 1 · la clave ─────────────────────────────────────────────────────────────
+crear_clave "$alias_"
+
+# ── 2 · el bloque en ~/.ssh/config ───────────────────────────────────────────
+# Antes de tocar nada: un alias repetido hace que ssh use el PRIMERO y el
+# segundo no se aplique nunca — un fallo mudo que se diagnostica fatal.
+if tiene_bloque "$alias_"; then
+  echo "· «$alias_» ya está en ~/.ssh/config; no se duplica (revísalo si cambió algo)"
+else
+  escribir_bloque "$alias_" "$host" "$usuario" "$puerto" "$clave"
   echo "· bloque «$alias_» añadido a ~/.ssh/config"
 fi
 

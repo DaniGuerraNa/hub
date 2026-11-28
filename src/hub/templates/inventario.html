@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% import "_ui.html" as ui %}
+{% import "_preparar.html" as prep %}
 {% block contenido %}
 
 <style>
@@ -38,7 +39,7 @@
   .kit-cat .kit-cab { gap:8px; }
   .kit-desc { margin:0; color:var(--texto-2); font-size:var(--letra-3); }
   .kit-acciones { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
-  .kit-acciones form { display:flex; gap:8px; flex-wrap:wrap; align-items:center; min-width:0; }
+  .kit-acciones form:not(.con-permisos) { display:flex; gap:8px; flex-wrap:wrap; align-items:center; min-width:0; }
   .kit-acciones select { min-width:0; max-width:100%; }
   .kit-acciones .mono { overflow-wrap:anywhere; }
   .cons { border:1px solid var(--borde); border-radius:var(--r-nav); padding:14px 16px; margin-top:12px; }
@@ -254,13 +255,18 @@
       </form>
       <span class="tenue mono" style="font-size:12px">bash {{ k.instalador }}</span>
     {% elif not k.obligatorio and k.estado in ('instalado', 'en-desarrollo') and aplicables %}
-      <form method="post" action="/kits/aplicar">
+      <form method="post" action="/kits/aplicar" class="con-permisos">
         <input type="hidden" name="kit" value="{{ k.id }}">
-        <select name="proyecto" aria-label="Proyecto al que aplicarlo" required>
-          <option value="">Aplicar a…</option>
-          {% for p in aplicables %}<option value="{{ p.id }}">{{ p.nombre }}</option>{% endfor %}
-        </select>
-        <button>Aplicar</button>
+        {# Pidiendo permiso o sin pedirlo (C-0522, decisión 480); depende
+           también del proyecto que se elija, y eso lo dice el aviso. #}
+        {{ prep.permisos(permisos_ventana(), por_proyecto=true) }}
+        <div class="acciones">
+          <select name="proyecto" aria-label="Proyecto al que aplicarlo" required>
+            <option value="">Aplicar a…</option>
+            {% for p in aplicables %}<option value="{{ p.id }}">{{ p.nombre }}</option>{% endfor %}
+          </select>
+          <button>Aplicar</button>
+        </div>
       </form>
     {% elif k.obligatorio %}
       <span class="tenue" style="font-size:var(--letra-2)">Todos los proyectos la llevan.</span>

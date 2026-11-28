@@ -87,13 +87,14 @@ def _marcas_yml() -> Path:
 
 def declaradas() -> list[Llave]:
     """Las de cada módulo. Se importan aquí, no arriba: ellos importan esto."""
-    from . import chatweb, rele, rele_encargos
+    from . import chatweb, informes, rele, rele_encargos
     from .secretario.agenda import google, ical
     from .secretario.avisos import webpush
     from .secretario.fuentes import correo, telegram as tg_secretario, whatsapp
 
     salida: list[Llave] = []
-    for modulo in (rele, rele_encargos, chatweb, webpush, google, ical, correo, tg_secretario, whatsapp):
+    for modulo in (rele, rele_encargos, chatweb, informes, webpush, google, ical, correo, tg_secretario,
+                   whatsapp):
         salida += list(getattr(modulo, "LLAVES", ()))
     return salida
 

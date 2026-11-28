@@ -36,7 +36,8 @@ from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES, GZipMiddle
 
 from . import consumo as _consumo_mod
 from . import (acceso, agentes, api, asistente, busqueda, canal, catalogo,
-               comandos, config, conversaciones, db, encargos, entrega, entrevistador, ideas, insignias,
+               comandos, config, conversaciones, db, encargos, entrega, entrevistador, extensiones,
+               ideas, informes, insignias,
                interfaz, intercambio, lienzos, maquetas, navegacion, navegador, opcionales, orquestador,
                programados, registry, restauracion, rele, rele_encargos, salud, servicios,
                slots, snapshotter, terminal, tiempos, tmux, transcripts)
@@ -592,6 +593,13 @@ class _EstaticosSinCache(StaticFiles):
 
 app.mount("/static", _EstaticosSinCache(directory=str(_AQUI / "static")), name="static")
 
+# Lo que sólo tiene el hub de quien lo mantiene (decisión 477): en el producto,
+# nada. Pasa por la misma puerta y el mismo `Origin` que lo demás. Sus rutas
+# pintan y vuelven como las de aquí: `vista` y `volver` son su puerta (las
+# privadas siguen siendo de este módulo; `test_puertas`).
+for _rutas_especiales in extensiones.cargar().rutas:
+    app.include_router(_rutas_especiales)
+
 
 def conexion():
     # 🔴 `asegurar_home()` hace `mkdir` y estaba FUERA de toda guarda: con
@@ -640,6 +648,16 @@ def _volver(destino: str = "/", aviso: str | None = None,
         destino = (f"{destino}{separador}aviso={quote(aviso)}{'&fugaz=1' if fugaz else ''}"
                    f"{'&hecho=1' if hecho and not fugaz else ''}{fragmento}")
     return RedirectResponse(destino, status_code=303)
+
+
+def vista(request: Request, plantilla: str, datos: dict):
+    """`_vista` para las rutas de `extensiones` (decisión 477)."""
+    return _vista(request, plantilla, datos)
+
+
+def volver(destino: str = "/", aviso: str | None = None, fugaz: bool = False) -> RedirectResponse:
+    """`_volver` para las rutas de `extensiones` (decisión 477)."""
+    return _volver(destino, aviso, fugaz=fugaz)
 
 
 @app.exception_handler(registry.YamlInvalido)
@@ -771,6 +789,41 @@ def _indice_ilegible(request: Request, exc: Exception):
         "sólo el índice.</p></body>"
     )
     return HTMLResponse(cuerpo, status_code=503)
+
+
+@app.exception_handler(Exception)
+async def _fallo_del_hub(request: Request, exc: Exception):
+    """Lo que no esperaba ninguna ruta: una página propia y un informe (C-0509 y C-0510, decisión 479).
+
+    Antes salía `Internal Server Error`, en inglés y sin salida: quien usa el
+    hub no sabía si era culpa suya ni qué hacer, y quien lo mantiene no se
+    enteraba. Ahora se apunta un informe sin datos de la persona (la clase de
+    la excepción y los marcos de `src/hub/`, nunca el mensaje: decisión 475),
+    y se le dice en llano qué pasó y dónde verlo. Starlette vuelve a lanzar la
+    excepción después, así que el registro de `hub-web` la sigue teniendo
+    entera. A `/api/…` y a quien no pide una página, JSON.
+    """
+    ruta = request.url.path
+    informe = await run_in_threadpool(informes.apuntar, "web",
+                                      de="api" if ruta.startswith("/api/") else "pantalla", exc=exc)
+    texto = "El hub falló al hacer esto. No es algo que hicieras mal."
+    if ruta.startswith(("/api/", *SIN_PUERTA)) or "text/html" not in request.headers.get("accept", ""):
+        return JSONResponse({"ok": False, "error": texto, "informe": bool(informe)}, status_code=500)
+    try:
+        respuesta = await run_in_threadpool(_vista, request, "fallo.html", {
+            "titulo": "Algo falló", "seccion": "", "informe": informe})
+    except Exception as fallo:  # noqa: BLE001 — pintar con el raíl puede ser lo que falla
+        print(f"[web] no se pudo pintar la página de fallo: {type(fallo).__name__}: {fallo}", flush=True)
+        return HTMLResponse(
+            "<!doctype html><meta charset=utf-8><title>Hub — algo falló</title>"
+            "<body style='font:14px/1.6 system-ui;max-width:70ch;margin:8vh auto;padding:0 5vw'>"
+            f"<h1 style='font-size:20px'>Algo falló</h1><p>{texto}</p>"
+            + ("<p>Se ha apuntado un informe del fallo, sin datos tuyos. Lo ves, y lo mandas si "
+               "quieres, en <a href='/guia#informes-fallos'>Guía → Informes de fallos</a>.</p>"
+               if informe else "") + "<p><a href='/'>Volver al panorama</a></p></body>",
+            status_code=500)
+    respuesta.status_code = 500
+    return respuesta
 
 
 # ─────────────────────────── vistas ───────────────────────────
@@ -985,6 +1038,33 @@ def canjear_alta(request: Request, codigo: str):
         path="/",
     )
     return respuesta
+
+
+@app.get("/api/acceso/aparato")
+def api_acceso_aparato(request: Request):
+    """La puerta de lectura del hub para el Puente KVM (C-0512, decisión 472).
+
+    Su `/movil` —la pantalla del Mac en el teléfono, en su propio puerto— deja
+    entrar sólo a un aparato dado de alta aquí. La cookie de alta le llega,
+    porque una cookie no distingue puertos (medido), pero quién está dado de
+    alta lo sabe el hub: el puente pregunta con el testigo y el nombre por el
+    que llegó el teléfono, y aquí se contesta sí o no y el nombre del aparato.
+    Ni el testigo ni su hash salen de aquí, y no hay segunda alta de aparatos.
+
+    🔴 **Sólo desde esta máquina**, con el criterio de la terminal: el nombre
+    de casa y la conexión de loopback, y sin `Origin` (no la pide un
+    navegador). Desde fuera serviría para probar testigos."""
+    if not _es_de_casa(request.headers.get("host"), _ip(request)) or request.headers.get("origin"):
+        return JSONResponse({"detail": "esto sólo se pregunta desde esta máquina"}, status_code=403)
+    host = request.headers.get("x-hub-host") or ""
+    nombre = acceso.nombre_de_host(host)
+    de_fuera = bool(nombre) and nombre not in acceso.HOSTS_LOCALES and nombre in acceso.hosts(tolerante=True)
+    dispositivo = acceso.reconocer(request.headers.get("x-hub-dispositivo")) if de_fuera else None
+    if dispositivo:
+        acceso.marcar_uso(str(dispositivo.get("id")))
+    return {"host": de_fuera,
+            "aparato": {"id": str(dispositivo.get("id")), "nombre": str(dispositivo.get("nombre") or "")}
+            if dispositivo else None}
 
 
 @app.post("/acceso/revocar")
@@ -1901,21 +1981,82 @@ def reuniones_copiar_agente():
                                  "instalar.cmd dentro de esa carpeta.")
 
 
+def _modo_pedido(f) -> tuple[str, str | None]:
+    """El modo que pide el formulario de un «Preparar con Claude» (C-0522,
+    decisión 480), y lo que haya que decir si no se pudo recordar.
+
+    Sin `permisos` (un formulario de antes, un enlace) es `manual`, el de
+    quien no elige. Sólo se recuerda si el formulario ofrecía las dos
+    (`permisos_recordar`): donde sólo está «Que me pida permiso» (/acceso),
+    usarla no puede borrar la elección de la persona."""
+    from . import permisos_ventana
+    clave = str(f.get("permisos") or "")
+    if clave not in permisos_ventana.MODOS:
+        return agentes.MODO_PREPARAR, None
+    nota = None
+    if f.get("permisos_recordar") == "si":
+        try:
+            permisos_ventana.elegir(clave)
+        except (permisos_ventana.Ilegible, OSError) as exc:
+            nota = f"No se pudo recordar tu elección para la próxima vez: {exc}."
+    return permisos_ventana.MODOS[clave], nota
+
+
+def _preparar_en_modo(abrir, modo: str) -> tuple[dict, str | None]:
+    """Abre con `abrir(modo)`, y si «Sin pedir permiso» no se ofrece ahí
+    (`permisos_ventana.NoAqui`), en `manual`, diciéndolo: el lado seguro y
+    sin cortar a quien no programa (480). Quien cae a `manual` es la ruta,
+    nunca la puerta."""
+    from . import permisos_ventana
+    try:
+        return abrir(modo), None
+    except permisos_ventana.NoAqui as exc:
+        return abrir(agentes.MODO_PREPARAR), f"Se abrió pidiéndote permiso para cada orden: {exc}."
+
+
+def _a_la_ventana(hecho: dict, *notas: str | None):
+    destino = f"/trabajo?session={quote(hecho['session'])}"
+    if hecho["ventana"] is not None:
+        destino += f"&ventana={hecho['ventana']}"
+    aviso = " ".join(n for n in notas if n)
+    # No fugaz: si la ventana no es como la pidió, que se lea (480).
+    return _volver(destino, aviso, hecho=True) if aviso else _volver(destino)
+
+
 @app.post("/componentes/preparar")
 async def componentes_preparar(request: Request):
-    """La ventana en la carpeta del componente con el encargo escrito y sin Enter (decisión 293)."""
+    """La ventana en la carpeta del componente con el encargo escrito y sin Enter (decisión 293),
+    pidiendo permiso o sin pedirlo, como se elija en el formulario (480)."""
     from . import componentes
     f = await request.form()
     nombre = str(f.get("nombre") or "")
     volver = componentes.PANTALLA.get(componentes.ALIAS.get(nombre, nombre), "/")
+    modo, nota = _modo_pedido(f)
     try:
-        hecho = componentes.preparar(nombre)
+        hecho, cayo = _preparar_en_modo(lambda m: componentes.preparar(nombre, modo=m), modo)
     except (ValueError, RuntimeError, tmux.TmuxNoDisponible) as exc:
         return _volver(volver, f"No se abrió la ventana: {exc}")
-    destino = f"/trabajo?session={quote(hecho['session'])}"
-    if hecho["ventana"] is not None:
-        destino += f"&ventana={hecho['ventana']}"
-    return _volver(destino)
+    return _a_la_ventana(hecho, cayo, nota)
+
+
+@app.post("/permisos-ventana")
+def permisos_ventana_elegir(permisos: str = Form(""), destino: str = Form("/guia#ventanas-claude")):
+    """Ajustes → Guía: cómo se abren las ventanas de «Preparar con Claude»
+    (C-0522, decisión 480). Lo mismo que recuerda cada formulario."""
+    from . import permisos_ventana
+    try:
+        permisos_ventana.elegir(permisos)
+    except ValueError:
+        return _volver(destino, "No se entiende esa forma: no se ha cambiado nada.")
+    except permisos_ventana.Ilegible as exc:
+        return _volver(destino, f"No se ha cambiado nada: {exc}.")
+    except OSError as exc:
+        return _volver(destino, f"No se pudo guardar: {exc}")
+    if permisos == permisos_ventana.SIN_PREGUNTAR:
+        return _volver(destino, "Guardado: las ventanas de Claude saldrán «Sin pedir permiso» "
+                                "donde se pueda.", fugaz=True)
+    return _volver(destino, "Guardado: las ventanas de Claude te pedirán permiso para cada orden.",
+                   fugaz=True)
 
 
 @app.get("/api/componentes")
@@ -1934,8 +2075,33 @@ def puente_vista(request: Request):
     llega: escucha sólo en 127.0.0.1 y no pasa por la puerta de /acceso."""
     anfitrion = request.headers.get("host")
     local = bool(anfitrion) and _es_de_casa(anfitrion, _ip(request))
-    return _vista(request, "puente.html", {"p": api.puente(local), "titulo": "Puente KVM",
+    # El nombre de fuera por el que se entró, si es uno de acceso.yml: con él se
+    # arma «Ver el Mac» del teléfono (472). Nunca uno de casa ni uno que no esté.
+    nombre = acceso.nombre_de_host(anfitrion)
+    de_fuera = nombre if (not local and nombre and nombre not in acceso.HOSTS_LOCALES
+                          and nombre in acceso.hosts(tolerante=True)) else None
+    return _vista(request, "puente.html", {"p": api.puente(local, de_fuera), "titulo": "Puente KVM",
                                            "seccion": "puente"})
+
+
+@app.post("/puente/avisos")
+async def puente_avisos(request: Request):
+    """Encender o apagar un aviso del Puente KVM al teléfono (decisión 471): un
+    disparador del secretario, que es quien lo manda. Formulario normal."""
+    from . import opcionales
+    from .secretario import disparadores
+
+    if not opcionales.encendida("puente-kvm"):
+        return _volver("/puente", "El Puente KVM está apagado en esta instalación.")
+    form = await request.form()
+    clase = str(form.get("clase") or "")
+    encendido = form.get("encendido") == "si"
+    try:
+        disparadores.poner_de_puente(clase, encendido, **{k: form.get(k) for k in ("pausa", "minutos", "horas", "antes")})
+    except Exception as exc:  # noqa: BLE001 — lo que falte se dice, y no se guarda nada
+        return _volver("/puente#avisos", f"No se guardó: {exc}.")
+    nombre = disparadores.PUENTE.get(clase, {}).get("nombre", "El aviso")
+    return _volver("/puente#avisos", f"«{nombre}»: {'encendido' if encendido else 'apagado'}.", fugaz=True)
 
 
 @app.get("/estudio")
@@ -1943,10 +2109,13 @@ def estudio_vista(request: Request):
     """El estudio, si está encendido: si contesta, sus proyectos y cómo se
     abre (decisión 461). Abrirlo, con el mismo criterio que /puente: sólo
     desde la PC donde corre."""
+    return _vista(request, "estudio.html", {"e": api.estudio(_desde_casa(request)),
+                                            "titulo": "Estudio", "seccion": "estudio"})
+
+
+def _desde_casa(request: Request) -> bool:
     anfitrion = request.headers.get("host")
-    local = bool(anfitrion) and _es_de_casa(anfitrion, _ip(request))
-    return _vista(request, "estudio.html", {"e": api.estudio(local), "titulo": "Estudio",
-                                            "seccion": "estudio"})
+    return bool(anfitrion) and _es_de_casa(anfitrion, _ip(request))
 
 
 @app.post("/opcionales")
@@ -2735,21 +2904,22 @@ def kits_instalar(id: str = Form(...)):
 
 
 @app.post("/kits/aplicar")
-def kits_aplicar(kit: str = Form(...), proyecto: str = Form(...)):
+def kits_aplicar(kit: str = Form(...), proyecto: str = Form(...), permisos: str = Form(""),
+                 permisos_recordar: str = Form("")):
     """«Aplicar a…»: la misma ventana que prepara el asistente (decisión 287),
-    con el encargo escrito y sin Enter. Lo lanza la persona y ve los cambios."""
+    con el encargo escrito y sin Enter. Lo lanza la persona y ve los cambios,
+    pidiendo permiso o sin pedirlo, como elija (480). Síncrona a propósito:
+    tmux y sqlite van al hilo aparte, no al bucle de eventos."""
     volver = "/inventario?ver=kits#catalogo"
+    modo, nota = _modo_pedido({"permisos": permisos, "permisos_recordar": permisos_recordar})
     con = conexion()
     try:
-        hecho = agentes.preparar_kits(con, proyecto, [kit])
+        hecho, cayo = _preparar_en_modo(lambda m: agentes.preparar_kits(con, proyecto, [kit], modo=m), modo)
     except (agentes.GuardrailBloqueado, ValueError, RuntimeError, tmux.TmuxNoDisponible) as exc:
         return _volver(volver, f"No se preparó: {exc}")
     finally:
         con.close()
-    destino = f"/trabajo?session={quote(hecho['session'])}"
-    if hecho["ventana"] is not None:
-        destino += f"&ventana={hecho['ventana']}"
-    return _volver(destino)
+    return _a_la_ventana(hecho, cayo, nota)
 
 
 @app.post("/kits/instalar-en-maquina")
@@ -3059,7 +3229,7 @@ def api_lienzo_borrar(proyecto_id: str, lienzo_id: str):
 
 
 @app.get("/actualizaciones")
-def actualizaciones_vista(request: Request, aviso: str = ""):
+def actualizaciones_vista(request: Request, aviso: str = "", resolver: int = 0):
     """Qué versión tienes, si hay otra y el botón para ponerla (decisión 296).
 
     Al entrar se mira otra vez si lo apuntado tiene más de cinco minutos:
@@ -3071,7 +3241,7 @@ def actualizaciones_vista(request: Request, aviso: str = ""):
     except Exception as exc:  # noqa: BLE001 — sin red se enseña lo último que se supo
         print(f"[actualizaciones] no se pudo mirar la versión publicada: {exc}", flush=True)
     return _vista(request, "actualizaciones.html", {
-        **api.actualizaciones(), "aviso": aviso,
+        **api.actualizaciones(), "aviso": aviso, "resolver": bool(resolver),
         "titulo": "Actualizaciones", "seccion": "actualizaciones",
     })
 
@@ -3124,7 +3294,7 @@ def actualizaciones_aplicar(sin_bajar: str = Form("")):
     try:
         actualizacion.lanzar(sin_bajar=bool(sin_bajar))
     except RuntimeError as exc:
-        return _volver("/actualizaciones", f"No se lanzó: {exc}")
+        return _volver("/actualizaciones?resolver=1#resolver", f"No se lanzó: {exc}")
     return _volver("/actualizaciones")
 
 
@@ -3140,10 +3310,70 @@ def guia_vista(request: Request):
     con = conexion()
     try:
         return _vista(request, "guia.html", {
-            "g": api.guia(con), "titulo": "Guía", "seccion": "guia",
+            "g": api.guia(con), "inf": api.informes_fallos(), "titulo": "Guía", "seccion": "guia",
         })
     finally:
         con.close()
+
+
+# ── Informes de fallos (C-0510, decisión 476) ────────────────────────────────
+#
+# Todo desde la Guía y con un botón: pegar el código de alta, mandar uno
+# (exactamente el que se ve), descartarlo, y el envío automático, que viene
+# apagado. El `Origin` lo mira el middleware, como en todo POST.
+
+_VOLVER_INFORMES = "/guia#informes-fallos"
+
+
+@app.post("/informes-fallos/alta")
+def informes_fallos_alta(codigo: str = Form("")):
+    try:
+        datos = informes.dar_de_alta(codigo)
+    except informes.AltaInvalida as exc:
+        return _volver(_VOLVER_INFORMES, f"No se dio de alta: {exc}.")
+    except OSError as exc:
+        return _volver(_VOLVER_INFORMES, f"No se pudo guardar el alta: {exc}")
+    servidor = urlsplit(datos["url"]).hostname
+    return _volver(_VOLVER_INFORMES, f"Dada de alta: los informes que mandes van a {servidor}.", fugaz=True)
+
+
+@app.post("/informes-fallos/baja")
+def informes_fallos_baja():
+    informes.dar_de_baja()
+    return _volver(_VOLVER_INFORMES, "Dada de baja: ya no se manda nada, y el envío automático se apagó.",
+                   fugaz=True)
+
+
+@app.post("/informes-fallos/enviar")
+def informes_fallos_enviar(id: str = Form(""), visto: str = Form("")):
+    try:
+        informes.enviar(id, visto=visto or None)
+    except (informes.EnvioFallido, ValueError) as exc:
+        return _volver(_VOLVER_INFORMES, f"No se mandó: {exc}.")
+    return _volver(_VOLVER_INFORMES, "Mandado. Gracias: así se arregla antes.", fugaz=True)
+
+
+@app.post("/informes-fallos/descartar")
+def informes_fallos_descartar(id: str = Form("")):
+    try:
+        informes.descartar(id)
+    except ValueError as exc:
+        return _volver(_VOLVER_INFORMES, f"No se descartó: {exc}.")
+    return _volver(_VOLVER_INFORMES, "Descartado: no se manda.", fugaz=True)
+
+
+@app.post("/informes-fallos/automatico")
+def informes_fallos_automatico(encendido: str = Form("")):
+    if encendido not in ("si", "no"):
+        return _volver(_VOLVER_INFORMES, "No se entiende si encenderlo o apagarlo: no se ha cambiado nada.")
+    try:
+        informes.poner_automatico(encendido == "si")
+    except informes.EnvioFallido as exc:
+        return _volver(_VOLVER_INFORMES, f"No se encendió: {exc}.")
+    if encendido == "si":
+        return _volver(_VOLVER_INFORMES, "Envío automático encendido: cada diez minutos se mandan los que "
+                                         "haya, sin preguntar.", fugaz=True)
+    return _volver(_VOLVER_INFORMES, "Envío automático apagado: sólo se manda lo que tú mandes.", fugaz=True)
 
 
 @app.get("/api/guia")
@@ -5149,6 +5379,21 @@ def api_secretario_push_prueba():
     finally:
         con.close()
     return JSONResponse({"ok": True})
+
+
+@app.post("/salud/levantar")
+def salud_levantar(nombre: str = Form("")):
+    """«Arrancarlo» en la salud de Máquina (C-0509, decisión 479): el botón en
+    vez del `systemctl` que se le pedía escribir. `salud.levantar` sólo
+    arranca los de su lista y los ya habilitados; espera su señal en el pool de
+    hilos (ruta síncrona). El `Origin` lo mira el middleware."""
+    try:
+        estado, texto = salud.levantar(nombre)
+    except ValueError as exc:
+        return _volver("/maquina#salud", f"No se arrancó: {exc}.")
+    if estado == "encendido":
+        return _volver("/maquina#salud", texto, fugaz=True)
+    return _volver("/maquina#salud", texto, hecho=estado == "sin-senal")
 
 
 @app.post("/secretario/encender")

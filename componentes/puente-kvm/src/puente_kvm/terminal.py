@@ -324,7 +324,7 @@ def _anclada(regla: str, base: Path) -> str:
     return f"{m[1]}(/{base.as_posix()}{m[2]})" if m else regla
 
 
-def ajustes_de_sesion(saltar: bool) -> tuple[str, Path]:
+def ajustes_de_sesion(saltar: bool, ruta: Path | None = None) -> tuple[str, Path]:
     """Las fuentes de ajustes y el archivo de `--settings` de la siguiente sesión.
 
     Se escribe en cada arranque, así que un cambio en los ajustes de la persona
@@ -362,7 +362,9 @@ def ajustes_de_sesion(saltar: bool) -> tuple[str, Path]:
     # la clave en «user», «local», `--settings` o la política.
     if saltar and usuario.get("skipDangerousModePermissionPrompt") is True:
         datos["skipDangerousModePermissionPrompt"] = True
-    ruta = config.hogar() / "claude-sesion.json"
+    # `ruta`: otro archivo para otra sesión (la del teléfono, `pedidos.py`), que
+    # no puede pisar el de la conversación abierta de la persona.
+    ruta = ruta or config.hogar() / "claude-sesion.json"
     _escribir_privado(ruta, json.dumps(datos, indent=2, ensure_ascii=False))
     (config.hogar() / "claude-sin-preguntar.json").unlink(missing_ok=True)  # el de antes de C-0471
     fuentes = "user,project,local" if _se_autentica(usuario) else "project,local"

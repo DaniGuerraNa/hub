@@ -70,6 +70,11 @@ def direccion() -> str:
     return f"http://{consulta_local.ANFITRION}:{puerto()}"
 
 
+def es_id(id_: str | None) -> bool:
+    """Si es un id de proyecto del estudio, de los que caben en una dirección."""
+    return bool(_ID.fullmatch(id_ or ""))
+
+
 def direccion_de(id_: str) -> str | None:
     """Dónde se abre un proyecto del estudio; None si el id no es de los que
     caben en una dirección."""
@@ -151,3 +156,4 @@ def kit() -> Path | None:
     """Dónde está instalado el kit del estudio, la versión más alta; None si
     no está. Lo mismo que da `bash scripts/kit.sh ruta estudio`."""
     return kits.resolver(KIT)
+

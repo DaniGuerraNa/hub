@@ -201,7 +201,8 @@ def test_preparar_un_componente_abre_su_ventana_con_el_encargo_sin_enter(cliente
     monkeypatch.setattr(slots, "abrir_en", abrir_en)
     monkeypatch.setattr(tmux, "listar_paneles", lambda: [{"pane_id": "%9", "window_idx": 4}])
     r = _post(cliente, "/api/componentes/preparar", json={"nombre": "navegante"}).json()
-    assert r == {"ok": True, "session": "hub", "ventana": 4}
+    # Lo pide el asistente, no un botón: siempre pidiendo permiso (C-0522, 480).
+    assert r == {"ok": True, "session": "hub", "ventana": 4, "modo": "manual"}
     assert abiertas == [(str(tmp_path / "laboratorio-que-no-existe"), "preparar-navegador-lab", "hub")]
 
 

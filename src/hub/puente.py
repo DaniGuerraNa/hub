@@ -24,6 +24,14 @@ abrirlo en una pestaña aparte.
 La pregunta la hace `consulta_local`, el cliente común de los programas
 aparte (decisión 461): un GET HTTP/1.0 por un socket propio, con un plazo
 absoluto y un tope de bytes.
+
+**La segunda pregunta, `novedades`** (decisión 471): si el puente ve el Mac y
+si apareció algo nuevo en Teams, para los avisos del secretario
+(`secretario.disparadores.por_puente`). Es la única que se hace fuera de
+/puente, y sólo con un aviso del puente encendido: de lo que contesta sólo
+pasa por qué no ve el Mac (lista cerrada), cuántas novedades hay y, de cada
+una, su zona y —si la persona eligió esa lista en el puente— de quién es.
+Nunca lo que dice el aviso.
 """
 
 from __future__ import annotations
@@ -42,8 +50,9 @@ TOPE_BYTES = 256 * 1024
 
 _ANFITRION = consulta_local.ANFITRION
 
-#: Lo único que sale de aquí.
-CLAVES = ("vivo", "aparato", "conectado", "control", "motivo", "version")
+#: Lo único que sale de aquí. `movil`: si «Ver el Mac desde el teléfono»
+#: está encendido en el puente, y su puerto (decisión 472).
+CLAVES = ("vivo", "aparato", "conectado", "control", "motivo", "version", "movil")
 
 #: Con qué está conectado, por su `tipo`. Otro tipo no se nombra.
 APARATOS = {"jetkvm": "JetKVM", "simulador": "Mac simulado (sin aparato)"}
@@ -110,6 +119,11 @@ def _filtrar(datos: dict) -> dict[str, Any]:
     version = datos.get("version")
     if isinstance(version, str) and _VERSION.fullmatch(version):
         salida["version"] = version
+    movil = datos.get("movil") if isinstance(datos.get("movil"), dict) else {}
+    puerto_movil = movil.get("puerto")
+    if isinstance(puerto_movil, int) and not isinstance(puerto_movil, bool) and 0 < puerto_movil < 65536:
+        # Sin quién lo ha mirado: los nombres de los aparatos son de su pantalla.
+        salida["movil"] = {"encendido": movil.get("encendido") is True, "puerto": puerto_movil}
     return salida
 
 
@@ -127,6 +141,77 @@ def estado(espera: float = ESPERA_S) -> dict[str, Any]:
     if not isinstance(datos, dict):
         return _sin_estado("contesta algo que no es su estado")
     return _filtrar(datos)
+
+
+#: Por qué no ve el Mac, como lo dice el puente (su `vigilancia.VISTAS`), en llano.
+VISTAS = {
+    "ok": "lo ve",
+    "sin_aparato": "no está conectado al JetKVM",
+    "reposo": "el Mac está en reposo",
+    "sin_usb": "el JetKVM no ve el Mac por USB",
+    "sin_senal": "no le llega la imagen del Mac",
+    "sin_imagen": "no le llega la imagen del Mac",
+}
+#: Las zonas que vigila: el icono de Teams en el Dock y la franja de los avisos.
+ZONAS = ("insignia", "franja")
+QUIEN_MAX = 60
+TITULO_MAX = 120
+EVENTOS_MAX = 40
+_FECHA = re.compile(r"\d{4}-\d{2}-\d{2}")
+_HORA = re.compile(r"(?:[01]\d|2[0-3]):[0-5]\d")
+NOVEDADES_MAX = 50
+
+
+def _numero(valor: object) -> float | None:
+    return float(valor) if isinstance(valor, (int, float)) and not isinstance(valor, bool) else None
+
+
+def novedades(desde: int = 0, espera: float = ESPERA_S) -> dict[str, Any]:
+    """Lo nuevo que vio la vigilancia de Teams del puente después de la novedad `desde`.
+
+    `vivo`, `activa` (si vigila), `vista` (de `VISTAS`) y desde cuándo,
+    `arranque` (si cambia, el puente se reinició y su cuenta empezó de cero),
+    `ultima` y `novedades`: cada una con `n`, `t`, `zona` y, si la persona
+    eligió esa lista en el puente, `quien`. Nunca lanza."""
+    try:
+        datos = consulta_local.pedir_json(puerto(), f"/api/novedades?desde={max(0, int(desde))}", espera,
+                                          TOPE_BYTES, que="sus novedades")
+    except consulta_local.NoContesta as exc:
+        return {"vivo": False, "motivo": exc.motivo}
+    if not isinstance(datos, dict):
+        return {"vivo": False, "motivo": "contesta algo que no son sus novedades"}
+    lista = []
+    for x in datos.get("novedades") if isinstance(datos.get("novedades"), list) else []:
+        if not isinstance(x, dict) or x.get("zona") not in ZONAS or _numero(x.get("n")) is None:
+            continue
+        nov: dict[str, Any] = {"n": int(x["n"]), "t": _numero(x.get("t")), "zona": x["zona"]}
+        quien = consulta_local.recortar(x.get("quien"), QUIEN_MAX)
+        if quien:
+            nov["quien"] = quien
+        lista.append(nov)
+    return {"vivo": True, "activa": datos.get("activa") is True,
+            "vista": datos.get("vista") if datos.get("vista") in VISTAS else None,
+            "vista_desde": _numero(datos.get("vista_desde")), "arranque": _numero(datos.get("arranque")),
+            "ultima": int(_numero(datos.get("ultima")) or 0), "novedades": lista[-NOVEDADES_MAX:],
+            "agenda": _agenda(datos.get("agenda"))}
+
+
+def _agenda(a: Any) -> dict[str, Any] | None:
+    """La agenda del día que Claude leyó del calendario de Teams y apuntó en el
+    puente (decisión 473): fecha, y de cada evento sólo título, inicio y fin.
+    Lo que no tenga esa forma no pasa."""
+    if not isinstance(a, dict) or not isinstance(a.get("fecha"), str) or not _FECHA.fullmatch(a["fecha"]):
+        return None
+    eventos = []
+    for e in a.get("eventos") if isinstance(a.get("eventos"), list) else []:
+        if not isinstance(e, dict) or not isinstance(e.get("inicio"), str) or not _HORA.fullmatch(e["inicio"]):
+            continue
+        titulo = consulta_local.recortar(e.get("titulo"), TITULO_MAX)
+        if not titulo:
+            continue
+        fin = e.get("fin") if isinstance(e.get("fin"), str) and _HORA.fullmatch(e["fin"]) else None
+        eventos.append({"titulo": titulo, "inicio": e["inicio"], "fin": fin})
+    return {"fecha": a["fecha"], "eventos": eventos[:EVENTOS_MAX]}
 
 
 def para_fuera(e: dict[str, Any]) -> dict[str, Any]:

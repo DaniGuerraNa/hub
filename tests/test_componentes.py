@@ -264,6 +264,9 @@ def test_preparar_abre_una_ventana_con_el_encargo_escrito_y_sin_enter(cliente, t
     assert ruta == str(lab) and sesion == "hub"
     assert "claude" in texto and "no uses sudo" in texto
     assert not texto.endswith("\n")
+    # C-0518: el modo va escrito. Sin él hereda el `defaultMode` de la persona
+    # (`auto`, `bypassPermissions`…) y «pide permiso para cada orden» no se cumple.
+    assert "--permission-mode manual" in texto
 
 
 def test_preparar_algo_que_no_es_un_componente_no_abre_nada(cliente, monkeypatch):

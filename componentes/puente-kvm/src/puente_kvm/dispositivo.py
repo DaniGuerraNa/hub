@@ -47,6 +47,11 @@ class Dispositivo(abc.ABC):
     async def captura(self) -> Image.Image:
         """La pantalla entera, en RGB, a la resolución que entrega el aparato."""
 
+    async def foto(self) -> Image.Image:
+        """La pantalla entera, como `captura`, sin parar el bucle mientras se hace
+        (la vigilancia de Teams mira una por segundo). Por omisión, la captura."""
+        return await self.captura()
+
     async def miniatura(self, ancho: int) -> Image.Image:
         """La pantalla reducida a `ancho` para mirarla (el directo), no para leerla.
 

@@ -27,7 +27,9 @@ ajeno corriendo en tu máquina.
 - **Instalar** lo trae a tu máquina (lo mismo que `kit.sh instalar`).
 - **Aplicar a…**: eliges el proyecto y te lleva a una ventana en su carpeta con
   el encargo escrito y sin lanzar. Pulsas Enter y esa sesión te enseña lo que
-  va a escribir antes de hacerlo.
+  va a escribir antes de hacerlo; o, si elegiste «Sin pedir permiso» junto al
+  botón (no sale en proyectos con guardrail `never`), lo escribe y te
+  cuenta qué cambió al acabar cada kit, con un commit por kit.
 - Un kit **de máquina** dice **Ponerlo en esta máquina**: abre una ventana con
   su instalador escrito, para que lo mires y lo lances tú.
 

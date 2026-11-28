@@ -17,7 +17,13 @@
     <div style="flex:1;min-width:0">
       <strong>{{ r.nombre }}</strong>
       <div class="tenue" style="font-size:13px">{{ r.detalle }}</div>
-      {% if r.arreglo %}<div style="font-size:var(--letra-2);margin-top:3px">Arreglo: <code>{{ r.arreglo }}</code></div>{% endif %}
+      {% if r.boton %}{# Un botón en vez de la orden (C-0509, decisión 479). #}
+      <form method="post" action="{{ r.boton.accion }}" class="salud-boton">
+        <input type="hidden" name="nombre" value="{{ r.boton.nombre }}">
+        <button class="boton principal">{{ r.boton.texto }}</button>
+        <details class="tenue"><summary>O a mano</summary><code>{{ r.arreglo }}</code></details>
+      </form>
+      {% elif r.arreglo %}<div style="font-size:var(--letra-2);margin-top:3px">Arreglo: <code>{{ r.arreglo }}</code></div>{% endif %}
     </div>
   </div>
 {% endmacro %}
@@ -38,6 +44,7 @@
                 border-bottom:1px solid var(--borde); }
   .salud-fila:last-child { border-bottom:none; }
   .salud-fila code { overflow-wrap:anywhere; }
+  .salud-boton { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-top:6px; font-size:var(--letra-2); }
   .salud-pie > summary { display:flex; gap:12px; align-items:center; padding:10px 14px; }
   .salud-pie[open] > summary { border-bottom:1px solid var(--borde); }
 </style>

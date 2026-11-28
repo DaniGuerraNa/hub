@@ -37,17 +37,48 @@
    cuando no hay de dónde traer su kit (C-0503). #}
 {% macro cabeza(explica, componente, pregunta, hay_asistente, preparar=true) %}
   <p>{{ explica }}</p>
-  <div class="acciones">
-    {% if preparar %}
-    <form method="post" action="/componentes/preparar">
-      <input type="hidden" name="nombre" value="{{ componente }}">
+  {% if preparar %}
+  <form method="post" action="/componentes/preparar" class="con-permisos">
+    <input type="hidden" name="nombre" value="{{ componente }}">
+    {{ permisos(permisos_ventana(componente)) }}
+    <div class="acciones">
       <button class="boton principal" title="Abre una ventana con Claude en su carpeta y el encargo escrito; lo lanzas tú con Enter">Preparar con Claude</button>
-    </form>
-    {% endif %}
-    {% if hay_asistente %}
+      {% if hay_asistente %}
+      <button type="button" class="boton" data-guiame="{{ pregunta }}">Guíame</button>
+      {% endif %}
+    </div>
+  </form>
+  {% elif hay_asistente %}
+  <div class="acciones">
     <button type="button" class="boton" data-guiame="{{ pregunta }}">Guíame</button>
-    {% endif %}
   </div>
+  {% endif %}
+{% endmacro %}
+
+{# Cómo trabaja Claude en la ventana (C-0522, decisión 480). Va DENTRO del
+   formulario del botón: lo elegido viaja con él y el hub lo recuerda para la
+   próxima vez (`permisos_ventana.elegir`). El aviso sale bajo la opción cada
+   vez que está elegida, y dice lo que queda prohibido como una red, nunca
+   como una garantía. Donde no se ofrece, se dice por qué. `p` es
+   `api.permisos_ventana`; `por_proyecto`, que depende del proyecto elegido
+   (aplicar kits). #}
+{% macro permisos(p, por_proyecto=false) %}
+<fieldset class="permisos-ventana">
+  <legend>Cómo trabaja Claude en esa ventana</legend>
+  <label><input type="radio" name="permisos" value="pedir" {{ 'checked' if p.preferencia == 'pedir' }}>
+    <span>Que me pida permiso <span class="tenue">antes de cada orden</span></span></label>
+  {% if p.posible %}
+  <input type="hidden" name="permisos_recordar" value="si">
+  <label><input type="radio" name="permisos" value="sin-preguntar" {{ 'checked' if p.preferencia == 'sin-preguntar' }}>
+    <span>Sin pedir permiso</span></label>
+  <p class="permisos-aviso"><strong>Ojo: Claude lo hará todo sin preguntarte</strong>: instalar, cambiar y borrar
+    archivos, correr programas. Le prohibimos lo más peligroso ({{ p.prohibido | join(', ') }}), pero es una red,
+    no una garantía. Elígelo si te fías de lo que le pides.{% if por_proyecto %} En un proyecto con guardrail
+    {{ p.sin_ofrecer_en | join(' o ') }} se abre pidiéndote permiso igual.{% endif %}</p>
+  {% else %}
+  <p class="permisos-no tenue">Aquí siempre te pide permiso: {{ p.motivo }}.</p>
+  {% endif %}
+</fieldset>
 {% endmacro %}
 
 {# Un paso. Lo de dentro del `call` —un formulario, un comando— sólo se

@@ -37,8 +37,8 @@ from fastapi.templating import Jinja2Templates
 from PIL import Image, ImageDraw, ImageFont
 from starlette.background import BackgroundTask
 
-from . import (cambios, comprobar, config, conversaciones, hid, huellas, jiggler, lecturas, mediciones, reinicio,
-               repertorio, reunion, teclados, terminal)
+from . import (cambios, comprobar, config, conversaciones, hid, huellas, jiggler, lecturas, mediciones, movil,
+               navegar, ocr, pedidos, reinicio, repertorio, reunion, teclados, terminal, vigilancia)
 from .control import PERMISOS, TOPE_CARACTERES, TOPE_LINEAS, Bitacora, Control, Permiso, SinControl
 from .dispositivo import AparatoNoDisponible, Dispositivo
 from .motor import RETARDO_VIDEO_MAX_MS, Motor, Ocupado, PantallaInesperada
@@ -54,6 +54,8 @@ plantillas.env.globals["permiso_acabado"] = cambios.permiso_acabado
 # por su forma exacta. Un filtro por prefijo deja pasar `/\sitio.com`, que el
 # navegador entiende como `//sitio.com`, otra web.
 PAGINAS_DEL_MARCO = re.compile(r"/(panel|claude|ajustes)|/(lecturas|cambios)/[a-z0-9-]{1,64}")
+#: Una hora del día, 24 h (la agenda de Teams y la lectura de la mañana, decisión 473 del hub).
+HORA = re.compile(r"(?:[01]\d|2[0-3]):[0-5]\d")
 
 
 def explicar_error(e: Exception, dispositivo: Dispositivo) -> str:
@@ -202,6 +204,26 @@ class Puente:
         self.fin_herramienta = 0.0
         self.ultimo_mensaje = 0.0
         self.version_claude_code: str | None = None
+        # Vigilar Teams para avisar al teléfono (C-0512 del hub): sólo en
+        # memoria, sin capturas. El hub lo lee por `GET /api/novedades`.
+        self.vigilante = vigilancia.Vigilante()
+        # «De ciertas personas» (fase 3): quién escribe, leído con el OCR local
+        # y sólo si está en su lista. Sin el lector instalado, no dice de quién.
+        self.vigilante.leer_quien = ocr.lector_de_personas(lambda: self.ajustes)
+        self.ocr = ocr.Instalacion()
+        # Lo que se le pide a Claude desde el teléfono, y la agenda del día que
+        # apunta (decisión 473 del hub). Sólo en memoria.
+        self.pedidos = pedidos.Pedidos()
+        self.agenda: dict | None = None
+        # «Ver el Mac desde el teléfono» (decisión 472 del hub y su enmienda):
+        # guardado, así que un reinicio no la deja sin él estando fuera.
+        self.movil = movil.Estado.cargar()
+
+    def usando_el_mac(self) -> bool:
+        """Alguien mueve el Mac ahora (Claude con el control, una tarea o la persona
+        desde esta pantalla): lo que cambie en la pantalla es por eso."""
+        return (self.control.modo == "claude" or bool(self.motor.tarea) or self.mandos > 0
+                or time.time() < self.mando_hasta)
 
     async def conectar(self, por: str = "arranque") -> None:
         self.conectando = True
@@ -435,6 +457,14 @@ class Puente:
             return  # cada herramienta manda su hook: sin leer el registro para nada
         if self.control.modo != "claude":
             return
+        if self.control.alcance == "navegar":
+            # Lo pedido desde el teléfono (473): su sesión es la del pedido, y
+            # lo devuelve `pedidos` al acabar. Otra sesión que iba a tocar el Mac
+            # con ese control, como siempre, lo devuelve.
+            if hook.get("session_id") != self.control.sesion and del_mac:
+                self.devolver_al_acabar("otra sesión de Claude iba a tocar el Mac: el control vuelve a ti",
+                                        por="otra_sesion")
+            return
         try:
             conv = conversaciones.actual()
         except Exception:
@@ -578,7 +608,15 @@ def crear_app(dispositivo: Dispositivo | None = None, hosts: set[str] | None = N
             return {"modo": modo if modo in ("h264", "mjpeg") else None,
                     "conectado": bool(p.dispositivo.estado().get("conectado"))}
         volcado = asyncio.create_task(mediciones.volcar_siempre(mediciones.SUMAS, del_video))
+        vigilar = asyncio.create_task(vigilancia.vigilar_siempre(
+            p.vigilante, lambda: (p.dispositivo, p.ajustes, p.usando_el_mac())))
+        manana = asyncio.create_task(pedidos.manana_siempre(p))
         yield
+        for tarea in (vigilar, manana):
+            tarea.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await tarea
+        p.pedidos.parar(p)
         volcado.cancel()
         with contextlib.suppress(asyncio.CancelledError, Exception):
             await volcado
@@ -650,6 +688,8 @@ def crear_app(dispositivo: Dispositivo | None = None, hosts: set[str] | None = N
     def fallo(e: Exception) -> HTTPException:
         if isinstance(e, SinControl):
             return HTTPException(423, str(e))
+        if isinstance(e, navegar.FueraDeAlcance):
+            return HTTPException(403, str(e))
         if isinstance(e, (Ocupado, PantallaInesperada, terminal.ClaudeCodeViejo)):
             return HTTPException(409, str(e))
         if isinstance(e, hid.TextoIntraducible):
@@ -725,7 +765,7 @@ def crear_app(dispositivo: Dispositivo | None = None, hosts: set[str] | None = N
                       teclados_disponibles=teclados.disponibles(), medidas=teclados.medidas(),
                       modelos=config.MODELOS, mediciones=mediciones.estado(),
                       permisos_por_omision=config.permisos_por_omision(p.ajustes),
-                      tope_lineas=TOPE_LINEAS, tope_caracteres=TOPE_CARACTERES)
+                      tope_lineas=TOPE_LINEAS, tope_caracteres=TOPE_CARACTERES, vg_ocr=p.ocr.publico()["estado"])
 
     # ── estado y pantalla ───────────────────────────────────────────────────
     def estado(p: Puente) -> dict:
@@ -758,6 +798,8 @@ def crear_app(dispositivo: Dispositivo | None = None, hosts: set[str] | None = N
                 "claude": p.actividad.publico(), "error_conexion": p.error_conexion, "tarea": p.motor.tarea,
                 "conectando": p.conectando,
                 "reunion": p.grabadora.estado(),
+                # El puerto del teléfono y si está encendido (decisión 472 del hub).
+                "movil": p.movil.publico(),
                 "jiggler_texto": jiggler.describir(disp.get("jiggler")),
                 "progreso": p.motor.progreso, "perfil": p.ajustes["perfil"], "t": time.time(),
                 # Dónde trabaja Claude y con qué conversación: rutas y el nombre que le puso la persona.
@@ -794,6 +836,121 @@ def crear_app(dispositivo: Dispositivo | None = None, hosts: set[str] | None = N
                 "lecturas": [lecturas.resumen(l) for l in todas[:10]],
                 "cambios": [{"id": c.id, "descripcion": c.descripcion, "estado": c.estado,
                              "tramos": len(c.tramos)} for c in todos[:10]]}
+
+    # ── vigilar Teams para el teléfono (C-0512 del hub) ─────────────────────
+    @app.get("/api/novedades")
+    async def api_novedades(req: Request, desde: int = 0):
+        """Lo que pregunta el hub cada medio minuto: si se ve el Mac y qué hay
+        nuevo en las zonas. Nunca la huella, la imagen ni lo leído del aviso:
+        de quién es, sólo si la persona eligió esa lista (`quien`)."""
+        de_claude(req)
+        p = puente(req)
+        v = p.vigilante
+        return {**v.publico(p.ajustes), "novedades": v.desde(max(0, desde)), "agenda": p.agenda}
+
+    @app.post("/api/agenda")
+    async def api_agenda(req: Request):
+        """La agenda de hoy que Claude leyó del calendario de Teams (`apuntar_agenda`,
+        decisión 473 del hub). La manda el MCP, sin Origin: ninguna web la pone.
+        Sustituye la de hoy entera, sólo título, inicio y fin, y sólo en memoria."""
+        if req.headers.get("origin"):
+            raise HTTPException(403, "la agenda la apunta Claude desde su herramienta, no una web")
+        p = puente(req)
+        eventos = (await cuerpo(req)).get("eventos")
+        if not isinstance(eventos, list) or len(eventos) > 40:
+            raise HTTPException(400, "«eventos» va como una lista (40 como mucho)")
+        limpios = []
+        for e in eventos:
+            titulo = re.sub(r"\s+", " ", str((e or {}).get("titulo") or "")).strip()[:120] if isinstance(e, dict) else ""
+            inicio, fin = (e.get("inicio"), e.get("fin")) if isinstance(e, dict) else (None, None)
+            if not titulo or not isinstance(inicio, str) or not HORA.fullmatch(inicio) \
+                    or (fin is not None and (not isinstance(fin, str) or not HORA.fullmatch(fin))):
+                raise HTTPException(400, f"cada evento lleva «titulo», «inicio» HH:MM y, si acaso, «fin» HH:MM: {e!r}"[:300])
+            limpios.append({"titulo": titulo, "inicio": inicio, "fin": fin})
+        p.agenda = {"fecha": time.strftime("%Y-%m-%d"), "eventos": sorted(limpios, key=lambda x: x["inicio"]),
+                    "t": round(time.time(), 1)}
+        p.bitacora.apuntar("agenda", f"Claude apuntó la agenda de hoy: {len(limpios)} eventos")
+        return {"ok": True, "eventos": len(limpios)}
+
+    @app.post("/api/ocr")
+    async def api_ocr(req: Request):
+        """«Instalar el lector» de Ajustes (fase 3): unos cientos de MB, en su carpeta."""
+        de_la_persona(req)
+        p = puente(req)
+        p.bitacora.apuntar("ajustes", "instalar el lector de nombres de los avisos", quien="persona")
+        return p.ocr.empezar()
+
+    @app.get("/api/vigilancia")
+    async def api_vigilancia(req: Request):
+        de_claude(req)
+        p = puente(req)
+        v = p.ajustes.get("vigilancia") or {}
+        return {**p.vigilante.publico(p.ajustes),
+                "insignia": vigilancia.valida(v.get("insignia")), "franja": vigilancia.valida(v.get("franja")),
+                "error": p.vigilante.error, "recientes": p.vigilante.desde(max(0, p.vigilante.n - 10)),
+                "personas_lista": list(v.get("personas") or []), "agenda_manana": v.get("agenda_manana") or "",
+                "ocr": p.ocr.publico()}
+
+    @app.post("/api/vigilancia")
+    async def api_vigilancia_poner(req: Request):
+        """La persona, en Ajustes: encenderla, marcar sus zonas y «así se ve sin
+        nada nuevo». Lo que guarda son zonas y huellas, nunca una captura."""
+        de_la_persona(req)
+        p = puente(req)
+        datos = await cuerpo(req)
+        v = dict(p.ajustes.get("vigilancia") or {})
+        if "activa" in datos:
+            v["activa"] = datos["activa"] is True
+        for nombre in vigilancia.ZONAS:
+            if nombre in datos:
+                zona = vigilancia.valida(datos[nombre]) if datos[nombre] is not None else None
+                if datos[nombre] is not None and zona is None:
+                    raise HTTPException(400, f"la zona «{nombre}» va como [x, y, ancho, alto], de 8 px o más")
+                if nombre == "insignia" and zona and max(zona[2], zona[3]) > navegar.ICONO_MAX:
+                    # Es donde Claude puede hacer clic desde el teléfono (473): sólo el icono.
+                    raise HTTPException(400, f"marca sólo el icono de Teams, con poco margen: como mucho "
+                                             f"{navegar.ICONO_MAX} px de lado en el Mac")
+                v[nombre] = list(zona) if zona else None
+                v["limpia"] = {k: h for k, h in (v.get("limpia") or {}).items() if k != nombre}
+        if datos.get("limpia") is True:
+            try:
+                img = await p.dispositivo.foto()
+            except Exception as e:
+                raise HTTPException(503, f"no hay imagen del Mac para tomar cómo se ve: {e}") from e
+            v["limpia"] = vigilancia.calibrar(img, {"vigilancia": v})
+            if not v["limpia"]:
+                raise HTTPException(400, "marca antes el icono de Teams: sin él no hay nada que tomar")
+        if "personas" in datos:
+            personas = datos["personas"]
+            if not isinstance(personas, list) or not all(isinstance(x, str) for x in personas):
+                raise HTTPException(400, "«personas» va como una lista de nombres")
+            v["personas"] = [x.strip()[:60] for x in personas if x.strip()][:30]
+        if "solo_personas" in datos:
+            v["solo_personas"] = datos["solo_personas"] is True
+        if "agenda_manana" in datos:
+            a = datos["agenda_manana"]
+            if a not in ("", None) and (not isinstance(a, str) or not HORA.fullmatch(a)):
+                raise HTTPException(400, "la hora de la agenda va como 08:30, o vacía para no leerla")
+            v["agenda_manana"] = a or ""
+        p.ajustes = {**p.ajustes, "vigilancia": v}
+        config.guardar_ajustes(p.ajustes)
+        p.vigilante.olvidar()
+        return {**p.vigilante.publico(p.ajustes), "insignia": vigilancia.valida(v.get("insignia")),
+                "franja": vigilancia.valida(v.get("franja"))}
+
+    @app.post("/api/movil")
+    async def api_movil(req: Request):
+        """«Ver el Mac desde el teléfono»: lo enciende y lo apaga la persona aquí o
+        desde el teléfono (`/movil/interruptor`). Se guarda y sobrevive al reinicio."""
+        de_la_persona(req)
+        p = puente(req)
+        datos = await cuerpo(req)
+        if not isinstance(datos.get("encendido"), bool):
+            raise HTTPException(400, "«encendido» va como verdadero o falso")
+        p.movil.poner(datos["encendido"])
+        p.bitacora.apuntar("movil", "ver el Mac desde el teléfono: " + ("encendido" if datos["encendido"]
+                                                                        else "apagado"), quien="persona")
+        return p.movil.publico()
 
     @app.get("/api/bitacora")
     async def api_bitacora(req: Request, desde: int = 0):
@@ -2078,3 +2235,38 @@ def crear_app(dispositivo: Dispositivo | None = None, hosts: set[str] | None = N
             adjunto.cerrar()
 
     return app
+
+
+def _escucha(puerto: int):
+    import socket
+
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    s.bind((config.HOST, puerto))
+    s.listen(128)
+    s.set_inheritable(True)
+    return s
+
+
+def servir() -> None:
+    """El servicio: la web del puente y, en su propio puerto, la del teléfono
+    (`movil.py`, decisión 472 del hub). Un solo servidor, dos sockets, y los
+    dos sólo en 127.0.0.1: el del teléfono lo publica la persona en su red
+    privada (`tailscale serve`); el de la web, nunca.
+
+    Al pararlo, 5 s como mucho esperando a las peticiones abiertas: el directo
+    no termina mientras una pestaña lo mira, y el 17-nov un stop tardó 93 s,
+    hasta que systemd lo mató. Con el botón «Reiniciar el puente», eso son 93 s
+    con la página esperando."""
+    import uvicorn
+
+    principal = crear_app()
+    aplicacion = movil.por_puerto(principal, movil.crear_app_movil(principal), movil.PUERTO)
+    servidor = uvicorn.Server(uvicorn.Config(aplicacion, log_level="warning", timeout_graceful_shutdown=5))
+    sockets = [_escucha(config.PUERTO)]
+    try:
+        sockets.append(_escucha(movil.PUERTO))
+    except OSError as e:
+        # Sin el del teléfono, el puente sigue: lo de siempre es lo que no puede faltar.
+        print(f"puente-kvm: el puerto del teléfono ({movil.PUERTO}) no se pudo abrir: {e}", flush=True)
+    servidor.run(sockets=sockets)

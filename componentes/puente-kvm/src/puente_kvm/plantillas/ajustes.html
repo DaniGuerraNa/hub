@@ -104,6 +104,73 @@
     <button type="button" data-reconectar>Reconectar el aparato</button>
   </div>
 </form>
+{# C-0512 del hub, decisión 471: avisos de Teams al teléfono sin tocar el Mac. #}
+{% set vg = ajustes.vigilancia %}
+<section class="tarjeta" style="margin-top:16px" id="vigilancia" aria-labelledby="ajustes-vigilancia"
+         data-insignia='{{ vg.insignia | tojson }}' data-franja='{{ vg.franja | tojson }}'>
+  <h2 id="ajustes-vigilancia">Avisos de Teams en tu teléfono</h2>
+  <p class="sub" style="margin:0">El puente mira cada segundo dos sitios de la pantalla del Mac: <b>el icono de Teams en el Dock</b>
+    (sale un globo rojo con lo que no has leído) y <b>la franja donde macOS pinta los avisos</b>, arriba a la derecha.
+    Si aparece algo, tu hub te avisa al teléfono con «Algo nuevo en Teams». Sin Claude, sin clics en el Mac
+    y sin guardar capturas: de esas zonas sólo se recuerda cómo se ven, y el aviso no lleva lo que te escribieron.</p>
+  <label class="casilla" style="margin-top:12px"><input type="checkbox" id="vigilancia-activa" {{ 'checked' if vg.activa }}> Vigilar Teams</label>
+  <ol class="sub" style="margin:10px 0 0;padding-left:20px">
+    <li>Deja Teams abierto en el Mac y con su icono en el Dock, sin nada pendiente de leer.</li>
+    <li>Pulsa <b>«Marcar el icono de Teams»</b> y arrastra sobre la imagen rodeando el icono, con un poco de margen para el globo (sólo el icono: es también donde Claude puede hacer clic cuando se lo pides desde el teléfono).</li>
+    <li>Pulsa <b>«Marcar la franja de avisos»</b> y rodea el sitio de arriba a la derecha donde salen los avisos.</li>
+    <li>Pulsa <b>«Así se ve sin nada nuevo»</b>, con el icono sin globo.</li>
+    <li>En el hub, pantalla <b>Puente KVM</b>, enciende «Algo nuevo en Teams» en «Avisos al teléfono».</li>
+  </ol>
+  <div class="fila" style="margin-top:10px">
+    <button type="button" data-marcar-zona="insignia">Marcar el icono de Teams</button>
+    <button type="button" data-marcar-zona="franja">Marcar la franja de avisos</button>
+    <button type="button" data-vigilancia-limpia>Así se ve sin nada nuevo</button>
+  </div>
+  <p class="sub" id="vigilancia-estado" role="status" style="margin:10px 0">…</p>
+  <div class="pantalla" id="pantalla-vigilancia" data-ancho="{{ estado.dispositivo.ancho or 1920 }}" data-alto="{{ estado.dispositivo.alto or 1080 }}" style="cursor:crosshair">
+    <img id="captura-vigilancia" class="superficie" src="/api/pantalla.jpg?ancho=1600" alt="Captura de la pantalla del Mac, para marcar las zonas" draggable="false">
+    <div class="region" data-zona="insignia" hidden></div>
+    <div class="region" data-zona="franja" hidden></div>
+    <div class="seleccion" hidden></div>
+  </div>
+  {# Fase 3: «de ciertas personas», con un lector de texto local. #}
+  <h3 style="margin:16px 0 6px">De ciertas personas</h3>
+  <p class="sub" style="margin:0">Si escribes aquí unos nombres (uno por línea, como salen en Teams), el aviso dice
+    «de Ana Pérez» cuando quien escribe es de tu lista. Lo lee un lector de texto en esta PC: no guarda lo leído
+    y del mensaje no sale nada. Hace falta instalarlo una vez (unos 500 MB).</p>
+  <div class="fila" style="margin-top:8px">
+    <span class="placa" id="ocr-placa">{{ 'lector instalado' if vg_ocr == 'instalado' else ('instalando…' if vg_ocr == 'instalando' else 'sin lector') }}</span>
+    <button type="button" id="ocr-instalar" {{ 'hidden' if vg_ocr == 'instalado' }}>Instalar el lector</button>
+  </div>
+  <textarea id="vigilancia-personas" rows="3" style="margin-top:8px" placeholder="Ana Pérez&#10;Luis Gómez">{{ (vg.personas or []) | join('\n') }}</textarea>
+  <label class="casilla" style="margin-top:8px"><input type="checkbox" id="vigilancia-solo" {{ 'checked' if vg.solo_personas }}> Avisarme sólo de estas personas</label>
+  <div class="fila" style="margin-top:8px"><button type="button" id="vigilancia-personas-guardar">Guardar la lista</button></div>
+  {# Decisión 473 del hub: Claude lee la agenda de Teams una vez por la mañana. #}
+  <h3 style="margin:16px 0 6px">La agenda de la mañana</h3>
+  <p class="sub" style="margin:0">A esta hora, de lunes a viernes, Claude abre el calendario de Teams (sólo
+    navegando: sin escribir ni pulsar Enter), apunta las reuniones de hoy y tu hub te avisa antes de cada una
+    (en el hub, Puente KVM → «Antes de cada reunión de Teams»). Sólo si la pantalla lleva un par de minutos
+    quieta: si estás trabajando en el Mac, lo deja para más tarde. Vacío, no la lee.</p>
+  <div class="fila" style="margin-top:8px">
+    <input type="time" id="vigilancia-agenda" value="{{ vg.agenda_manana or '' }}" style="max-width:9em">
+    <button type="button" id="vigilancia-agenda-guardar">Guardar la hora</button>
+  </div>
+</section>
+{# Decisión 472 del hub: el Mac desde el teléfono, en otro puerto y sólo para mirar. #}
+<section class="tarjeta" style="margin-top:16px" id="movil" aria-labelledby="ajustes-movil">
+  <h2 id="ajustes-movil">Ver el Mac desde el teléfono</h2>
+  <p class="sub" style="margin:0">Desde tu teléfono, en el hub → <b>Puente KVM</b> → «Ver el Mac»: la pantalla del Mac
+    y lo nuevo de Teams, <b>sólo para mirar</b> (desde allí no se toca el Mac, ni esta web, ni la terminal de Claude).
+    Entra sólo un teléfono dado de alta en el Acceso del hub, por tu red privada. Se queda como lo dejes, también
+    si el puente se reinicia, y desde ese teléfono también se enciende y se apaga.</p>
+  <div class="fila" style="margin-top:12px">
+    <span class="placa" id="movil-placa">{{ 'encendido' if estado.movil.encendido else 'apagado' }}</span>
+    <button type="button" id="movil-boton" data-encendido="{{ 'si' if estado.movil.encendido else 'no' }}">{{ 'Apagar' if estado.movil.encendido else 'Encender' }}</button>
+  </div>
+  <p class="sub" id="movil-vistos" style="margin:8px 0 0">{% for v in estado.movil.vistos %}{% if loop.first %}Lo han mirado: {% endif %}{{ v.nombre }}{{ ', ' if not loop.last }}{% endfor %}</p>
+  <p class="sub" style="margin:8px 0 0">La primera vez hay que publicar su puerto ({{ estado.movil.puerto }}) en la red privada:
+    en el hub, pantalla Puente KVM, «Preparar con Claude» en «Ver el Mac desde el teléfono».</p>
+</section>
 <section class="tarjeta" style="margin-top:16px" aria-labelledby="ajustes-mediciones">
   <h2 id="ajustes-mediciones">Mediciones de uso</h2>
   <label class="casilla"><input type="checkbox" id="mediciones-activas" {{ 'checked' if mediciones.activas }}> Guardar mediciones de uso</label>
@@ -127,3 +194,4 @@
 </section>
 <script>window.PERFIL = {{ estado.perfil | tojson }};</script>
 {% endblock %}
+{% block guiones %}<script src="/static/vigilancia.js?v=3"></script>{% endblock %}

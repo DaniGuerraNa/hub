@@ -175,6 +175,8 @@ def _datos_aparte(tmp_path, monkeypatch):
     monkeypatch.setenv("HUB_SECRETARIO_WEBPUSH", str(tmp_path / "secretos" / "webpush"))
     monkeypatch.setenv("HUB_SECRETARIO_GOOGLE", str(tmp_path / "secretos" / "google"))
     monkeypatch.setenv("HUB_SECRETARIO_CORREO", str(tmp_path / "secretos" / "correo"))
+    # Y la llave del alta de los informes de fallos (C-0510): vive en `~/.secretos/`.
+    monkeypatch.setenv("HUB_INFORMES_LLAVE", str(tmp_path / "secretos" / "hub-informes.env"))
     # Telegram fija su carpeta al importarse: se mueve el atributo, no sólo la variable.
     from hub.secretario.fuentes import telegram as _telegram
     monkeypatch.setattr(_telegram, "POR_OMISION", tmp_path / "secretos" / "telegram")

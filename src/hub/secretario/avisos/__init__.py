@@ -67,11 +67,19 @@ def actual() -> Canal:
     return next((c for c in canales if not c.disponible()), canales[0])
 
 
-def mandar(texto: str, **kw) -> str:
-    """Lo manda por el primer canal que pueda. Devuelve cuál fue."""
+def mandar(texto: str, solo: tuple[str, ...] | None = None, **kw) -> str:
+    """Lo manda por el primer canal que pueda. Devuelve cuál fue.
+
+    `solo`: los canales por los que puede salir. Lo que lleva datos del
+    trabajo de quien usa el hub (el título de una reunión, el nombre de un
+    compañero: decisión 473) va sólo por Web Push, cifrado hasta su teléfono;
+    el respaldo de Telegram lo dejaría en claro en un tercero."""
     aviso = Aviso(texto=texto, **kw)
     porque = []
     for c in cadena():
+        if solo is not None and c.id not in solo:
+            porque.append(f"{c.nombre}: este aviso no sale por aquí")
+            continue
         falta = c.disponible()
         if falta:
             porque.append(f"{c.nombre}: {falta}")

@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 
 from PIL import Image, ImageChops, ImageStat
 
-from . import config, hid, mediciones, teclados
+from . import config, hid, mediciones, navegar, teclados
 from .control import Bitacora, Control
 from .dispositivo import Dispositivo
 
@@ -511,6 +511,8 @@ class Motor:
     async def _pulsar(self, p: hid.Pulsacion) -> None:
         retardo = self.perfil.get("retardo_tecla_ms", 12) / 1000
         self.control.comprobar()
+        if self.control.alcance == "navegar":
+            navegar.comprobar_tecla(p)  # desde el teléfono, sólo navegar (decisión 473 del hub)
         self._entrada()
         mediciones.SUMAS.sumar("pulsaciones")
         try:
@@ -578,6 +580,8 @@ class Motor:
     async def clic(self, x: int, y: int, boton: str = "izquierdo", doble: bool = False) -> None:
         bits = {"izquierdo": 1, "derecho": 2, "centro": 4}[boton]
         self.control.comprobar()
+        if self.control.alcance == "navegar":
+            navegar.comprobar_clic(x, y, boton, doble, self.control.zonas_clic)
         self._entrada()
         mediciones.SUMAS.sumar("clics")
         try:

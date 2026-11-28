@@ -108,7 +108,27 @@ como_volver() {
     fi
   } >&2
 }
-trap 'rc=$?; if [ "$rc" -ne 0 ] && [ "$VOLVER" -eq 1 ]; then como_volver; fi; exit $rc' EXIT
+
+# 🔴 Un informe de cada fallo (C-0510, decisión 475): en qué paso iba, qué
+# orden falló —sólo su nombre y opciones conocidas— y, si se sabe, por qué. Lo
+# arma `scripts/informe.sh` desde una lista blanca: sin rutas, sin nombres, sin
+# lo que dijo la orden. Se queda en esta máquina hasta que la persona lo mande
+# desde el hub. Y nunca empeora nada: con tope, sin salida y `|| true`.
+PASO_FALLO=""; CAUSA_FALLO=""; CLASE_FALLO=actualizar; DE_FALLO=""; ORDEN_FALLO=""
+fase() { PASO_FALLO=$1; CAUSA_FALLO=""; CLASE_FALLO=actualizar; DE_FALLO=""; ORDEN_FALLO=""; }
+con_tope() { if command -v timeout >/dev/null 2>&1; then timeout 30 "$@"; else "$@"; fi; }
+# informar <clase> <paso> <causa> <de> <orden> <código>: apunta y lo dice.
+informar() {
+  local salida
+  salida=$(HUB_HOME="${HUB_HOME:-$HOME/.local/share/hub}" con_tope bash "$RAIZ/scripts/informe.sh" apuntar \
+             --clase "$1" --paso "$2" ${3:+--causa "$3"} ${4:+--de "$4"} --orden "$5" --codigo "$6" 2>/dev/null) || return 0
+  case "$salida" in
+    apuntado*) printf '  · Apuntado un informe de esto, sin datos tuyos. Lo ves, y lo mandas si quieres, en el hub: Guía → Informes de fallos.\n' >&2 ;;
+  esac
+}
+trap '[ -n "$ORDEN_FALLO" ] || ORDEN_FALLO=$BASH_COMMAND' ERR
+# 130 y 143 son Ctrl+C y una parada pedida: lo paró alguien, no es un fallo.
+trap 'rc=$?; if [ "$rc" -ne 0 ] && [ "$rc" -ne 130 ] && [ "$rc" -ne 143 ] && [ -n "$PASO_FALLO" ]; then informar "$CLASE_FALLO" "$PASO_FALLO" "$CAUSA_FALLO" "$DE_FALLO" "$ORDEN_FALLO" "$rc"; fi; if [ "$rc" -ne 0 ] && [ "$VOLVER" -eq 1 ]; then como_volver; fi; exit $rc' EXIT
 
 # shellcheck source=lib/unidades.sh
 . "$RAIZ/scripts/lib/unidades.sh"
@@ -132,8 +152,10 @@ export HUB_HOME
 exigir_loopback "$HUB_HOST"
 
 paso "1/7 · El clon"
+fase clon
 cd "$RAIZ"
 if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+  CAUSA_FALLO=cambios_locales
   mal "hay cambios sin guardar en archivos del hub:"
   git status --short --untracked-files=no >&2
   # Quien llega aquí casi nunca sabe git, y «guárdalos» sin decir cómo lo
@@ -165,14 +187,24 @@ bien "rama $rama, sin cambios locales"
 [ "$rama" = "main" ] || printf '    · no es main: se actualiza lo que haya en «%s»\n' "$rama"
 
 paso "2/7 · Bajar la versión"
+fase bajar
 if [ "$BAJAR" -eq 1 ]; then
   # Dónde estaba el clon: es adonde se vuelve si algo falla (C-0448). Vale
   # también sin etiqueta, para quien sigue una rama.
   DESDE=$(git rev-parse HEAD)
   antes_guion=$(sha256sum "$RAIZ/scripts/actualizar.sh" | cut -d' ' -f1)
   if ! git pull --ff-only --tags; then
-    mal "no avanza en línea recta: tu clon tiene commits que el publicado no"
-    printf '    mira «git log origin/%s..HEAD»; no se mezcla nada automáticamente\n' "$rama" >&2
+    ORDEN_FALLO="git pull --ff-only --tags"
+    # Sin red también falla aquí: se distingue preguntando al remoto.
+    if git ls-remote --exit-code origin HEAD >/dev/null 2>&1; then
+      CAUSA_FALLO=no_avanza
+      mal "no avanza en línea recta: tu clon tiene commits que el publicado no"
+      printf '    mira «git log origin/%s..HEAD»; no se mezcla nada automáticamente\n' "$rama" >&2
+    else
+      CAUSA_FALLO=sin_red
+      mal "no se llega al repositorio publicado: sin red, o el remoto ya no está donde estaba"
+      printf '    vuelve a intentarlo cuando haya red\n' >&2
+    fi
     exit 1
   fi
   # 🔴 Si lo que bajó trae otro actualizar.sh, sigue el nuevo: el que está
@@ -194,9 +226,12 @@ else
 fi
 
 paso "3/7 · Dependencias y entorno"
+fase dependencias
 uv sync --quiet
 bien "entorno de Python listo"
+fase doctor
 if ! bash "$RAIZ/scripts/doctor.sh" >/dev/null 2>&1; then
+  CAUSA_FALLO=falta_programa; ORDEN_FALLO="bash doctor.sh"
   bash "$RAIZ/scripts/doctor.sh" || true
   mal "al entorno le falta algo imprescindible; no sigo"
   exit 1
@@ -212,6 +247,7 @@ else
 fi
 
 paso "4/7 · Copia de las bases y pasos de versión"
+fase copias
 # Desde aquí se toca algo, y un fallo dice cómo volver (C-0448).
 VOLVER=1
 # Las bases tal como están, antes de que los pasos de versión o el código
@@ -219,6 +255,7 @@ VOLVER=1
 # sólo lectura (`copia_base.antes_de_actualizar`), nunca con `cp`, que en
 # modo WAL da una copia a medias. Sin copia no se sigue.
 if ! COPIAS=$(cd "$RAIZ" && HUB_HOME="$HUB_HOME" uv run --quiet python -m hub.copia_base antes); then
+  CAUSA_FALLO=copia_fallo; ORDEN_FALLO="python -m hub.copia_base antes"
   mal "no se pudieron copiar las bases antes de tocarlas: no se ha tocado ninguna y la versión NO se apunta"
   exit 1
 fi
@@ -227,6 +264,7 @@ if [ -z "$COPIAS" ]; then
 else
   while IFS= read -r copia; do bien "copia de antes: $copia"; done <<< "$COPIAS"
 fi
+fase versiones
 pasos=$(version migraciones "$antes" "$nueva" "$RAIZ/scripts/migraciones")
 if [ -z "$pasos" ]; then
   bien "ninguno que aplicar"
@@ -234,6 +272,8 @@ else
   while IFS= read -r guion; do
     printf '  → %s\n' "$(basename "$guion" .sh)"
     if ! RAIZ="$RAIZ" HUB_HOME="$HUB_HOME" bash "$guion"; then
+      # El paso de versión que falló es una migración: su versión dice cuál.
+      CLASE_FALLO=migracion; DE_FALLO=$(basename "$guion" .sh)
       mal "falló el paso de la $(basename "$guion" .sh); la versión NO se apunta"
       printf '    arregla lo que diga arriba y vuelve a correr: bash scripts/actualizar.sh --sin-bajar\n' >&2
       exit 1
@@ -242,6 +282,7 @@ else
 fi
 
 paso "5/7 · Servicios"
+fase servicios
 if [ "$CON_SERVICIOS" -eq 1 ]; then
   generar_unidades
   systemctl --user daemon-reload
@@ -251,9 +292,19 @@ if [ "$CON_SERVICIOS" -eq 1 ]; then
   for servicio in $SERVICIOS_HUB; do
     if systemctl --user is-active --quiet "$servicio"; then
       if ! systemctl --user restart "$servicio"; then
-        mal "$servicio no se pudo reiniciar; la versión NO se apunta"
-        printf '    journalctl --user -u %s -n 40 --no-pager\n' "$servicio" >&2
-        exit 1
+        # 🔴 Sólo la web y el muestreo impiden la versión (C-0509, decisión
+        # 479; enmienda la C-0448): sin ellos no hay hub, ni vuelve nada tras
+        # un apagón. Uno opcional que no arranca se dice y se apunta, y la
+        # actualización sigue: se levanta luego con su botón en Máquina.
+        if [ "$servicio" = "hub-web" ] || [ "$servicio" = "hub-snapshotter" ]; then
+          CAUSA_FALLO=servicio_no_arranca; ORDEN_FALLO="systemctl --user restart"
+          mal "$servicio no se pudo reiniciar; la versión NO se apunta"
+          printf '    journalctl --user -u %s -n 40 --no-pager\n' "$servicio" >&2
+          exit 1
+        fi
+        ojo "$servicio no se pudo reiniciar: la actualización sigue, y en el hub (Máquina) tienes un botón para arrancarlo"
+        informar servicio no_arranca servicio_no_arranca "$servicio" "systemctl --user restart" 1
+        continue
       fi
       reiniciados="$reiniciados $servicio"
       bien "$servicio reiniciado"
@@ -269,6 +320,7 @@ else
 fi
 # El Puente KVM, si viaja en este clon (C-0459): por su propia puerta, nunca a
 # mitad de una tarea, y lo que falle ahí es un aviso.
+fase puente
 puente_encendido=no
 if [ -d "$RAIZ/componentes/puente-kvm" ] && (cd "$RAIZ" && HUB_HOME="$HUB_HOME" uv run --quiet python -c \
      'import sys; from hub import opcionales; sys.exit(0 if opcionales.encendida("puente-kvm") else 1)') 2>/dev/null; then
@@ -277,17 +329,28 @@ fi
 reiniciar_puente "$puente_encendido"
 
 paso "6/7 · Asistente"
+fase asistente
 asiento=$(uv run --quiet python -c "
 from hub import registry
 print(next((p.asiento for p in registry.cargar() if p.tipo == 'asistente' and p.asiento), ''))
 " 2>/dev/null || true)
 if [ -n "$asiento" ] && [ -d "$asiento" ]; then
-  bash "$RAIZ/scripts/sembrar-asistente.sh" --refrescar "$asiento"
+  # El asistente es opcional: si no se pone al día, se dice y se apunta, y la
+  # versión se instala igual (C-0509, decisión 479). Se refresca otra vez con
+  # la siguiente actualización, o «Limpiando» su chat.
+  if bash "$RAIZ/scripts/sembrar-asistente.sh" --refrescar "$asiento"; then
+    :
+  else
+    rc_asistente=$?
+    ojo "el asistente no se pudo poner al día: el hub se actualiza igual, y el asistente sigue con sus instrucciones de antes"
+    informar actualizar asistente "" "" "bash sembrar-asistente.sh --refrescar" "$rc_asistente"
+  fi
 else
   bien "no hay asistente declarado: nada que poner al día"
 fi
 
 paso "7/7 · Comprobación"
+fase comprobacion
 if [ "$CON_SERVICIOS" -eq 1 ]; then
   url="http://$HUB_HOST:$HUB_PORT"
   codigo=""
@@ -299,6 +362,7 @@ if [ "$CON_SERVICIOS" -eq 1 ]; then
   fallaron=""
   if [ "$codigo" != "200" ]; then
     mal "el hub no contesta en $url (código ${codigo:-sin respuesta})"
+    CAUSA_FALLO=no_contesta
     fallaron="hub-web"
   else
     bien "el hub contesta en $url"
@@ -313,22 +377,39 @@ if [ "$CON_SERVICIOS" -eq 1 ]; then
     case "$senal" in
       ok) bien "$servicio da señales de vida" ;;
       sin-medir) bien "$servicio en marcha (no tiene señal propia: sólo se mira que siga en marcha)" ;;
+      # 🔴 Sólo el muestreo impide aquí la versión (la web ya se miró): sin
+      # él no se guarda qué ventanas había y tras un apagón no vuelve nada.
+      # Los opcionales —canal, encargos, secretario— se dicen y se apuntan, y
+      # se levantan luego con su botón en Máquina (C-0509, decisión 479;
+      # enmienda la C-0448). El primer latido del secretario, además, puede
+      # tardar un minuto.
       sin-senal)
-        # El primer latido del secretario puede tardar un minuto: avisa, no
-        # tumba la actualización. Sin muestreo, en cambio, no se guarda qué
-        # ventanas había y tras un apagón no vuelve nada.
-        if [ "$servicio" = "hub-secretario" ]; then
+        if [ "$servicio" = "hub-snapshotter" ]; then
+          mal "$servicio está en marcha pero no ha latido en $ESPERA_SENAL s"
+          CAUSA_FALLO=sin_senal
+          fallaron="$fallaron $servicio"
+        elif [ "$servicio" = "hub-secretario" ]; then
           ojo "hub-secretario está en marcha pero aún no late (el primer latido puede tardar un minuto): míralo en Máquina dentro de un rato"
         else
-          mal "$servicio está en marcha pero no ha latido en $ESPERA_SENAL s"
-          fallaron="$fallaron $servicio"
+          ojo "$servicio está en marcha pero aún no da señales: míralo en Máquina dentro de un rato"
+          informar servicio sin_senal sin_senal "$servicio" "" 1
         fi ;;
       caido)
-        mal "$servicio no quedó en marcha"
-        fallaron="$fallaron $servicio" ;;
+        if [ "$servicio" = "hub-snapshotter" ]; then
+          mal "$servicio no quedó en marcha"
+          CAUSA_FALLO=servicio_no_arranca
+          fallaron="$fallaron $servicio"
+        else
+          ojo "$servicio no quedó en marcha: la actualización sigue, y en el hub (Máquina) tienes un botón para arrancarlo"
+          informar servicio no_arranca servicio_no_arranca "$servicio" "" 1
+        fi ;;
       *)
-        mal "no se pudo comprobar $servicio"
-        fallaron="$fallaron $servicio" ;;
+        if [ "$servicio" = "hub-snapshotter" ]; then
+          mal "no se pudo comprobar $servicio"
+          fallaron="$fallaron $servicio"
+        else
+          ojo "no se pudo comprobar $servicio: míralo en Máquina"
+        fi ;;
     esac
   done
   if [ -n "$fallaron" ]; then
@@ -339,10 +420,12 @@ if [ "$CON_SERVICIOS" -eq 1 ]; then
     exit 1
   fi
 fi
+fase registrar
 version registrar "$nueva"
 # Instalada: lo que falle de aquí en adelante (enseñar las novedades) no es
 # motivo para volver a ninguna parte.
 VOLVER=0
+PASO_FALLO=""
 bien "instalada la $nueva"
 
 novedades=$(version novedades "$antes" "$nueva" "$RAIZ/CHANGELOG.md")

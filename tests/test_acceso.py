@@ -824,6 +824,7 @@ def test_preparar_con_claude_deja_el_encargo_escrito_sin_enter(de_casa, monkeypa
     assert "tailscale serve --bg http://127.0.0.1:" in texto
     assert "hub.acceso nombre" in texto
     assert "Nunca tailscale funnel" in texto and "nunca escuchar en 0.0.0.0" in texto
+    assert "--permission-mode manual" in texto  # C-0518: no hereda el modo de la persona
 
 
 def test_el_cli_guarda_el_nombre_y_arregla_por_la_misma_puerta(acceso_yml, capsys):

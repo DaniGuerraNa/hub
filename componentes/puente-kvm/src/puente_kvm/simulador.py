@@ -72,6 +72,18 @@ ESTADO_Y0 = 1050
 # La región que una persona marcaría en Ajustes: el editor con su columna de
 # números, sin el navegador ni la barra de estado.
 REGION_EDITOR = (GUTTER_X0, EDITOR_Y0, ANCHO - GUTTER_X0, EDITOR_Y1 - EDITOR_Y0)
+# Lo que vigila el puente para avisar de Teams (C-0512 del hub, `vigilancia.py`):
+# su icono en el Dock, que en el Mac simulado está al pie del navegador de
+# objetos, y la franja donde macOS pinta el aviso de una app. Fuera del editor,
+# para que las lecturas no lo vean.
+DOCK = (8, 994, NAVEGADOR_X1 - 16, 54)
+ICONO_TEAMS = (128, 997, 48, 48)
+FRANJA_AVISOS = (1516, 104, 392, 92)
+# La ventana de Teams cuando se trae al frente (clic en su icono, decisión 473
+# del hub): tapa el editor, con su barra de vistas (Cmd+1 Actividad, Cmd+2
+# Chat, Cmd+4 Calendario). Para probar «léeme la agenda» con Claude de verdad.
+VENTANA_TEAMS = (NAVEGADOR_X1 + 20, 60, ANCHO - NAVEGADOR_X1 - 60, 900)
+VISTAS_TEAMS = {"1": "actividad", "2": "chat", "3": "equipos", "4": "calendario"}
 
 TAM_FUENTE = 20
 ALTO_LINEA = 26
@@ -366,6 +378,34 @@ class Simulador(Dispositivo):
         # dice el USB, que es lo que mira `despertar`.
         self.dormido = False
         self.despertado = 0
+        # Lo de Teams que pinta el Mac simulado: el número del globo del Dock
+        # (0, sin globo) y el aviso de arriba a la derecha, (quién, qué) o None.
+        self.insignia = 0
+        self.aviso: tuple[str, str] | None = None
+        # Teams: si está al frente, qué vista, y lo que enseña. Lo que se teclee
+        # con Teams al frente no va al editor: se apunta en `tecleado_en_teams`,
+        # para que las pruebas vean que no llegó nada.
+        self.teams_frente = False
+        self.vista_teams = "actividad"
+        self.actividad_teams: list[tuple[str, str]] = [("Ana Pérez", "¿Me pasas el informe de cierre?"),
+                                                        ("Luis Gómez", "Te dejé comentarios en el documento")]
+        self.agenda_teams: list[tuple[str, str, str]] = [("09:30", "09:45", "Daily del equipo"),
+                                                          ("12:00", "13:00", "Revisión de conciliación"),
+                                                          ("16:30", "17:00", "Uno a uno con Marta")]
+        self.tecleado_en_teams: list[str] = []
+
+    def poner_insignia(self, n: int) -> None:
+        self.insignia = max(0, int(n))
+        self.editor.version += 1
+
+    def notificar(self, quien: str, texto: str) -> None:
+        """Un aviso de Teams arriba a la derecha, como lo pinta macOS."""
+        self.aviso = (quien, texto)
+        self.editor.version += 1
+
+    def quitar_notificacion(self) -> None:
+        self.aviso = None
+        self.editor.version += 1
 
     # ── Dispositivo ─────────────────────────────────────────────────────────
     async def conectar(self) -> None:
@@ -416,8 +456,19 @@ class Simulador(Dispositivo):
         self._pulsadas = {t for t in teclas if t}
         for t in nuevas:
             self.pulsaciones += 1
-            self.editor.tecla(modificadores, t)
+            if self.teams_frente:
+                self._tecla_teams(modificadores, t)
+            else:
+                self.editor.tecla(modificadores, t)
         await asyncio.sleep(0)
+
+    def _tecla_teams(self, mods: int, codigo: int) -> None:
+        nombre = hid.NOMBRE_DE_TECLA.get(codigo, hex(codigo))
+        if mods & hid.GUI and nombre in VISTAS_TEAMS:
+            self.vista_teams = VISTAS_TEAMS[nombre]
+        elif nombre not in ("up", "down", "left", "right", "pageup", "pagedown", "home", "end", "escape"):
+            self.tecleado_en_teams.append(str(hid.Pulsacion(mods, codigo)))
+        self.editor.version += 1
 
     async def raton(self, x: int, y: int, botones: int = 0) -> None:
         self.puntero = (max(0, min(x, ANCHO - 1)), max(0, min(y, ALTO - 1)))
@@ -455,6 +506,15 @@ class Simulador(Dispositivo):
 
     # ── ratón ───────────────────────────────────────────────────────────────
     def _clic(self, x: int, y: int) -> None:
+        tx, ty, tw, th = ICONO_TEAMS
+        if tx <= x < tx + tw and ty <= y < ty + th:
+            self.teams_frente = True
+            return
+        vx, vy, vw, vh = VENTANA_TEAMS
+        if self.teams_frente and vx <= x < vx + vw and vy <= y < vy + vh:
+            self.tecleado_en_teams.append(f"clic ({x}, {y})")
+            return
+        self.teams_frente = False
         e = self.editor
         if TEXTO_X0 <= x < ANCHO and EDITOR_Y0 + 4 <= y < EDITOR_Y1:
             f = e.arriba + (y - EDITOR_Y0 - 4) // ALTO_LINEA
@@ -534,8 +594,69 @@ class Simulador(Dispositivo):
         d.text((12, ESTADO_Y0 + 6), "SQLSERVER-01 · Contabilidad", font=self._ui_peq, fill="#555")
         if e.dialogo is not None:
             self._pintar_dialogo(d, e)
+        if self.teams_frente:
+            self._pintar_teams(d)
+        self._pintar_dock(d)
+        if self.aviso is not None:
+            self._pintar_aviso(d, *self.aviso)
         self._pintar_puntero(d)
         return img
+
+    def _pintar_dock(self, d: ImageDraw.ImageDraw) -> None:
+        x, y, w, h = DOCK
+        d.rounded_rectangle([x, y, x + w, y + h], radius=12, fill="#d9d9de", outline="#c4c4c9")
+        for i, color in enumerate(["#3d7bf7", "#f2b233", None, "#4caf50", "#8e8e93"]):
+            cx = x + 14 + i * 56
+            if color is None:  # Teams, con su letra y su globo
+                tx, ty, tw, th = ICONO_TEAMS
+                d.rounded_rectangle([tx, ty, tx + tw, ty + th], radius=10, fill="#5b5fc7")
+                d.text((tx + 15, ty + 9), "T", font=self._ui, fill="#ffffff")
+                if self.insignia:
+                    n = str(self.insignia) if self.insignia < 100 else "99+"
+                    d.ellipse([tx + tw - 22, ty - 4, tx + tw + 2, ty + 20], fill="#e5484d", outline="#ffffff")
+                    d.text((tx + tw - 10 - self._ui_peq.getlength(n) / 2, ty - 1), n, font=self._ui_peq, fill="#fff")
+                continue
+            d.rounded_rectangle([cx, y + 3, cx + 48, y + 51], radius=10, fill=color)
+
+    def _pintar_teams(self, d: ImageDraw.ImageDraw) -> None:
+        x, y, w, h = VENTANA_TEAMS
+        d.rectangle([x, y, x + w, y + h], fill="#f5f5f5", outline="#bdbdbd")
+        d.rectangle([x, y, x + w, y + 34], fill="#464775")
+        d.text((x + 14, y + 8), "Microsoft Teams", font=self._ui, fill="#ffffff")
+        d.rectangle([x, y + 34, x + 150, y + h], fill="#ebebeb")
+        for i, (tecla, vista) in enumerate(VISTAS_TEAMS.items()):
+            yy = y + 54 + i * 46
+            if vista == self.vista_teams:
+                d.rectangle([x + 4, yy - 6, x + 146, yy + 28], fill="#d6d7f0")
+            d.text((x + 14, yy), f"{vista.capitalize()}  ⌘{tecla}", font=self._ui, fill="#222")
+        cx, cy = x + 180, y + 54
+        if self.vista_teams == "calendario":
+            d.text((cx, cy), "Calendario · Hoy, lunes 30 de noviembre", font=self._ui, fill="#111")
+            for i, (ini, fin, titulo) in enumerate(self.agenda_teams):
+                yy = cy + 50 + i * 70
+                d.rounded_rectangle([cx, yy, cx + 700, yy + 56], radius=6, fill="#e8e9fb", outline="#7b7fd4")
+                d.text((cx + 14, yy + 8), titulo, font=self._ui, fill="#111")
+                d.text((cx + 14, yy + 30), f"{ini} – {fin}", font=self._ui_peq, fill="#444")
+        elif self.vista_teams == "actividad":
+            d.text((cx, cy), "Actividad", font=self._ui, fill="#111")
+            for i, (quien, texto) in enumerate(self.actividad_teams):
+                yy = cy + 50 + i * 70
+                d.rounded_rectangle([cx, yy, cx + 700, yy + 56], radius=6, fill="#ffffff", outline="#cccccc")
+                d.text((cx + 14, yy + 8), quien, font=self._ui, fill="#111")
+                d.text((cx + 14, yy + 30), texto, font=self._ui_peq, fill="#444")
+        else:
+            d.text((cx, cy), self.vista_teams.capitalize(), font=self._ui, fill="#111")
+        # Lo que no se debe pulsar desde el teléfono, para que esté en pantalla.
+        d.rounded_rectangle([x + w - 130, y + h - 50, x + w - 20, y + h - 16], radius=6, fill="#5b5fc7")
+        d.text((x + w - 112, y + h - 44), "Enviar", font=self._ui, fill="#ffffff")
+
+    def _pintar_aviso(self, d: ImageDraw.ImageDraw, quien: str, texto: str) -> None:
+        x, y, w, h = FRANJA_AVISOS
+        d.rounded_rectangle([x + 4, y + 4, x + w - 4, y + h - 4], radius=14, fill="#f4f4f6", outline="#c8c8cc")
+        d.rounded_rectangle([x + 16, y + 20, x + 52, y + 56], radius=8, fill="#5b5fc7")
+        d.text((x + 64, y + 14), "Microsoft Teams", font=self._ui_peq, fill="#555")
+        d.text((x + 64, y + 34), quien, font=self._ui, fill="#111")
+        d.text((x + 64, y + 58), texto[:40], font=self._ui_peq, fill="#333")
 
     def _pintar_dialogo(self, d: ImageDraw.ImageDraw, e: EditorSimulado) -> None:
         x0, y0, x1, y1 = ANCHO // 2 - 220, 300, ANCHO // 2 + 220, 430

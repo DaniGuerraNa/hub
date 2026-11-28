@@ -23,13 +23,27 @@ class GuardrailBloqueado(PermissionError):
     """El proyecto declara `never`: no se lanza nada, aunque lo pida la UI."""
 
 
-def comando(prompt: str, sin_preguntar: bool = False, modo: str = "") -> str:
+# «Preparar con Claude» se abre en uno de dos modos, el que elige la persona
+# (C-0522, decisión 480): pidiendo permiso para cada orden o sin pedirlo. Sin
+# el modo escrito la ventana heredaría su `defaultMode` (`auto`…) y no sería
+# ninguno de los dos (C-0518). El primero es el de quien no elige: la API, el
+# CLI, el secretario y el orquestador.
+MODO_PREPARAR = "manual"
+MODOS_PREPARAR = ("manual", "bypassPermissions")
+
+
+def comando(prompt: str, sin_preguntar: bool = False, modo: str = "", ajustes: dict | None = None) -> str:
     """`claude` con un prompt inicial. Sin `-p`: queremos sesión interactiva.
 
-    `sin_preguntar` arranca en `bypassPermissions`. **No es el modo normal y no
-    debe serlo**: en un proyecto que ya existe, la pregunta es la última señal de
-    que el agente se sale del guion, y con el usuario mirando la ventana esa
-    señal vale. Se usa donde esa premisa no se cumple — ver `crear_proyecto`.
+    `sin_preguntar` arranca en `bypassPermissions`. Lo usa `crear_proyecto`,
+    donde nadie mira la ventana. El mismo modo lo pide, por `modo`, la
+    ventana de «Preparar con Claude» cuando la persona elige «Sin pedir
+    permiso» (`preparar_ventana`, 481): es el modo en que más se trabaja, y lo
+    decide ella con el aviso delante. Lo que
+    sigue sin poder usarlo es lo que el hub lanza solo a partir de lo que
+    cuenta alguien de fuera (constructor, implementador, entrevistador; 222 y
+    226): ahí la pregunta es la última señal de que el agente se sale del
+    guion.
 
     🔴 `modo` existe porque **sin él se hereda el del usuario, y eso no es
     ninguno**. Se descubrió el 18-sep mirando un agente real: el `settings.json`
@@ -60,7 +74,46 @@ def comando(prompt: str, sin_preguntar: bool = False, modo: str = "") -> str:
         # («⏵⏵ bypass permissions on»). Que se vea en pantalla importa: el
         # usuario tiene que poder saber en qué modo corre lo que está mirando.
         permisos = "bypassPermissions"
-    return modelos.linea_claude(modelos.AGENTE, permisos=permisos, prompt=prompt).comando
+    return modelos.linea_claude(modelos.AGENTE, permisos=permisos, prompt=prompt, ajustes=ajustes).comando
+
+
+def preparar_ventana(carpeta: str | Path, nombre: str, encargo: str, modo: str = MODO_PREPARAR,
+                     ajustes: dict | None = None, session: str = "hub", red: bool = False) -> dict:
+    """La ventana de «Preparar con Claude»: `claude` con su encargo, escrito y
+    SIN Enter, en `carpeta` (el tercer caso de la regla dura 15).
+
+    La única puerta (decisión 468): la usan los componentes, la red privada de
+    /acceso, aplicar kits y publicar una app del estudio. Antes cada uno la
+    copiaba, y la de aplicar kits nació sin modo de permisos: heredaba el de la
+    persona.
+
+    🔴 `modo` es `manual` o `bypassPermissions` (480); otro, o vacío, lanza
+    `ValueError` y no abre nada. Las prohibiciones fijas
+    (`permisos_ventana.PROHIBIDO`) van SIEMPRE por `--settings`, en los dos,
+    sumadas al `deny` propio de `ajustes`: lo denegado no se aprueba desde el
+    diálogo ni se salta sin él. Sin pedir permiso se comprueba aquí, en el
+    instante, que la carpeta lo admita (`permisos_ventana.posible`, con `red`
+    para lo que cambia lo que la máquina deja ver a la red): quien cae a
+    `manual` es la ruta que llama, nunca esta puerta. Y la frase del modo
+    (`permisos_ventana.frase`) cierra el encargo.
+
+    Devuelve dónde quedó (`session` y `ventana`) y en qué modo, para que la
+    web vaya allí."""
+    from . import permisos_ventana
+
+    if modo not in MODOS_PREPARAR:
+        raise ValueError(f"«Preparar con Claude» se abre pidiendo permiso o sin pedirlo: el modo «{modo}» no es ninguno")
+    if not Path(carpeta).is_dir():
+        raise ValueError(f"no está en {carpeta}")
+    if modo != MODO_PREPARAR:
+        se_puede, motivo = permisos_ventana.posible(carpeta, red=red)
+        if not se_puede:
+            raise permisos_ventana.NoAqui(motivo)
+    linea = comando(encargo + permisos_ventana.frase(modo), modo=modo,
+                    ajustes=permisos_ventana.ajustes(modo, ajustes))
+    pane_id = slots.abrir_en(str(carpeta), nombre, session, linea)
+    indice = next((p["window_idx"] for p in tmux.listar_paneles() if p["pane_id"] == pane_id), None)
+    return {"session": session, "ventana": indice, "modo": modo}
 
 
 def lanzar(
@@ -519,9 +572,15 @@ y es a propósito.
 # persona, y la sesión que arranca es la suya, con sus permisos y sus diffs.
 
 
-def preparar_kits(con: sqlite3.Connection, proyecto_id: str, ids: list[str]) -> dict:
-    """Abre una ventana en el proyecto con el encargo de aplicar esos kits, sin Enter."""
+def preparar_kits(con: sqlite3.Connection, proyecto_id: str, ids: list[str],
+                  modo: str = MODO_PREPARAR) -> dict:
+    """Abre una ventana en el proyecto con el encargo de aplicar esos kits, sin Enter.
+
+    `modo` es el de `preparar_ventana`. Sin pedir permiso, el guardrail del
+    índice también cuenta (`permisos_ventana.SIN_OFRECER_EN`), además del del
+    registro que mira la puerta: lanza `permisos_ventana.NoAqui`."""
     from . import kits as _kits
+    from . import permisos_ventana
 
     proyecto = api.obtener_proyecto(con, proyecto_id)
     if not proyecto:
@@ -533,6 +592,9 @@ def preparar_kits(con: sqlite3.Connection, proyecto_id: str, ids: list[str]) -> 
         )
     if not proyecto["asiento"] or not Path(proyecto["asiento"]).is_dir():
         raise ValueError(f"«{proyecto['nombre']}» no tiene una carpeta donde aplicarlos.")
+    if modo != MODO_PREPARAR and proyecto["guardrail"] in permisos_ventana.SIN_OFRECER_EN:
+        raise permisos_ventana.NoAqui(
+            f"el proyecto «{proyecto['nombre']}» tiene guardrail {proyecto['guardrail']}")
 
     catalogo = _kits.catalogo()
     pedidos = list(dict.fromkeys(i.strip() for i in ids if i and i.strip()))
@@ -552,17 +614,19 @@ def preparar_kits(con: sqlite3.Connection, proyecto_id: str, ids: list[str]) -> 
         f"El procedimiento es la skill aplicar-kit del hub: léela en "
         f"{hub}/.claude/skills/aplicar-kit/SKILL.md. Para cada kit, "
         f"`bash {hub}/scripts/kit.sh aplicar <kit> {proyecto_id}` te da el plan. "
-        f"Enséñame lo que vas a escribir antes de escribirlo, y haz un commit por kit. "
-        f"Si un kit pide algo fuera de esta carpeta (un bot, un servicio, una clave), "
-        f"no lo hagas: apúntalo y dímelo al final, con los pasos."
+        + ("Enséñame lo que vas a escribir antes de escribirlo, y haz un commit por kit. "
+           if modo == MODO_PREPARAR else
+           "Haz un commit por kit, y al acabar cada uno dime en llano qué archivos cambió. ")
+        + "Si un kit pide algo fuera de esta carpeta (un bot, un servicio, una clave), "
+        "no lo hagas: apúntalo y dímelo al final, con los pasos."
     )
-    session = slots.sesion_para(con, proyecto_id)
-    pane_id = slots.abrir_en(proyecto["asiento"], "kits", session,
-                             comando(prompt))
-    indice = next((p["window_idx"] for p in tmux.listar_paneles()
-                   if p["pane_id"] == pane_id), None)
-    return {"session": session, "ventana": indice, "kits": pedidos,
-            "ruta": proyecto["asiento"]}
+    # Por la puerta común y con su modo escrito: antes nacía sin modo y
+    # heredaba el de la persona (468). Sin pedir permiso, «Enséñame lo que vas
+    # a escribir» sería una pregunta en el chat a cada archivo: se cuenta al
+    # acabar cada kit, en su commit.
+    hecho = preparar_ventana(proyecto["asiento"], "kits", prompt, modo=modo,
+                             session=slots.sesion_para(con, proyecto_id))
+    return {**hecho, "kits": pedidos, "ruta": proyecto["asiento"]}
 
 
 # --------------------------------------------------------------------------- #

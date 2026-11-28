@@ -599,7 +599,8 @@ def origen_permitido(origen: str | None, host: str | None = None,
 # sólo abre una persona, y que el proceso que da una shell cambie lo que la
 # máquina deja ver a la red es superficie nueva. Lo hace la persona, con una
 # ventana que deja escrito el encargo SIN Enter (tercer caso de la regla dura
-# 15, decisión 164), y Claude le pide permiso a cada orden.
+# 15, decisión 164), y Claude le pide permiso a cada orden: aquí siempre,
+# porque cambia lo que la máquina deja ver a la red (C-0522, decisión 480).
 
 def encargo_red() -> str:
     puerto = config.WEB_PORT
@@ -617,19 +618,16 @@ def encargo_red() -> str:
         "arreglar. No edites acceso.yml a mano ni ningún archivo de esta carpeta. "
         "🔴 Nunca tailscale funnel, nunca escuchar en 0.0.0.0, abrir el puerto ni tocar el "
         f"cortafuegos, y nunca un enlace con la IP de Tailscale al {puerto}: el hub escucha sólo "
-        "en 127.0.0.1 a propósito, porque su terminal da una shell. Pide permiso antes de cada "
-        "orden. Al terminar dime que vuelva a la pantalla Acceso del hub y pulse «Generar el QR»."
+        "en 127.0.0.1 a propósito, porque su terminal da una shell. "
+        "Al terminar dime que vuelva a la pantalla Acceso del hub y pulse «Generar el QR»."
     )
 
 
 def preparar_red() -> dict:
     """La ventana en la carpeta del hub con `encargo_red()` escrito y sin Enter."""
-    from . import agentes, slots, tmux
+    from . import agentes
 
-    pane_id = slots.abrir_en(str(config.RAIZ_REPO), "preparar-acceso", "hub",
-                             agentes.comando(encargo_red()))
-    indice = next((p["window_idx"] for p in tmux.listar_paneles() if p["pane_id"] == pane_id), None)
-    return {"session": "hub", "ventana": indice}
+    return agentes.preparar_ventana(config.RAIZ_REPO, "preparar-acceso", encargo_red(), red=True)
 
 
 # ── Dispositivos ─────────────────────────────────────────────────────────────

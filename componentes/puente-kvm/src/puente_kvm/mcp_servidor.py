@@ -414,6 +414,16 @@ async def rueda(pasos: int, x: int, y: int) -> dict:
     return await _llamar("POST", "/api/rueda", {"pasos": pasos, "x": x, "y": y})
 
 
+# ── la agenda del día, para los avisos del hub (decisión 473 del hub) ───────
+@herramienta
+async def apuntar_agenda(eventos: list[dict]) -> dict:
+    """Apunta la agenda de HOY que has leído en el calendario de Teams del Mac, para que el
+    secretario del hub avise a la persona antes de cada reunión. Sustituye la de hoy entera:
+    pasa todos los eventos del día, cada uno {"titulo": "…", "inicio": "HH:MM", "fin": "HH:MM"}
+    (24 h; "fin" puede faltar). Sólo título y horas: ni asistentes, ni enlaces, ni notas."""
+    return await _llamar("POST", "/api/agenda", {"eventos": eventos})
+
+
 # ── el aparato: despertar el Mac y el jiggler (C-0463) ──────────────────────
 @herramienta
 async def despertar_mac() -> dict:

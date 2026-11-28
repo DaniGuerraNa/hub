@@ -75,7 +75,7 @@
   <section class="tarjeta prep" id="actualizar" aria-labelledby="estudio-actualizar">
     <h2 id="estudio-actualizar">Hay una versión nueva del estudio</h2>
     {% if e.local %}
-    {{ prep.cabeza('Corre la ' ~ e.actualizar.corre ~ ' y hay publicada la ' ~ e.actualizar.publicada ~ ', con arreglos. «Preparar con Claude» abre una ventana con Claude y el encargo escrito: trae la versión nueva, la instala y reinicia el estudio, pidiéndote permiso para cada paso. Lo lanzas tú con Enter.',
+    {{ prep.cabeza('Corre la ' ~ e.actualizar.corre ~ ' y hay publicada la ' ~ e.actualizar.publicada ~ ', con arreglos. «Preparar con Claude» abre una ventana con Claude y el encargo escrito: trae la versión nueva, la instala y reinicia el estudio, pidiéndote permiso para cada paso o sin pedirlo, como elijas abajo. Lo lanzas tú con Enter.',
                    'estudio', 'Ayúdame a actualizar el estudio a su versión nueva.', rail.hay_asistente) }}
     {% else %}
     <p class="tenue">Corre la {{ e.actualizar.corre }} y hay publicada la {{ e.actualizar.publicada }}. Se actualiza en la PC donde corre: allí, esta pantalla tiene «Preparar con Claude».</p>
@@ -109,6 +109,7 @@
     </ul>
     {% endif %}
   </section>
+
   {% else %}
   {# Sin un comando para la persona (C-0503): lo que falta lo hace la sesión
      de «Preparar con Claude», que se abre sólo desde la PC donde corre. #}
@@ -116,7 +117,7 @@
   <section class="tarjeta prep" id="instalar" aria-labelledby="estudio-instalar">
     <h2 id="estudio-instalar">Instalarlo y arrancarlo</h2>
     {% if e.local and e.se_puede_preparar %}
-    {{ prep.cabeza('Un programa aparte, del kit «estudio». «Preparar con Claude» abre una ventana con Claude y el encargo escrito: trae el kit, lo instala, lo arranca y comprueba que contesta, pidiéndote permiso para cada paso. Lo lanzas tú con Enter.',
+    {{ prep.cabeza('Un programa aparte, del kit «estudio». «Preparar con Claude» abre una ventana con Claude y el encargo escrito: trae el kit, lo instala, lo arranca y comprueba que contesta, pidiéndote permiso para cada paso o sin pedirlo, como elijas abajo. Lo lanzas tú con Enter.',
                    'estudio', 'Ayúdame a instalar y arrancar el estudio: qué me falta y cómo lo consigo.',
                    rail.hay_asistente) }}
     {% elif e.local %}

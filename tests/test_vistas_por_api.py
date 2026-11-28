@@ -121,9 +121,10 @@ def test_maquina_da_todo_lo_que_lee_su_plantilla(con, monkeypatch):
     assert plantilla.campos("maquina.html", "limites") <= set(datos["limites"])
     leidos = plantilla.campos_de_cada("maquina.html", "tarjetas")
     assert datos["tarjetas"] and all(leidos <= set(t) for t in datos["tarjetas"])
-    # `arreglo` sólo lo trae lo que tiene arreglo, y la plantilla lo pregunta.
+    # `arreglo` sólo lo trae lo que tiene arreglo, y `boton` lo que se arranca
+    # con uno (C-0509); la plantilla pregunta por los dos.
     # Cada fila la pinta `fila_salud`, abierta o plegada (C-0378).
-    leidos = plantilla.campos_de_macro("maquina.html", "fila_salud") - {"arreglo"}
+    leidos = plantilla.campos_de_macro("maquina.html", "fila_salud") - {"arreglo", "boton"}
     assert {"estado", "nombre", "detalle"} <= leidos
     assert datos["salud"] and all(leidos <= set(r) for r in datos["salud"])
     assert datos["salud_atencion"] + datos["salud_en_pie"] == datos["salud"]

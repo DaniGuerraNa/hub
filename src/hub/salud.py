@@ -54,6 +54,7 @@ PASOS_LENTOS = {
     "intercambio": "la limpieza de lo pegado en la terminal",
     "dictados": "la limpieza de dictados",
     "reuniones": "el procesado de las reuniones del puente",
+    "informes": "los informes de fallos",
 }
 
 
@@ -343,6 +344,8 @@ SENALES = {
 # la petición, como los contenedores (50). Cada uno con su nombre para la
 # persona y lo que se corre a mano sin systemd; su señal, en `SENALES`. Canal y
 # encargos no: sin su token sólo sabrían apuntar fallos (`instalar.sh`).
+# Arrancar uno que la persona ya habilitó y está parado es otra puerta,
+# `levantar` (decisión 479, que enmienda ésta de forma acotada).
 ENCENDIBLES = {
     "hub-secretario": ("El secretario", "uv run python -m hub.secretario"),
 }
@@ -421,6 +424,68 @@ def encender(nombre: str, espera: float | None = None) -> tuple[str, str]:
                          f"un minuto. Si no se pone en verde, mira systemctl --user status {nombre}")
 
 
+#: Los que se arrancan con un botón en Máquina cuando están parados (C-0509,
+#: decisión 479). Todos menos la web: si ella está parada no hay pantalla
+#: desde la que pulsarlo, y reiniciarla desde sí misma la mataría a medias.
+LEVANTABLES = tuple(s for s in SERVICIOS if s != "hub-web")
+#: Lo que se espera antes de volver a mirar uno sin señal propia.
+ESPERA_SIN_SENAL = 4
+
+
+def levantar(nombre: str, espera: float | None = None) -> tuple[str, str]:
+    """Arranca un servicio del hub que está parado y lo deja arrancando solo
+    (`enable --now`), con el botón de Máquina en vez del `systemctl` que se le
+    pedía escribir a la persona (C-0509, decisión 479).
+
+    Enmienda la 400, acotada: sólo los imprescindibles y los que **ya están
+    habilitados** —los que la persona decidió tener—. Un opcional que nunca
+    encendió no se arranca desde aquí: se enciende en su pantalla. Lo que no
+    arranca se apunta como informe (decisión 475)."""
+    from . import informes
+
+    if nombre not in LEVANTABLES:
+        raise ValueError(f"{nombre} no se arranca desde aquí")
+    if not hay_systemd_de_usuario():
+        return "no", "Sin systemd de usuario no se arranca desde aquí: arranca el hub con scripts/arrancar.sh."
+    if nombre not in IMPRESCINDIBLES and not _estado(nombre)["habilitado"]:
+        raise ValueError(f"{nombre} no está encendido en esta instalación: se enciende en su pantalla")
+    antes = reloj.ahora()
+    codigo, dijo = _orden("enable", "--now", nombre)
+    if codigo != 0:
+        informes.apuntar("servicio", de=nombre, paso="no_arranca", causa="servicio_no_arranca",
+                         error={"plantilla": "orden", "orden": "systemctl",
+                                "opciones": ["--user", "enable", "--now"], "codigo": max(0, min(codigo, 255))})
+        return "no", f"{nombre} no arrancó: {(dijo or f'systemctl salió con {codigo}').rstrip('.')}."
+    como = esperar_senal(nombre, antes, ESPERA_SENAL if espera is None else espera)
+    if como == "sin-medir":
+        # Sin señal propia (canal, encargos), `is-active` justo tras arrancar
+        # no distingue uno que se cae con `Restart=always` (regla dura 13): se
+        # deja pasar un momento y se vuelve a mirar.
+        time.sleep(ESPERA_SIN_SENAL)
+        como = "ok" if _systemctl("is-active", nombre) == "active" else "caido"
+    if como == "ok":
+        return "encendido", f"{nombre} está en marcha otra vez, y arrancará solo al encender el equipo."
+    if como == "sin-senal":
+        return "sin-senal", f"{nombre} está arrancando pero aún no da señales: vuelve a mirar dentro de un minuto."
+    informes.apuntar("servicio", de=nombre, paso="no_arranca", causa="servicio_no_arranca")
+    return "no", (f"{nombre} arrancó pero se cae. Se ha apuntado un informe del fallo, sin datos tuyos "
+                  "(Guía → Informes de fallos).")
+
+
+def servicios() -> list[dict]:
+    """Cómo están los servicios del hub, y un parado que debería estar en
+    marcha, apuntado como informe (decisión 475; uno repetido no se apunta dos
+    veces en seis horas). Lo llama el ciclo lento (`informes.ciclo`), no las
+    pantallas: pintar no escribe en disco."""
+    revisiones = _servicios()
+    caidos = [r for r in revisiones if r["estado"] == "mal" and r["clave"].startswith("servicio:")]
+    if caidos:
+        from . import informes
+        for r in caidos:
+            informes.apuntar("servicio", de=r["nombre"], paso="parado", causa="servicio_parado")
+    return revisiones
+
+
 def _servicios() -> list[dict]:
     if not hay_systemd_de_usuario():
         return [{"clave": "servicios", "nombre": "Servicios", "estado": "aviso",
@@ -439,10 +504,15 @@ def _servicios() -> list[dict]:
             estado, detalle = "aviso", "En marcha, pero no arranca solo al encender."
         else:
             estado, detalle = "mal", "Parado."
+        # El arreglo es un botón (C-0509, decisión 479): quien usa el hub no
+        # escribe órdenes. La orden se queda como texto para quien sí quiera.
         salida.append({"clave": f"servicio:{nombre}", "nombre": nombre, "estado": estado,
                        "detalle": detalle,
                        "arreglo": None if estado == "ok" else
-                       f"systemctl --user enable --now {nombre}"})
+                       f"systemctl --user enable --now {nombre}",
+                       "boton": None if estado == "ok" or nombre not in LEVANTABLES else
+                       {"accion": "/salud/levantar", "nombre": nombre,
+                        "texto": "Arrancarlo" if estado == "mal" else "Que arranque solo"}})
     return salida
 
 

@@ -403,12 +403,43 @@ def instalar(id_kit: str, version: str, origen: str) -> Path:
     # `--`: el origen viene del catálogo, y un `-algo` sería una opción de git
     # (`--upload-pack=…` ejecuta lo que diga), no un repositorio (C-0122).
     orden = ["git", "clone", "--depth", "1", "--branch", f"v{version}", "--", origen, str(destino)]
-    r = subprocess.run(orden, capture_output=True, text=True, timeout=300)
+    try:
+        r = subprocess.run(orden, capture_output=True, text=True, timeout=300)
+    except subprocess.TimeoutExpired:
+        _informar_clonado(id_kit, None, "tiempo_agotado")
+        raise KitInvalido(f"no se pudo obtener {id_kit} {version} de {origen}: tardó más de 5 minutos")
     if r.returncode != 0:
+        _informar_clonado(id_kit, r.returncode, causa_de_git(r.stderr))
         raise KitInvalido(
             f"no se pudo obtener {id_kit} {version} de {origen}:\n{r.stderr.strip()}"
         )
     return destino
+
+
+def causa_de_git(dijo: str) -> str | None:
+    """Por qué falló un `git clone`, de la lista cerrada de los informes
+    (decisión 475). Lo que dijo git no sale: lleva la URL, que puede llevar
+    un usuario o una llave."""
+    texto = (dijo or "").lower()
+    if "could not resolve host" in texto or "network is unreachable" in texto or "timed out" in texto:
+        return "sin_red"
+    if "remote branch" in texto and "not found" in texto:
+        return "version_no_publicada"
+    if "authentication failed" in texto or "permission denied" in texto or "repository not found" in texto:
+        return "sin_acceso_repo"
+    if "no space left" in texto:
+        return "disco_lleno"
+    return None
+
+
+def _informar_clonado(id_kit: str, codigo: int | None, causa: str | None) -> None:
+    """El informe de un kit que no se pudo traer (C-0510 b). El id sólo sale
+    si es del catálogo público (`informes_esquema.limpiar`)."""
+    from . import informes
+    error = {"plantilla": "plazo", "segundos": 300} if codigo is None else \
+        {"plantilla": "orden", "orden": "git", "opciones": ["clone", "--depth", "--branch"],
+         "codigo": max(0, min(int(codigo), 255))}
+    informes.apuntar("kit", de=id_kit, paso="clonar", error=error, causa=causa)
 
 
 # ───────────────────────── el catálogo ─────────────────────────

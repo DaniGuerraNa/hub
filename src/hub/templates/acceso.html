@@ -123,7 +123,10 @@
                  'Tailscale tiene que publicar el hub en tu red privada, y que siga publicado tras un reinicio. '
                  ~ ('No pude mirarlo: ' ~ red.error ~ '. ' if red and red.error else '')
                  ~ 'Lo hace Claude contigo: abre una ventana con el encargo escrito, lo lanzas tú con Enter y te pide permiso para cada paso.')}, 1, not lleva) %}
-      <form method="post" action="/acceso/preparar">
+      {# Aquí siempre pide permiso: cambia lo que la máquina deja ver a la red
+         (C-0522, decisión 480). La elección sale para decir por qué no está. #}
+      <form method="post" action="/acceso/preparar" class="con-permisos">
+        {{ prep.permisos(permisos_ventana('acceso')) }}
         <button class="cta" title="Abre una ventana con Claude y el encargo escrito; lo lanzas tú con Enter">Preparar con Claude</button>
       </form>
     {% endcall %}

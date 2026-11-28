@@ -25,6 +25,7 @@ de 1M. El fallo de arriba lo dio precisamente un alias.
 
 from __future__ import annotations
 
+import json
 import re
 import shlex
 from dataclasses import dataclass, field
@@ -197,18 +198,26 @@ class LineaClaude:
 
 
 def linea_claude(modelo: str | None, *, esfuerzo: str = "", permisos: str = "", reanudar: str = "",
-                 prompt: str = "", compactar: bool = False, programa: str = "claude") -> LineaClaude:
+                 prompt: str = "", compactar: bool = False, programa: str = "claude",
+                 ajustes: dict | None = None) -> LineaClaude:
     """La única forma de armar el `claude` que el hub lanza en tmux.
 
     `modelo` no tiene valor por omisión a propósito: heredar se escribe a la
     vista (`HEREDA`). El orden es fijo —programa, `--model`, `--effort`,
-    `--permission-mode`, `--resume` y el prompt el último—, y la línea es
+    `--permission-mode`, `--settings`, `--resume` y el prompt el último—, y la línea es
     siempre UN comando simple: `sh -c` hace `exec` del último, y así `claude`
     queda como proceso raíz del panel, que es de lo que dependen
     `tui.detectar` y `orquestador.ajustar` (200, 261, 268).
 
     `programa` sólo vale con `HEREDA`: es `HUB_COMANDO_CLAUDE` (266), una
     configuración de quien instala, nunca algo que llegue de una petición.
+
+    `ajustes` va como `--settings '<json>'`, entre comillas de shell (regla
+    dura 10). 🔴 Su `deny` vale también en una sesión interactiva y gana al
+    `allow` del `settings.json` del proyecto: medido el 28-nov con la 2.1.322
+    y `--permission-mode manual` (C-0517, decisión 468). Lo denegado no se
+    puede aprobar desde el diálogo, así que aquí va sólo lo que nunca debe
+    pasar; lo que ella puede aprobar no va ni en `allow` ni en `deny`.
     """
     if programa != "claude" and modelo is not HEREDA:
         raise ValueError("un programa propio sólo para ventanas que heredan el modelo (266)")
@@ -221,6 +230,8 @@ def linea_claude(modelo: str | None, *, esfuerzo: str = "", permisos: str = "", 
         if permisos not in MODOS_PERMISO:
             raise ValueError(f"modo de permisos «{permisos}» no válido. Válidos: {', '.join(MODOS_PERMISO)}")
         partes.append(f"--permission-mode {permisos}")
+    if ajustes:
+        partes.append(f"--settings {shlex.quote(json.dumps(ajustes, ensure_ascii=False, separators=(',', ':')))}")
     if reanudar:
         if not es_sesion(reanudar):
             raise ValueError(f"«{reanudar}» no es un id de conversación")

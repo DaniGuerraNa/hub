@@ -386,6 +386,14 @@ class JetKVM(Dispositivo):
             raise AparatoNoDisponible(f"sin vídeo del JetKVM: {self.motivo}")
         return self._trama.to_image().convert("RGB")
 
+    async def foto(self) -> Image.Image:
+        # La conversión entera son ~37 ms (medido con `miniatura`): en otro hilo,
+        # para que la vigilancia no deje sin atender el ratón de la persona.
+        trama = self._trama
+        if trama is None:
+            raise AparatoNoDisponible(f"sin vídeo del JetKVM: {self.motivo}")
+        return await asyncio.to_thread(lambda: trama.to_image().convert("RGB"))
+
     async def miniatura(self, ancho: int) -> Image.Image:
         # Reducida desde el vídeo, en otro hilo: 2 ms frente a ~37 de convertir
         # la imagen entera y reducirla después (medido a 1920×1080 → 1280). Con

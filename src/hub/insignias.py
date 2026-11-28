@@ -145,3 +145,15 @@ def registrar(env) -> None:
     # Un lapso en su unidad («2 h» y no «7200 s»), con los mismos cortes que
     # el «hace» de `cuando` (tras la revisión de C-0396).
     env.filters["duracion"] = reloj.duracion
+    # Cómo se abre cada «Preparar con Claude» (C-0522): la pinta el macro
+    # `permisos` de `_preparar.html` en seis pantallas, y aquí por lo mismo que
+    # lo demás: una pantalla que se olvidara de pasarla sacaría el botón sin
+    # la elección, y el arnés pintaría algo distinto de lo que se sirve.
+    env.globals["permisos_ventana"] = _permisos_ventana
+
+
+def _permisos_ventana(componente: str | None = None) -> dict:
+    """`api.permisos_ventana`, importada al pedirla: `api` importa medio hub
+    y este módulo es una hoja que también carga el arnés de tests."""
+    from . import api
+    return api.permisos_ventana(componente)

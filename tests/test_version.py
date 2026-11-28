@@ -307,7 +307,7 @@ def test_con_servicios_y_sin_scope_no_se_lanza_a_ciegas(monkeypatch):
     from hub import actualizacion, procesos
     monkeypatch.setattr(actualizacion, "_con_systemd", lambda: True)
     monkeypatch.setattr(procesos, "_puede", False)
-    with pytest.raises(RuntimeError, match="en una terminal"):
+    with pytest.raises(RuntimeError, match="Resolver con Claude"):
         actualizacion.lanzar()
     assert not actualizacion.en_marcha()
 
@@ -701,7 +701,10 @@ def test_con_el_muestreo_latiendo_se_apunta_la_version_y_cada_servicio_dice_como
     assert "Para volver" not in r.stderr
 
 
-def test_un_servicio_reiniciado_que_no_queda_en_marcha_hace_fallar_la_actualizacion(systemd_falso):
+def test_un_servicio_opcional_que_no_queda_en_marcha_no_frena_la_actualizacion(systemd_falso):
+    """C-0509 (decisión 479, enmienda la C-0448): sólo la web y el muestreo
+    impiden apuntar la versión. El canal que se cae se dice, se apunta como
+    informe y se arranca luego con su botón en Máquina."""
     destino, casa, entorno, d = systemd_falso
     (d / "late").touch()
     # El canal estaba en marcha, se reinicia y se cae al arrancar.
@@ -711,9 +714,24 @@ def test_un_servicio_reiniciado_que_no_queda_en_marcha_hace_fallar_la_actualizac
 
     r = _correr(destino / "scripts" / "actualizar.sh", entorno, "--sin-bajar", cwd=destino)
 
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "hub-canal no quedó en marcha: la actualización sigue" in r.stdout
+    assert json.loads((casa / "version.json").read_text())["version"] == version.del_codigo()
+    [informe] = [json.loads(p.read_text()) for p in (casa / "informes" / "pendientes").glob("*.json")]
+    assert (informe["clase"], informe["de"], informe["paso"]) == ("servicio", "hub-canal", "no_arranca")
+
+
+def test_el_muestreo_que_no_queda_en_marcha_si_hace_fallar_la_actualizacion(systemd_falso):
+    destino, casa, entorno, d = systemd_falso
+    guion = d / "bin" / "systemctl"
+    guion.write_text(guion.read_text().replace(
+        "  restart)\n", '  restart)\n    [ "$1" = hub-snapshotter ] && echo activating > "$d/activo-hub-snapshotter"\n'))
+
+    r = _correr(destino / "scripts" / "actualizar.sh", entorno, "--sin-bajar", cwd=destino)
+
     assert r.returncode != 0, r.stdout + r.stderr
-    assert "hub-canal no quedó en marcha" in r.stderr
-    assert "journalctl --user -u hub-canal -n 40 --no-pager" in r.stderr
+    assert "hub-snapshotter no quedó en marcha" in r.stderr
+    assert "journalctl --user -u hub-snapshotter -n 40 --no-pager" in r.stderr
     assert not (casa / "version.json").exists()
 
 

@@ -901,6 +901,22 @@ label:where(:has(> input[type=checkbox], > input[type=radio])) {
 }
 form.enlinea { display: inline; }
 
+/* La elección de cómo trabaja Claude en una ventana de «Preparar con Claude»
+   (C-0522, `_preparar.html` → `permisos`). El aviso sólo se esconde con
+   «Que me pida permiso» marcado: un navegador sin `:has` lo enseña siempre,
+   que es el lado seguro. */
+form.con-permisos { display: grid; gap: 10px; justify-items: start; margin: 0; min-width: 0; }
+form.con-permisos > .acciones { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.permisos-ventana { margin: 0; padding: 8px 12px 10px; min-width: 0; max-width: 72ch;
+                    border: 1px solid var(--borde); border-radius: var(--r-input);
+                    display: grid; gap: 6px; }
+.permisos-ventana > legend { padding: 0 4px; font-size: var(--letra-2); color: var(--texto-3); }
+.permisos-ventana > label { font-size: var(--letra-3); color: var(--texto); }
+.permisos-ventana > p { margin: 0; font-size: var(--letra-2); overflow-wrap: anywhere; }
+.permisos-ventana > .permisos-aviso { color: var(--texto-2); padding: 8px 10px; border-radius: var(--r-input);
+                                      background: color-mix(in srgb, var(--espera) 12%, transparent); }
+.permisos-ventana:has(input[value=pedir]:checked) > .permisos-aviso { display: none; }
+
 /* ── Piezas menores ─────────────────────────────────────────────────────── */
 /* El chip SÍ sigue siendo una píldora: es una etiqueta, no algo que se pulsa.
    Que la forma distinga las dos cosas es justo lo que se perdía cuando los

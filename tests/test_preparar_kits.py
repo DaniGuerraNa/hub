@@ -49,6 +49,8 @@ def test_deja_el_encargo_escrito_en_la_carpeta_del_proyecto_sin_lanzarlo(con, pr
     assert panel["cwd"] == str(proyecto)
     pantalla = _pantalla(panel["pane_id"])
     assert "`lienzos`, `telegram`" in pantalla
+    # Por la puerta común (468): antes nacía sin modo y heredaba el de la persona.
+    assert "--permission-mode manual" in pantalla
     # Sin Enter: lo que corre es la shell, no claude.
     assert panel["comando"] != "claude"
     assert tmux._correr(["display-message", "-p", "-t", panel["pane_id"],

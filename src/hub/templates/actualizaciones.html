@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% import "_ui.html" as ui %}
+{% import "_preparar.html" as prep %}
 {% block contenido %}
 <style>
   /* Una columna: qué tienes, qué hay, el botón y lo que va pasando. */
@@ -24,6 +25,21 @@
   .act .marca.espera { color:var(--espera); background:color-mix(in srgb, var(--espera) 14%, transparent); }
 </style>
 
+{# «Resolver con Claude» en vez de «córrela en una terminal» (C-0509,
+   decisión 479): quien usa el hub no escribe órdenes. Sale cuando algo
+   frena: cambios sin guardar, la última actualización falló, o no se pudo
+   lanzar desde aquí. #}
+{% macro resolver_con_claude(explica) %}
+  <form method="post" action="/componentes/preparar" class="con-permisos" id="resolver">
+    <input type="hidden" name="nombre" value="actualizacion">
+    {# Pidiendo permiso o sin pedirlo, como elija (C-0522, decisión 480). #}
+    {{ prep.permisos(permisos_ventana('actualizacion')) }}
+    <div class="acciones">
+      <button class="boton principal" title="Abre una ventana con Claude en la carpeta del hub y el encargo escrito; lo lanzas tú con Enter">Resolver con Claude</button>
+      <span class="tenue">{{ explica }}</span>
+    </div>
+  </form>
+{% endmacro %}
 {{ ui.cabecera_vista('Actualizaciones', 'Qué versión tienes, si hay otra y ponerla con un botón') }}
 
 <div class="act" id="act" data-en-marcha="{{ 'si' if a.en_marcha else 'no' }}">
@@ -85,6 +101,7 @@ git restore .</pre>
     <p class="tenue">Si son algo tuyo que quieres conservar, guárdalos en una rama
       (<code>conocimiento/11-versiones.md</code>, «Tengo cambios míos en el clon»).</p>
     <pre>{{ cambios | join('\n') }}</pre>
+    {{ resolver_con_claude('O que lo haga Claude: te enseña qué son, guarda la copia y los descarta sólo si le dices que sí, y después actualiza.') }}
   </div>
   {% elif (vers.hay_nueva or vers.falta_terminar) and not a.en_marcha %}
   <form class="tarjeta" method="post" action="/actualizaciones/aplicar"
@@ -97,6 +114,14 @@ git restore .</pre>
       dice, y la versión no se da por instalada.</p>
     <div class="acciones"><button class="boton principal">Actualizar ahora</button></div>
   </form>
+  {% endif %}
+
+  {% if resolver and not cambios %}
+  <div class="tarjeta">
+    <h2>No se pudo lanzar desde aquí</h2>
+    <p>Claude la corre desde una ventana aparte, que no se corta al reiniciar el hub. Elige abajo si te pide permiso para cada paso.</p>
+    {{ resolver_con_claude('Lo lanzas tú con Enter en la ventana que se abre.') }}
+  </div>
   {% endif %}
 
   {% if a.lanzada %}
@@ -127,6 +152,9 @@ git restore .</pre>
     </p>
     {% endif %}
     <pre id="registro">{{ a.registro or 'Empezando…' }}</pre>
+    {% if a.rc is not none and a.rc != 0 and not a.en_marcha %}
+    {{ resolver_con_claude('Claude lee lo que dice arriba, averigua por qué paró y lo arregla si está en su mano. Se ha apuntado además un informe del fallo, sin datos tuyos (Guía → Informes de fallos).') }}
+    {% endif %}
   </div>
   {% endif %}
 

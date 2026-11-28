@@ -29,6 +29,7 @@ from puente_kvm.app import crear_app
 from puente_kvm.simulador import Simulador
 
 from .ayuda import PERSONA, esperar, puente_simulado
+from .conftest import puerto_libre
 from .test_conversaciones import puente  # noqa: F401  (el puente con un claude de mentira)
 
 UNIDAD = "puente-de-prueba"
@@ -394,8 +395,20 @@ def test_al_pararlo_no_espera_mas_de_5_s_a_las_peticiones_abiertas(monkeypatch):
     tardó 93 s, hasta el SIGKILL de systemd. Cuánto tarda de verdad con el
     directo abierto se midió con una unidad de prueba."""
     from puente_kvm import __main__ as orden
+    from puente_kvm import config, movil
     visto = {}
-    monkeypatch.setattr(uvicorn, "run", lambda app, **kw: visto.update(kw))
+
+    def correr(servidor, sockets=None):
+        visto["timeout_graceful_shutdown"] = servidor.config.timeout_graceful_shutdown
+        visto["escucha"] = sorted(s.getsockname() for s in sockets)
+        for s in sockets:
+            s.close()
+
+    monkeypatch.setattr(uvicorn.Server, "run", correr)
+    monkeypatch.setattr(config, "PUERTO", puerto_libre())
+    monkeypatch.setattr(movil, "PUERTO", puerto_libre())
     monkeypatch.setattr(sys, "argv", ["puente-kvm", "web"])
     orden.main()
-    assert visto["timeout_graceful_shutdown"] == 5 and visto["host"] == "127.0.0.1"
+    # Los dos sockets (la web y el teléfono, decisión 472 del hub), y sólo en 127.0.0.1.
+    assert visto["timeout_graceful_shutdown"] == 5
+    assert visto["escucha"] == sorted([("127.0.0.1", config.PUERTO), ("127.0.0.1", movil.PUERTO)])

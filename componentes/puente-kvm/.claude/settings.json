@@ -5,6 +5,7 @@
   "permissions": {
     "allow": [
       "mcp__puente-kvm__estado",
+      "mcp__puente-kvm__apuntar_agenda",
       "mcp__puente-kvm__ver_pantalla",
       "mcp__puente-kvm__leer_documento",
       "mcp__puente-kvm__ver_pagina",

@@ -291,3 +291,27 @@ def test_un_host_usuario_o_puerto_que_anade_directivas_se_rechaza_sin_tocar_nada
     assert r.returncode == 2
     assert not (tmp_path / ".ssh" / "config").exists()
     assert not (tmp_path / ".ssh" / "vps-pruebas").exists()
+
+
+# ── los alias del estudio los escribe sólo el estudio (C-0517, 482) ────────
+
+
+def test_un_alias_del_estudio_no_lo_da_de_alta_este_script(tmp_path):
+    """`estudio-…` lo escribe la tarjeta del servidor del estudio
+    (`servidores.py` del kit): dos escritores del mismo bloque se pisarían."""
+    r = correr(ALTA, "estudio-mi-vps", "203.0.113.7", "root", casa=tmp_path)
+    assert r.returncode == 2
+    assert "estudio" in r.stderr
+    assert not (tmp_path / ".ssh" / "config").exists()
+    assert not (tmp_path / ".ssh" / "estudio-mi-vps").exists()
+
+
+def test_un_alias_con_punto_no_casa_con_otro_parecido(tmp_path, ssh_de_mentira):
+    """En una expresión regular el punto es «cualquier letra»: `srv.de` no es
+    `srvxde`, y su bloque se escribe aunque el otro ya esté."""
+    config = tmp_path / ".ssh" / "config"
+    config.parent.mkdir()
+    config.write_text("Host srvxde\n    HostName 10.9.9.9\n")
+    r = correr(ALTA, "srv.de", "203.0.113.7", "root", casa=tmp_path, ruta_extra=ssh_de_mentira)
+    assert r.returncode == 0, r.stderr
+    assert "Host srv.de" in config.read_text() and "10.9.9.9" in config.read_text()

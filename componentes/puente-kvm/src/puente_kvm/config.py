@@ -216,6 +216,12 @@ AJUSTES_POR_OMISION = {
     # ajuste: dar el control sin diálogo («Leer», «Escribir») no lleva ninguno. Las
     # claves son las de `control.PERMISOS`, lista cerrada.
     "permisos": {"correcciones": False},
+    # Vigilar Teams para avisar al teléfono (C-0512 del hub, `vigilancia.py`):
+    # apagada de fábrica. Las zonas, en píxeles del Mac; `limpia`, las huellas
+    # de «así se ve sin nada nuevo»; `personas`, los nombres de quien sí avisa
+    # (fase 3) si `solo_personas`. Ni capturas ni texto leído del Mac.
+    "vigilancia": {"activa": False, "insignia": None, "franja": None, "limpia": {},
+                   "personas": [], "solo_personas": False},
 }
 
 _cerrojo = threading.Lock()

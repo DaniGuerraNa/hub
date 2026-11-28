@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% import "_ui.html" as ui %}
+{% block contenido %}
+{#- Lo que no esperaba ninguna ruta (C-0509, decisión 479). Antes era
+    `Internal Server Error`, en inglés y sin salida. Aquí: qué pasó en llano,
+    que no es culpa de quien lo usa, y dónde está el informe que se apuntó. -#}
+<style>
+  .fallo { max-width:72ch; }
+  .fallo > p { margin:0 0 8px; }
+  .fallo > p.tenue { margin-bottom:14px; }
+  .fallo .barra { flex-wrap:wrap; }
+</style>
+{{ ui.cabecera_vista('Algo falló',
+    'El hub no pudo terminar esto. No es algo que hicieras mal.') }}
+
+<div class="tarjeta fallo">
+  {% if informe %}
+  <p>Se ha apuntado un informe del fallo: qué falló y en qué parte del hub, nada de lo tuyo (ni tus carpetas,
+    ni tus proyectos, ni el nombre de tu equipo). Se queda en tu máquina; si quieres que lo vea quien mantiene
+    el hub, lo mandas tú desde la Guía.</p>
+  {% else %}
+  <p>Ya estaba apuntado un informe de este mismo fallo hace poco.</p>
+  {% endif %}
+  <p class="tenue">Volver a intentarlo suele bastar si fue algo pasajero.</p>
+  <div class="barra">
+    <a class="boton principal" href="/guia#informes-fallos">Ver el informe</a>
+    <a class="boton" href="/">Volver al panorama</a>
+  </div>
+</div>
+{% endblock %}

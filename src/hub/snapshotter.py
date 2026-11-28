@@ -17,7 +17,7 @@ import time
 from collections.abc import Callable
 
 from . import version as _version
-from . import (busqueda, conexiones, config, consumo, copia_base, db, intercambio, maquina, modelos, orquestador,
+from . import (busqueda, conexiones, config, consumo, copia_base, db, informes, intercambio, maquina, modelos, orquestador,
                programados, registry, repos, reuniones, salud, servicios, terminal, tmux, transcribir, tui)
 from .registry import Atribuidor
 from .reloj import ahora
@@ -427,6 +427,11 @@ def ciclo_lento(con: sqlite3.Connection, al_paso: Callable | None = None,
         # terminada. Aquí y no en el latido: el procesado es caro, y aunque
         # mirar no lo sea, a la vuelta de unos minutos no le corre prisa.
         ("reuniones", lambda: reuniones.procesar_pendientes()),
+        # Los informes de fallos (C-0510, decisión 475): los encargos de
+        # «Preparar con Claude» sin cerrar en dos horas, los servicios
+        # caídos, el envío automático si la persona lo encendió, y lo de
+        # quien mantiene el hub en el suyo. Cada parte en su `try`.
+        ("informes", lambda: informes.ciclo()),
     ):
         _decir_paso(al_paso, clave)
         empieza = time.monotonic()
