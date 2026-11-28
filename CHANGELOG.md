@@ -15,6 +15,27 @@ cruzar.
 
 ## Sin publicar
 
+## 0.19.1 — 2026-11-29
+
+### Qué tienes que hacer
+
+- **Si usas el estudio**, actualízalo a su 0.10.1 como siempre: pantalla
+  **Estudio** → «Preparar con Claude» → Enter. Si venías de la 0.18.x, esta
+  versión ya lleva todo lo de la 0.19.0.
+
+### Nuevo
+
+- En el estudio, cuando Claude quiere consultar una página o un servicio
+  público de internet (un mapa, una tarifa), te pide permiso con un botón
+  «Permitir», que vale para ese proyecto.
+
+### Qué cambia en lo que ya usabas
+
+- Los avisos del chat del estudio ya no prometen un «Permitir» que no
+  existe: lo que no se permite por seguridad lo dicen en llano, y Claude
+  busca otra forma. El mismo aviso repetido sale una sola vez («×3»), y una
+  dirección larga ya no se sale del recuadro.
+
 ## 0.19.0 — 2026-11-28
 
 ### Qué tienes que hacer
