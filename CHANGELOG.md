@@ -15,6 +15,24 @@ cruzar.
 
 ## Sin publicar
 
+## 0.19.4 — 2026-11-29
+
+### Qué tienes que hacer
+
+- Nada: actualiza como siempre. Después, en **Estudio**, acepta su
+  actualización (la 0.12).
+
+### Nuevo
+
+- Nada.
+
+### Qué cambia en lo que ya usabas
+
+- **El estudio 0.12 se lee entero en tema oscuro.** Algunas cajas de las
+  páginas que escribe Claude (listas de plantillas o de datos) salían blancas
+  con el texto casi blanco. Ahora llevan su propio color de texto, y Claude
+  escribe sus estilos con los colores del estudio, que cambian con el tema.
+
 ## 0.19.3 — 2026-11-29
 
 ### Qué tienes que hacer
