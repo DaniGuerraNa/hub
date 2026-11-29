@@ -331,7 +331,7 @@ def test_preparar_kits_abre_la_ventana_del_proyecto_con_el_encargo(cliente, con,
     abiertas = []
 
     def abrir_en(ruta, nombre, sesion, comando):
-        abiertas.append((ruta, nombre, sesion, comando))
+        abiertas.append((ruta, nombre, sesion, agentes.linea_completa(comando)))
         return "%7"
     monkeypatch.setattr(slots, "abrir_en", abrir_en)
     monkeypatch.setattr(tmux, "listar_paneles", lambda: [{"pane_id": "%7", "window_idx": 2}])

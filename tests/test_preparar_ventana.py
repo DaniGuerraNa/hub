@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import shlex
+import subprocess
 
 import pytest
 
@@ -31,7 +32,7 @@ def _encargo_de(texto: str) -> str:
 def abiertas(monkeypatch):
     lista: list[tuple] = []
     monkeypatch.setattr(slots, "abrir_en", lambda ruta, nombre, sesion, texto: lista.append(
-        (ruta, nombre, sesion, texto)) or "%7")
+        (ruta, nombre, sesion, agentes.linea_completa(texto))) or "%7")
     monkeypatch.setattr(tmux, "listar_paneles", lambda: [{"pane_id": "%7", "window_idx": 3}])
     return lista
 
@@ -210,3 +211,45 @@ def test_una_forma_que_no_esta_en_la_lista_no_se_guarda():
     with pytest.raises(ValueError):
         permisos_ventana.elegir("auto")
     assert not permisos_ventana.archivo().exists()
+
+
+def test_la_orden_de_cada_ventana_cabe_entera_en_una_shell_recien_nacida(tmp_path, monkeypatch):
+    """C-0524 (29-nov): lo escrito en una shell antes de que arranque readline
+    cabe en 4095 bytes y lo demás se pierde. El encargo del estudio sin pedir
+    permiso ocupaba 4207: la orden se cortaba sin su comilla de cierre y Enter
+    no arrancaba Claude. El encargo va en un archivo y la línea lo lee."""
+    from hub import informes, informes_esquema
+    monkeypatch.setattr(permisos_ventana, "posible", lambda *a, **k: (True, ""))
+    lineas = []
+    monkeypatch.setattr(slots, "abrir_en", lambda ruta, nombre, sesion, texto: lineas.append(texto) or "%7")
+    monkeypatch.setattr(tmux, "listar_paneles", lambda: [])
+    cierre = informes.instruccion_de_cierre("0" * 32)
+    for nombre in sorted(informes_esquema.PREPARABLES):
+        try:
+            encargo = componentes._encargo(nombre) + cierre
+        except (KeyError, ValueError):
+            continue
+        for modo in agentes.MODOS_PREPARAR:
+            agentes.preparar_ventana(tmp_path, f"preparar-{nombre}", encargo, modo=modo)
+            assert len(lineas[-1].encode()) < 2000, (nombre, modo, len(lineas[-1].encode()))
+            assert agentes.linea_completa(lineas[-1]).endswith(shlex.quote(encargo + permisos_ventana.frase(modo)))
+    archivo = config.HUB_HOME / "ventanas" / "preparar-estudio.txt"
+    assert archivo.stat().st_mode & 0o777 == 0o600
+
+
+def test_en_un_tmux_de_verdad_la_orden_llega_entera_y_lee_el_encargo(tmp_path, monkeypatch):
+    monkeypatch.setattr(permisos_ventana, "posible", lambda *a, **k: (True, ""))
+    encargo = "Encargo de prueba con «comillas» 'simples', $HOME y `tildes` " * 80  # ~5 KB
+    try:
+        agentes.preparar_ventana(tmp_path, "preparar-largo", encargo, modo="bypassPermissions", session="prueba-c0524")
+        pane = tmux.panel_de_sesion("prueba-c0524")
+        pantalla = tmux.capturar_panel(pane, unir_lineas=True, con_historia=True)
+        linea = next(l for l in pantalla.splitlines() if "claude " in l)
+        assert '.txt)"' in linea, linea  # la shell pinta su prompt detrás de lo que le llegó antes de arrancar
+        # Lo que esa línea le pasaría a Claude, evaluado por una shell de verdad.
+        archivo = config.HUB_HOME / "ventanas" / "preparar-largo.txt"
+        visto = subprocess.run(["bash", "-c", f'printf %s "$(cat {shlex.quote(str(archivo))})"'],
+                               capture_output=True, text=True, check=True).stdout
+        assert visto == encargo + permisos_ventana.frase("bypassPermissions")
+    finally:
+        tmux._correr(["kill-session", "-t", "=prueba-c0524"])

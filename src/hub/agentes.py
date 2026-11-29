@@ -11,7 +11,9 @@ se desconoce ejecuta comandos reales con consecuencias reales.
 from __future__ import annotations
 
 import json
+import os
 import re
+import shlex
 import shutil
 import sqlite3
 import subprocess
@@ -32,7 +34,8 @@ MODO_PREPARAR = "manual"
 MODOS_PREPARAR = ("manual", "bypassPermissions")
 
 
-def comando(prompt: str, sin_preguntar: bool = False, modo: str = "", ajustes: dict | None = None) -> str:
+def comando(prompt: str, sin_preguntar: bool = False, modo: str = "", ajustes: dict | None = None,
+            prompt_de: Path | None = None) -> str:
     """`claude` con un prompt inicial. Sin `-p`: queremos sesión interactiva.
 
     `sin_preguntar` arranca en `bypassPermissions`. Lo usa `crear_proyecto`,
@@ -74,7 +77,37 @@ def comando(prompt: str, sin_preguntar: bool = False, modo: str = "", ajustes: d
         # («⏵⏵ bypass permissions on»). Que se vea en pantalla importa: el
         # usuario tiene que poder saber en qué modo corre lo que está mirando.
         permisos = "bypassPermissions"
-    return modelos.linea_claude(modelos.AGENTE, permisos=permisos, prompt=prompt, ajustes=ajustes).comando
+    return modelos.linea_claude(modelos.AGENTE, permisos=permisos, prompt=prompt, ajustes=ajustes,
+                                prompt_de=prompt_de).comando
+
+
+_NOMBRE_ENCARGO = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
+
+
+def _guardar_encargo(nombre: str, texto: str) -> Path:
+    """El encargo de una ventana de «Preparar con Claude», en
+    `HUB_HOME/ventanas/<nombre>.txt` (600). Se rehace en cada apertura: es
+    lo que Claude lee al arrancar, no un dato que haya que conservar."""
+    if not _NOMBRE_ENCARGO.fullmatch(nombre):
+        raise ValueError(f"nombre de ventana no válido: «{nombre}»")
+    carpeta = config.HUB_HOME / "ventanas"
+    carpeta.mkdir(mode=0o700, parents=True, exist_ok=True)
+    destino = carpeta / f"{nombre}.txt"
+    temporal = carpeta / f".{nombre}.{os.getpid()}.tmp"
+    fd = os.open(temporal, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(texto)
+    os.replace(temporal, destino)
+    return destino
+
+
+def linea_completa(linea: str) -> str:
+    """La línea con el encargo que lee de su archivo puesto en su sitio, como
+    la vería escrita entera: para comprobar qué se le encarga (tests)."""
+    def poner(m: re.Match) -> str:
+        ruta = shlex.split(m.group(1))[0]
+        return shlex.quote(Path(ruta).read_text(encoding="utf-8"))
+    return re.sub(r'"\$\(cat (.+?)\)"', poner, linea)
 
 
 def preparar_ventana(carpeta: str | Path, nombre: str, encargo: str, modo: str = MODO_PREPARAR,
@@ -109,8 +142,10 @@ def preparar_ventana(carpeta: str | Path, nombre: str, encargo: str, modo: str =
         se_puede, motivo = permisos_ventana.posible(carpeta, red=red)
         if not se_puede:
             raise permisos_ventana.NoAqui(motivo)
-    linea = comando(encargo + permisos_ventana.frase(modo), modo=modo,
-                    ajustes=permisos_ventana.ajustes(modo, ajustes))
+    # El encargo va en un archivo y la línea lo lee: escrito en línea pasaba
+    # de los 4095 bytes que admite una shell recién nacida y se cortaba (C-0524).
+    archivo = _guardar_encargo(nombre, encargo + permisos_ventana.frase(modo))
+    linea = comando("", modo=modo, ajustes=permisos_ventana.ajustes(modo, ajustes), prompt_de=archivo)
     pane_id = slots.abrir_en(str(carpeta), nombre, session, linea)
     indice = next((p["window_idx"] for p in tmux.listar_paneles() if p["pane_id"] == pane_id), None)
     return {"session": session, "ventana": indice, "modo": modo}

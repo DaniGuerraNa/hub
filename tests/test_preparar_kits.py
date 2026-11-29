@@ -12,7 +12,7 @@ import time
 
 import pytest
 
-from hub import agentes, kits, tmux
+from hub import agentes, config, kits, tmux
 
 
 @pytest.fixture
@@ -34,7 +34,7 @@ def proyecto(con, tmp_path, monkeypatch):
 def _pantalla(pane_id: str) -> str:
     for _ in range(30):
         texto = tmux._correr(["capture-pane", "-p", "-J", "-t", pane_id])
-        if "aplicar-kit" in texto:
+        if "kits.txt" in texto:
             return texto
         time.sleep(0.1)
     return texto
@@ -48,7 +48,8 @@ def test_deja_el_encargo_escrito_en_la_carpeta_del_proyecto_sin_lanzarlo(con, pr
                  if p["session"] == hecho["session"] and p["window_idx"] == hecho["ventana"])
     assert panel["cwd"] == str(proyecto)
     pantalla = _pantalla(panel["pane_id"])
-    assert "`lienzos`, `telegram`" in pantalla
+    # El encargo va en su archivo y la línea lo lee (C-0524).
+    assert "`lienzos`, `telegram`" in (config.HUB_HOME / "ventanas" / "kits.txt").read_text(encoding="utf-8")
     # Por la puerta común (468): antes nacía sin modo y heredaba el de la persona.
     assert "--permission-mode manual" in pantalla
     # Sin Enter: lo que corre es la shell, no claude.

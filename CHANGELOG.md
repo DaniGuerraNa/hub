@@ -15,6 +15,24 @@ cruzar.
 
 ## Sin publicar
 
+## 0.19.3 — 2026-11-29
+
+### Qué tienes que hacer
+
+- Nada: actualiza como siempre.
+
+### Nuevo
+
+- Nada nuevo.
+
+### Qué cambia en lo que ya usabas
+
+- **«Preparar con Claude» sin pedir permiso ya arranca en el estudio.** La
+  orden que deja escrita era tan larga que la ventana la cortaba y, al
+  pulsar Enter, se quedaba esperando con `>` en vez de abrir Claude. Ahora
+  el encargo va aparte y la orden es corta en todas las ventanas. Si te pasó,
+  cierra esa ventana y vuelve a pulsar «Preparar con Claude».
+
 ## 0.19.2 — 2026-11-29
 
 ### Qué tienes que hacer

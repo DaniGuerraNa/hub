@@ -14,6 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from hub import actualizacion, componentes, config, salud, web
+from hub import agentes
 
 CASA = {"origin": "http://127.0.0.1:8787"}
 
@@ -60,7 +61,7 @@ def test_sin_nada_que_resolver_no_sale(cliente, monkeypatch):
 def test_resolver_con_claude_abre_la_ventana_en_el_clon_con_su_encargo(cliente, monkeypatch):
     from hub import slots, tmux
     abiertas = []
-    monkeypatch.setattr(slots, "abrir_en", lambda ruta, nombre, sesion, texto: abiertas.append((ruta, nombre, texto)) or "%9")
+    monkeypatch.setattr(slots, "abrir_en", lambda ruta, nombre, sesion, texto: abiertas.append((ruta, nombre, agentes.linea_completa(texto))) or "%9")
     monkeypatch.setattr(tmux, "listar_paneles", lambda: [{"pane_id": "%9", "window_idx": 2}])
 
     r = cliente.post("/componentes/preparar", data={"nombre": "actualizacion"}, headers=CASA, follow_redirects=False)

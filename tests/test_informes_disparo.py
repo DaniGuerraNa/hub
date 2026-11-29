@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 
 from hub import config, informes
+from hub import agentes
 from hub import informes_esquema as esquema
 from test_version import BASH, RAIZ, _correr, _git, _venv_compartido, clon_desechable  # noqa: F401
 
@@ -154,7 +155,7 @@ def test_el_instalador_que_falla_deja_su_informe_aunque_aun_no_haya_entorno(tmp_
 def ventanas(monkeypatch):
     from hub import slots, tmux
     abiertas = []
-    monkeypatch.setattr(slots, "abrir_en", lambda ruta, nombre, sesion, texto: abiertas.append(texto) or "%9")
+    monkeypatch.setattr(slots, "abrir_en", lambda ruta, nombre, sesion, texto: abiertas.append(agentes.linea_completa(texto)) or "%9")
     monkeypatch.setattr(tmux, "listar_paneles", lambda: [{"pane_id": "%9", "window_idx": 4}])
     return abiertas
 

@@ -199,7 +199,7 @@ class LineaClaude:
 
 def linea_claude(modelo: str | None, *, esfuerzo: str = "", permisos: str = "", reanudar: str = "",
                  prompt: str = "", compactar: bool = False, programa: str = "claude",
-                 ajustes: dict | None = None) -> LineaClaude:
+                 ajustes: dict | None = None, prompt_de: Path | None = None) -> LineaClaude:
     """La única forma de armar el `claude` que el hub lanza en tmux.
 
     `modelo` no tiene valor por omisión a propósito: heredar se escribe a la
@@ -218,6 +218,12 @@ def linea_claude(modelo: str | None, *, esfuerzo: str = "", permisos: str = "", 
     y `--permission-mode manual` (C-0517, decisión 468). Lo denegado no se
     puede aprobar desde el diálogo, así que aquí va sólo lo que nunca debe
     pasar; lo que ella puede aprobar no va ni en `allow` ni en `deny`.
+
+    `prompt_de` pone el prompt como `"$(cat '<archivo>')"` en vez de en
+    línea. 🔴 Lo escrito en una shell recién nacida, antes de que arranque
+    readline, cabe en 4095 bytes (el búfer del terminal en modo canónico) y
+    lo demás se pierde: el encargo del estudio sin pedir permiso ocupaba 4207
+    y se cortaba sin su comilla de cierre (C-0524).
     """
     if programa != "claude" and modelo is not HEREDA:
         raise ValueError("un programa propio sólo para ventanas que heredan el modelo (266)")
@@ -236,8 +242,12 @@ def linea_claude(modelo: str | None, *, esfuerzo: str = "", permisos: str = "", 
         if not es_sesion(reanudar):
             raise ValueError(f"«{reanudar}» no es un id de conversación")
         partes.append(f"--resume {reanudar}")
+    if prompt and prompt_de:
+        raise ValueError("el prompt va en línea o en un archivo, no en los dos")
     if prompt:
         partes.append(shlex.quote(prompt))
+    if prompt_de:
+        partes.append(f'"$(cat {shlex.quote(str(prompt_de))})"')
     return LineaClaude(" ".join(partes), entorno_de_sesion() if compactar else {})
 
 

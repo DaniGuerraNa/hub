@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from hub import acceso, web
+from hub import agentes
 
 FUERA = "desktop.tail1a2b3c.ts.net"
 
@@ -815,7 +816,7 @@ def test_preparar_con_claude_deja_el_encargo_escrito_sin_enter(de_casa, monkeypa
     from hub import slots, tmux
     abiertas = []
     monkeypatch.setattr(slots, "abrir_en", lambda ruta, nombre, sesion, texto="": abiertas.append(
-        (ruta, nombre, sesion, texto)) or "%9")
+        (ruta, nombre, sesion, agentes.linea_completa(texto))) or "%9")
     monkeypatch.setattr(tmux, "listar_paneles", lambda *a, **k: [{"pane_id": "%9", "window_idx": 4}])
     r = de_casa.post("/acceso/preparar", headers={"origin": CASA}, follow_redirects=False)
     assert r.status_code == 303 and "ventana=4" in r.headers["location"]

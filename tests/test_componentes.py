@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 
 from arnes_js import ejecutar
 from hub import componentes, config, reuniones, web
+from hub import agentes
 
 
 @pytest.fixture
@@ -253,7 +254,7 @@ def test_preparar_abre_una_ventana_con_el_encargo_escrito_y_sin_enter(cliente, t
     monkeypatch.setenv("NAV_LAB", str(lab))
     abiertas = []
     monkeypatch.setattr(slots, "abrir_en", lambda ruta, nombre, sesion, texto: abiertas.append(
-        (ruta, nombre, sesion, texto)) or "%9")
+        (ruta, nombre, sesion, agentes.linea_completa(texto))) or "%9")
     monkeypatch.setattr(tmux, "listar_paneles", lambda: [{"pane_id": "%9", "window_idx": 4}])
 
     r = cliente.post("/componentes/preparar", data={"nombre": "navegador-lab"},

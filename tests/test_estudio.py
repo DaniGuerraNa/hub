@@ -440,11 +440,11 @@ def test_desde_fuera_sin_contestar_ve_los_pasos_sin_boton_ni_carpeta(de_fuera_co
 @pytest.fixture
 def ventanas(monkeypatch):
     """Las ventanas que se abrirían, sin tocar tmux."""
-    from hub import slots, tmux
+    from hub import agentes, slots, tmux
 
     abiertas: list = []
     monkeypatch.setattr(slots, "abrir_en", lambda ruta, nombre, sesion, texto: abiertas.append(
-        (ruta, nombre, sesion, texto)) or "%9")
+        (ruta, nombre, sesion, agentes.linea_completa(texto))) or "%9")
     monkeypatch.setattr(tmux, "listar_paneles", lambda: [{"pane_id": "%9", "window_idx": 4}])
     return abiertas
 
