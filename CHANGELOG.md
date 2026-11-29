@@ -15,11 +15,28 @@ cruzar.
 
 ## Sin publicar
 
+## 0.19.2 — 2026-11-29
+
+### Qué tienes que hacer
+
+- **Si usas el estudio**: tras actualizar el hub, en la pantalla **Estudio**
+  sale ahora «Hay una versión nueva del estudio» (la 0.11) → «Preparar con
+  Claude» → Enter. Con la 0.19.1 no salía: el número del estudio venía con
+  un formato que el hub no sabía comparar.
+
+### Nuevo
+
+- Nada nuevo: la 0.11 del estudio es lo mismo que anunciaba la 0.19.1.
+
+### Qué cambia en lo que ya usabas
+
+- La pantalla **Estudio** vuelve a avisar de la versión nueva.
+
 ## 0.19.1 — 2026-11-29
 
 ### Qué tienes que hacer
 
-- **Si usas el estudio**, actualízalo a su 0.10.1 como siempre: pantalla
+- **Si usas el estudio**, actualízalo a su 0.11 (anunciada aquí como 0.10.1; ver la 0.19.2) como siempre: pantalla
   **Estudio** → «Preparar con Claude» → Enter. Si venías de la 0.18.x, esta
   versión ya lleva todo lo de la 0.19.0.
 

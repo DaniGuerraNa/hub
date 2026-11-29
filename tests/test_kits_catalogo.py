@@ -162,3 +162,16 @@ def test_el_catalogo_publicado_solo_apunta_a_repos_que_cualquiera_puede_clonar()
         if k["origen"] == "interno":
             continue
         assert urlparse(k["origen"]).scheme == "https", k
+
+
+def test_cada_version_del_catalogo_del_repo_es_major_minor_y_se_puede_comparar():
+    # 29-nov: el estudio salió como «0.10.1»; el hub sólo entiende major.minor,
+    # así que no la comparaba con la que corría ni la habría instalado, y la
+    # pantalla Estudio no ofrecía nada.
+    import yaml as _yaml
+    from hub import config as _config, kits as _kits
+    datos = _yaml.safe_load((_config.RAIZ_REPO / "kits.yml").read_text(encoding="utf-8"))
+    for kit in datos["kits"]:
+        version = kit["version"]
+        assert isinstance(version, str) and _kits._VERSION.match(version), (kit["id"], version)
+        assert not _kits.es_mas_nueva("0.0", version), kit["id"]
