@@ -1144,7 +1144,8 @@ def _ajustes() -> dict:
     return {}
 
 
-def dictado(datos: bytes, nombre: str, idioma: str = "es", medidas: dict | None = None) -> str:
+def dictado(datos: bytes, nombre: str, idioma: str = "es", medidas: dict | None = None, *,
+            usar_glosario: bool = True, conservar_si_falla: bool = True) -> str:
     """El texto de lo que se dictó en la web, para la terminal.
 
     El audio se escribe en `HUB_HOME/voz/` para poder transcribirlo y se borra
@@ -1156,6 +1157,12 @@ def dictado(datos: bytes, nombre: str, idioma: str = "es", medidas: dict | None 
     `medidas`, si se pasa, se rellena con `camino`, `ms_whisper` y lo que se
     sepa de modelo, dispositivo y duraciones (C-0246), también cuando falla.
     Nunca lleva el texto.
+
+    `usar_glosario=False` para la voz de otra persona: el glosario es el
+    vocabulario de quien usa este hub (453), y en un audio que alguien le
+    mandó sólo empuja a oír sus palabras donde no están. `conservar_si_falla=False`
+    cuando el audio ya está guardado en otro sitio (un adjunto del estudio,
+    C-0525): una segunda copia en `voz/` sería guardar su voz dos veces.
     """
     import time
 
@@ -1174,6 +1181,18 @@ def dictado(datos: bytes, nombre: str, idioma: str = "es", medidas: dict | None 
     carpeta.mkdir(parents=True, exist_ok=True)
     ruta = carpeta / f"{time.strftime('%y%m%d-%H%M%S')}-{time.time_ns() % 10**6}.{extension}"
     ruta.write_bytes(datos)
+    try:
+        return _dictar_guardado(ruta, idioma, medidas, usar_glosario)
+    except BaseException:
+        if not conservar_si_falla:
+            ruta.unlink(missing_ok=True)
+        raise
+
+
+def _dictar_guardado(ruta: Path, idioma: str, medidas: dict | None, usar_glosario: bool) -> str:
+    """La transcripción del audio ya escrito en `voz/`; lo borra si sale bien."""
+    import time
+
     ajustes = _ajustes()
     python = _python_del_servidor(ajustes)
     if python is None and idioma != "es":
@@ -1187,7 +1206,7 @@ def dictado(datos: bytes, nombre: str, idioma: str = "es", medidas: dict | None 
     # El glosario, sólo con nuestro guion (servidor o frío) y en español: otro
     # transcriptor declarado no sabe de él (C-0036).
     con_glosario = None
-    if GLOSARIO_MODO and python is not None and idioma == "es":
+    if usar_glosario and GLOSARIO_MODO and python is not None and idioma == "es":
         texto_glosario = glosario()["texto"]
         if texto_glosario:
             con_glosario = {"modo": GLOSARIO_MODO, "texto": texto_glosario}
@@ -1226,7 +1245,7 @@ def dictado(datos: bytes, nombre: str, idioma: str = "es", medidas: dict | None 
 
 
 #: Quién pidió el dictado: lo manda el cliente y se valida contra esta lista.
-ORIGENES = ("secretario", "terminal", "tablero")
+ORIGENES = ("secretario", "terminal", "tablero", "estudio")
 
 
 def origen_valido(origen: str | None) -> str:
@@ -1277,3 +1296,74 @@ def podar_dictados(ahora: float | None = None) -> int:
         except FileNotFoundError:
             pass   # lo borró a la vez un dictado que acabó bien
     return borrados
+
+
+# ── la orden, para el estudio (C-0525, decisión 488) ──────────────────────
+#
+# El estudio es un kit aparte, en otro puerto: no entra por `/api/voz` (su
+# origen no se admite nunca, 162) ni lleva su propio Whisper. Lanza esto con
+# el python del hub. Lo que sale por stdout es el texto y nada más; stderr
+# lleva la línea de medidas (sin texto, regla 22) y, si falla, una frase.
+
+#: Los códigos de salida de `dictar`: el estudio dice una cosa distinta en cada uno.
+SALIDA_AUDIO_INVALIDO = 2
+SALIDA_SIN_TRANSCRIPTOR = 4
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+    import json
+    import sys
+    import time
+
+    ap = argparse.ArgumentParser(prog="python -m hub.transcribir",
+                                 description="Pasar a texto un audio con el Whisper del hub, en esta máquina.")
+    sub = ap.add_subparsers(dest="orden", required=True)
+    d = sub.add_parser("dictar", help="el texto de un audio, por stdout")
+    d.add_argument("ruta", type=Path)
+    d.add_argument("--adjunto", action="store_true",
+                   help="un audio que alguien mandó: sin el glosario y sin copia en voz/ si falla")
+    d.add_argument("--idioma", choices=IDIOMAS, default="es")
+    sub.add_parser("estado", help="el modelo elegido, el descargado y el cargado, en JSON")
+    sub.add_parser("calentar", help="cargar el Whisper antes de la frase")
+    args = ap.parse_args(argv)
+
+    if args.orden == "estado":
+        print(json.dumps(estado_dictado(), ensure_ascii=False))
+        return 0
+    if args.orden == "calentar":
+        print(calentar())
+        return 0
+    try:
+        datos = args.ruta.read_bytes()
+    except OSError:
+        print("No encuentro el audio.", file=sys.stderr)
+        return SALIDA_AUDIO_INVALIDO
+    medidas: dict = {"origen": "estudio"}
+    t0 = time.perf_counter()
+    try:
+        texto = dictado(datos, args.ruta.name, args.idioma, medidas,
+                        usar_glosario=not args.adjunto, conservar_si_falla=not args.adjunto)
+    except ValueError as exc:
+        medidas["resultado"] = "invalido"
+        print(linea_de_medidas(medidas), file=sys.stderr)
+        print(f"El audio no vale: {exc}.", file=sys.stderr)
+        return SALIDA_AUDIO_INVALIDO
+    except NoSeEntendio:
+        medidas["resultado"] = "nada"
+        print(linea_de_medidas(medidas), file=sys.stderr)
+        print("No se oyó nada que pasar a texto.", file=sys.stderr)
+        return CODIGO_NADA
+    except (SinTranscriptor, RuntimeError, OSError) as exc:
+        medidas["resultado"] = "fallo"
+        print(linea_de_medidas(medidas), file=sys.stderr)
+        print(f"No se pudo pasar a texto: {exc}", file=sys.stderr)
+        return SALIDA_SIN_TRANSCRIPTOR
+    medidas.update(resultado="ok", caracteres=len(texto), ms_total=round((time.perf_counter() - t0) * 1000))
+    print(linea_de_medidas(medidas), file=sys.stderr)
+    sys.stdout.write(texto)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

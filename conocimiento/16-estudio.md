@@ -33,6 +33,19 @@ Herramientas) y su pantalla es [`/estudio`](/estudio).
 - **Si no contesta**, por qué (nada escuchando, no contestó a tiempo…) y sus
   pasos para instalarlo y arrancarlo, con «Preparar con Claude».
 
+**Hablarle con la voz.** En el chat del estudio, junto a la caja, hay dos
+botones pequeños, como en el del secretario: el **micrófono** (hablas, lo
+vuelves a pulsar y lo dicho aparece en la caja para que lo revises) y el
+**modo voz** (hablas sin tocar nada: cuando te callas se lo manda a Claude,
+te lee su respuesta con la voz de tu computadora y vuelve a escucharte;
+«Pausar» y ✕ para salir). También puedes mandarle **audios** con 📎,
+pegándolos o soltándolos: una nota de voz de WhatsApp, un mp3 o un m4a de
+hasta 25 MB. Claude no oye: el audio lo pasa a texto el dictado del hub, en
+tu máquina y sin sacarlo de ella, y le llega ese texto; en el chat puedes
+volver a oírlo y ver «Lo que entendí». Hace falta el hub con el modelo del
+dictado descargado (el menú junto al micrófono, en Trabajo); si falta, el
+estudio te dice dónde bajarlo.
+
 Contestar, aprobar y comentar se hace **en el estudio**, no desde el hub. El
 hub no le manda nada: le pregunta cómo está y qué proyectos tiene, y de lo que
 contesta sólo enseña eso. Ni rutas ni lo que se habla con Claude.

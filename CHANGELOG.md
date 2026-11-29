@@ -13,7 +13,23 @@ bash scripts/actualizar.sh
 Al terminar te enseña esta misma lista, sólo con las versiones que acabas de
 cruzar.
 
-## Sin publicar
+## 0.20.0 — 2026-11-29
+
+### Qué tienes que hacer
+
+- Después de actualizar, en **Estudio**, acepta su actualización (la 0.13).
+
+### Nuevo
+
+- **El estudio te escucha.** En su chat, un micrófono para dictar y un modo
+  voz para hablar con Claude sin tocar nada: te lee lo que contesta y vuelve
+  a escucharte. También acepta **audios** (notas de voz, mp3, m4a…): Claude
+  recibe lo que dicen, pasado a texto por el dictado del hub en tu máquina.
+  Necesita el modelo del dictado descargado.
+
+### Qué cambia en lo que ya usabas
+
+- Nada.
 
 ## 0.19.4 — 2026-11-29
 
