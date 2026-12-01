@@ -13,6 +13,16 @@ bash scripts/actualizar.sh
 Al terminar te enseña esta misma lista, sólo con las versiones que acabas de
 cruzar.
 
+## 0.21.1 — 2026-12-01
+
+### Qué tienes que hacer
+
+- Si usas el estudio: después de actualizar, en **Estudio**, acepta su actualización (la 0.15), aunque ya hubieras aceptado la 0.14.
+
+### Qué cambia en lo que ya usabas
+
+- **El estudio 0.14 seguía diciendo «versión 0.13»** y el hub te volvía a ofrecer la actualización aunque ya la tenías. La 0.15 trae lo mismo y dice bien su versión.
+
 ## 0.21.0 — 2026-12-01
 
 ### Qué tienes que hacer
