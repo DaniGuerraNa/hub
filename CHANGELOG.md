@@ -13,6 +13,16 @@ bash scripts/actualizar.sh
 Al terminar te enseña esta misma lista, sólo con las versiones que acabas de
 cruzar.
 
+## 0.21.2 — 2026-12-01
+
+### Qué tienes que hacer
+
+- Nada más que actualizar: el puente se reinicia solo y la conversación de Claude sigue donde estaba.
+
+### Qué cambia en lo que ya usabas
+
+- **Puente KVM: Claude ya no pierde el control del Mac cuando termina un subagente.** Si Claude mandaba a transcribir lo capturado mientras seguía leyendo, al acabar esa transcripción el puente creía que habías cortado el encargo y te devolvía el Mac a mitad de la lectura. Ahora lo conserva hasta terminar el encargo, como con cualquier lectura. Si su Claude apuntó en sus notas «no lanzo subagentes mientras tenga el control», ya puede borrarlo.
+
 ## 0.21.1 — 2026-12-01
 
 ### Qué tienes que hacer

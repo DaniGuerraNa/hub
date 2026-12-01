@@ -24,6 +24,11 @@ por la interfaz gráfica. Las herramientas son las del servidor MCP
    turno o le preguntas algo, si lo retoma ella, y tras 10 minutos sin que
    hagas nada. Si necesitas que ella haga algo en el Mac (ejecutar, guardar,
    cerrar), díselo y termina tu turno: entonces vuelve.
+   Un subagente que transcribe mientras tú sigues capturando no te quita el
+   control al terminar; lo que sí lo devuelve es **terminar tu turno para
+   esperarlo**. Si aún te queda Mac por leer, sigue capturando mientras
+   transcribe, o lánzalo en primer plano; acabado lo del Mac, terminar el
+   turno y devolverlo es lo correcto.
 2. **Mira antes de teclear.** Lo que teclees va a la ventana que tenga el foco,
    sea la que sea. `ver_pantalla` antes de cualquier `teclear`/`atajo` suelto:
    **antes de teclear, la pantalla completa**. Para comprobar algo que tiene

@@ -179,6 +179,15 @@ _SESION = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 MAX_ABIERTOS = 20
 
 
+def es_aviso_de_fondo(hook: dict) -> bool:
+    """Un `UserPromptSubmit` que no escribió la persona: Claude Code avisa así a
+    la conversación de que terminó un subagente o una tarea en segundo plano
+    (el texto es `<task-notification>…`, medido con Claude Code 2.1.112). Sigue
+    el mismo encargo: ni es un mensaje nuevo ni delata un Esc (C-0531)."""
+    return hook.get("hook_event_name") == "UserPromptSubmit" \
+        and str(hook.get("prompt") or "").lstrip().startswith("<task-notification>")
+
+
 def _sesion(valor) -> str | None:
     return valor if isinstance(valor, str) and _SESION.fullmatch(valor) else None
 
@@ -222,7 +231,8 @@ class Actividad:
                 # Las de desarrollo que nunca mandan su `Stop` no crecen sin fin.
                 for vieja in sorted(self.abiertos, key=self.abiertos.get)[:-MAX_ABIERTOS]:
                     del self.abiertos[vieja]
-            resumen = "empieza a trabajar en tu mensaje"
+            resumen = ("sigue: terminó un subagente o una tarea de fondo" if es_aviso_de_fondo(hook)
+                       else "empieza a trabajar en tu mensaje")
         elif evento in ("Stop", "SessionEnd"):
             self.estado, self.herramienta = "esperando", None
             if self.sesion:

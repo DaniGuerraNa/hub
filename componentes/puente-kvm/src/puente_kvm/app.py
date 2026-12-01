@@ -449,6 +449,11 @@ class Puente:
         (`devolver_control`): nunca da el control ni saca de PARADO.
         """
         evento = hook.get("hook_event_name")
+        if repertorio.es_aviso_de_fondo(hook):
+            # Terminó un subagente o una tarea de fondo: Claude sigue con el mismo
+            # encargo. Tomarlo por un mensaje tras un Esc devolvía el Mac a mitad
+            # de una lectura (C-0531).
+            return
         herramienta = str(hook.get("tool_name") or "") if evento == "PreToolUse" else ""
         pregunta = herramienta == "AskUserQuestion"
         del_mac = herramienta.removeprefix("mcp__puente-kvm__") in repertorio.NECESITA_CONTROL \
@@ -498,6 +503,8 @@ class Puente:
         if sesion is None:
             return
         evento, ahora = hook.get("hook_event_name"), time.monotonic()
+        if evento == "UserPromptSubmit" and repertorio.es_aviso_de_fondo(hook) and sesion in self.turnos:
+            return  # el mismo turno sigue: no es un mensaje suyo ni un Esc (C-0531)
         if evento == "UserPromptSubmit":
             self.ultimo_mensaje = ahora
             if sesion in self.turnos:

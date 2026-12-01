@@ -297,6 +297,53 @@ def test_un_mensaje_tras_un_encargo_que_termino_no_lo_devuelve(entorno):
     assert control(c)["modo"] == "claude"
 
 
+# ── un subagente o una tarea de fondo que termina no es un mensaje suyo ─────
+# Claude Code avisa a la conversación con un `UserPromptSubmit` cuyo texto es
+# `<task-notification>…` (medido con 2.1.112): no es la persona escribiendo tras
+# un Esc. Lo tomaba por eso y devolvía el Mac a mitad de una lectura (C-0531).
+AVISO = "<task-notification>\n<task-id>a1b2c3</task-id>\n<status>completed</status>\n</task-notification>"
+
+
+def test_un_subagente_que_termina_a_mitad_del_encargo_no_devuelve_el_mac(entorno):
+    c, _ = entorno
+    sesion = abierta()
+    dar(c)
+    time.sleep(0.01)
+    hook(c, "UserPromptSubmit", sesion, prompt="lee los archivos de config/")
+    hook(c, "PreToolUse", sesion, tool_name="Agent")
+    hook(c, "PreToolUse", sesion, tool_name="mcp__puente-kvm__ver_pantalla")
+    hook(c, "SubagentStop", sesion)
+    hook(c, "UserPromptSubmit", sesion, prompt=AVISO)
+    assert control(c)["modo"] == "claude"
+    hook(c, "PreToolUse", sesion, tool_name="mcp__puente-kvm__ver_pantalla")
+    assert control(c)["modo"] == "claude"
+    # Y el Stop de ese encargo lo devuelve, como siempre.
+    hook(c, "Stop", sesion)
+    assert control(c)["modo"] == "libre"
+
+
+def test_tras_el_aviso_de_un_subagente_un_esc_sigue_devolviendo_el_mac(entorno):
+    c, _ = entorno
+    sesion = abierta()
+    dar(c)
+    time.sleep(0.01)
+    hook(c, "UserPromptSubmit", sesion, prompt="lee config/")
+    hook(c, "UserPromptSubmit", sesion, prompt=AVISO)
+    # Esc: sin Stop. El siguiente mensaje de la persona lo delata.
+    hook(c, "UserPromptSubmit", sesion, prompt="para, mejor lee src/")
+    e = control(c)
+    assert e["modo"] == "libre" and e["motivo"].startswith("el encargo anterior se cortó sin terminar")
+
+
+def test_el_aviso_de_un_subagente_no_se_cuenta_como_mensaje_de_la_persona(entorno):
+    c, _ = entorno
+    sesion = abierta()
+    hook(c, "UserPromptSubmit", sesion, prompt="lee config/")
+    hook(c, "UserPromptSubmit", sesion, prompt=AVISO)
+    ultimo = c.get("/api/claude/actividad").json()["eventos"][0]["resumen"]
+    assert "tu mensaje" not in ultimo
+
+
 # ── sin hooks: tras cada tarea, como antes ──────────────────────────────────
 @pytest.mark.parametrize("como", ["sin conversacion", "sin noticias", "turno de otra sesion", "turno acabado"])
 def test_sin_saber_que_turno_corre_cada_tarea_devuelve_el_mac_como_antes(entorno, como):
