@@ -1797,6 +1797,37 @@ def confin(con: sqlite3.Connection) -> list[Path]:
     )
 
 
+class ProyectoNever(ValueError):
+    """La ruta es de un proyecto con guardrail `never` (regla dura 7)."""
+
+    def __init__(self, proyecto_id: str, nombre: str):
+        super().__init__(f"esa carpeta es de «{nombre}», que tiene guardrail `never`")
+        self.proyecto_id, self.nombre = proyecto_id, nombre
+
+
+def resolver_en_confin(con: sqlite3.Connection, ruta: str, *,
+                       respetar_never: bool) -> tuple[Path, str | None, str | None]:
+    """La ruta resuelta contra el confín del navegador, su proyecto y su guardrail.
+
+    La única forma de pasar de una ruta que llega de fuera a una carpeta
+    indexada con su proyecto: resolver primero y comprobar después
+    (`navegador.resolver`), y atribuir por la ruta más específica. La usan
+    abrir una terminal en una carpeta (`comandos.carpeta_para`) y el gestor de
+    archivos (C-0526); copiar el `atribuir` y el `never` en cada uno era la
+    lógica duplicada.
+
+    `navegador.FueraDeRaiz` si se sale; `ProyectoNever` si `respetar_never` y
+    el proyecto lo tiene (regla dura 7: «aunque lo pida él en la UI»).
+    """
+    destino = navegador.resolver(ruta, confin(con))
+    proyecto_id = registry.atribuidor(con).atribuir(str(destino))
+    proyecto = obtener_proyecto(con, proyecto_id) if proyecto_id else None
+    guardrail = (proyecto or {}).get("guardrail")
+    if respetar_never and guardrail == "never":
+        raise ProyectoNever(proyecto_id or "", (proyecto or {}).get("nombre") or proyecto_id or "")
+    return destino, proyecto_id, guardrail
+
+
 @tiempos.medido
 def _repos_medidos(con: sqlite3.Connection) -> dict[str, dict]:
     """Lo que ya se sabe de cada repo, por ruta resuelta.
@@ -1823,7 +1854,7 @@ def _repos_medidos(con: sqlite3.Connection) -> dict[str, dict]:
 
 
 @tiempos.medido
-def explorar(con: sqlite3.Connection, ruta: str = "") -> dict:
+def explorar(con: sqlite3.Connection, ruta: str = "", *, gestor: bool = False) -> dict:
     """Qué hay en esa carpeta, o los sitios por los que empezar si no se da ninguna.
 
     Las dos respuestas tienen la MISMA forma —`entradas` con su nombre y su
@@ -1831,7 +1862,10 @@ def explorar(con: sqlite3.Connection, ruta: str = "") -> dict:
     portada es una segunda plantilla que se olvida de arreglar.
 
     🔴 Ni contenido ni acciones: ver `navegador.py`. Esta función es la costura
-    de lectura (`CLAUDE.md`, primera regla) y no hay otra.
+    de lectura (`CLAUDE.md`, primera regla) y no hay otra. `gestor` sólo dice
+    si la pantalla ofrece el gestor de archivos (C-0526); abrir y cambiar
+    archivos NO pasa por aquí, a propósito: el MCP que se monte sobre `api`
+    no debe heredar «leer cualquier archivo» (decisión 489).
     """
     permitidas = confin(con)
     por_ruta = registry.atribuidor(con)
@@ -1867,6 +1901,7 @@ def explorar(con: sqlite3.Connection, ruta: str = "") -> dict:
             "ocultos": 0,
             "truncado": 0,
             "proyecto_id": None,
+            "gestor": False,
         }
 
     datos = navegador.listar(ruta, permitidas)
@@ -1874,6 +1909,10 @@ def explorar(con: sqlite3.Connection, ruta: str = "") -> dict:
     datos["proyecto_id"] = por_ruta.atribuir(datos["ruta"])
     datos["proyecto"] = nombres.get(datos["proyecto_id"] or "", "")
     datos["ruta_corta"] = ruta_corta(datos["ruta"])
+    # En la portada no: las raíces son de `projects.yml`, no se sube a ellas.
+    # Ni en un proyecto `never`, que sólo enseña nombres (regla dura 7).
+    proyecto = obtener_proyecto(con, datos["proyecto_id"]) if datos["proyecto_id"] else None
+    datos["gestor"] = gestor and (proyecto or {}).get("guardrail") != "never"
     return datos
 
 
@@ -2989,6 +3028,7 @@ def guia(con: sqlite3.Connection) -> dict[str, Any]:
         "total": len(obligatorios),
         "mapa": _guia.mapa(_opcionales.encendidas()),
         "opcionales": opcionales(),
+        "experimentales": experimentales(),
     }
 
 
@@ -2999,6 +3039,14 @@ def opcionales() -> list[dict[str, Any]]:
     return [{"clave": clave, "nombre": o.nombre, "ruta": o.ruta, "icono": o.icono,
              "que_es": o.que_es, "quien": o.quien, "encendida": clave in encendidas}
             for clave, o in _opcionales.OPCIONALES.items()]
+
+
+def experimentales() -> list[dict[str, Any]]:
+    """Los permisos experimentales y si están encendidos, para la Guía
+    (C-0526, decisión 489): qué concede cada uno, dicho en llano."""
+    encendidos = _opcionales.experimentales()
+    return [{"clave": clave, "nombre": e.nombre, "que_concede": e.que_concede, "encendida": clave in encendidos}
+            for clave, e in _opcionales.EXPERIMENTALES.items()]
 
 
 def actualizacion() -> dict[str, Any]:

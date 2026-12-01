@@ -68,6 +68,34 @@ OPCIONALES: dict[str, Opcional] = {
     ),
 }
 
+
+@dataclass(frozen=True)
+class Experimental:
+    """Un permiso experimental: qué es y qué concede, dicho en llano.
+
+    No es una herramienta: no tiene pantalla propia ni sale en ningún menú.
+    Encendido, una pantalla que ya existe hace algo más (C-0526, decisión 489).
+    """
+
+    nombre: str
+    que_concede: str
+
+
+#: La segunda lista cerrada, en el mismo archivo (`"experimentales"`). Lo que
+#: no esté aquí no se guarda ni se obedece. Apagadas de fábrica, se encienden
+#: sólo desde la PC (`web.opcionales_experimental`) y no se apagan solas.
+EXPERIMENTALES: dict[str, Experimental] = {
+    "editar-archivos": Experimental(
+        nombre="Editar archivos",
+        que_concede="En «Archivos» podrás abrir, subir, pegar, renombrar, mover y editar los archivos de las "
+                    "carpetas que el hub ya mira: tus proyectos y sus repos. Es lo mismo que podrías hacer con "
+                    "el explorador de Windows, y con lo mismo de cuidado: cambiar un archivo de un repo puede "
+                    "cambiar lo que hace ese programa. No se abren ni se cambian las llaves (.env, .ssh…), el "
+                    "interior de .git ni los proyectos con guardrail «never», y no se borra nada. Desde el "
+                    "teléfono pide además la terminal remota abierta, también para leer.",
+    ),
+}
+
 _cerrojo = threading.Lock()
 
 
@@ -75,16 +103,24 @@ def archivo() -> Path:
     return config.HUB_HOME / "opcionales.json"
 
 
-def _leer(ruta: Path) -> frozenset[str]:
+def _leer_clave(ruta: Path, clave: str, validas) -> frozenset[str]:
     """Lo encendido según el archivo; cualquier cosa rara, nada encendido."""
     try:
         datos = json.loads(ruta.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return frozenset()
-    lista = datos.get("encendidas") if isinstance(datos, dict) else None
+    lista = datos.get(clave) if isinstance(datos, dict) else None
     if not isinstance(lista, list):
         return frozenset()
-    return frozenset(c for c in lista if isinstance(c, str) and c in OPCIONALES)
+    return frozenset(c for c in lista if isinstance(c, str) and c in validas)
+
+
+def _leer(ruta: Path) -> frozenset[str]:
+    return _leer_clave(ruta, "encendidas", OPCIONALES)
+
+
+def _leer_experimentales(ruta: Path) -> frozenset[str]:
+    return _leer_clave(ruta, "experimentales", EXPERIMENTALES)
 
 
 def encendidas() -> frozenset[str]:
@@ -98,6 +134,16 @@ def encendidas() -> frozenset[str]:
 
 def encendida(clave: str) -> bool:
     return clave in encendidas()
+
+
+def experimentales() -> frozenset[str]:
+    """Los permisos experimentales encendidos. Se pregunta en cada petición
+    del gestor: recordado mientras el archivo no cambie, como `encendidas`."""
+    return recordar.por_archivo(archivo(), _leer_experimentales)
+
+
+def experimental(clave: str) -> bool:
+    return clave in experimentales()
 
 
 class Ilegible(Exception):
@@ -120,9 +166,12 @@ def _leer_para_escribir(ruta: Path) -> dict:
         datos = json.loads(texto)
     except ValueError as exc:
         raise Ilegible(f"{ruta} no es un JSON que se entienda; arréglalo o bórralo") from exc
-    lista = datos.get("encendidas", []) if isinstance(datos, dict) else None
-    if not isinstance(lista, list) or not all(isinstance(c, str) for c in lista):
+    if not isinstance(datos, dict):
         raise Ilegible(f"{ruta} no tiene la forma de siempre; arréglalo o bórralo")
+    for clave in ("encendidas", "experimentales"):
+        lista = datos.get(clave, [])
+        if not isinstance(lista, list) or not all(isinstance(c, str) for c in lista):
+            raise Ilegible(f"{ruta} no tiene la forma de siempre; arréglalo o bórralo")
     return datos
 
 
@@ -137,18 +186,30 @@ def poner(clave: str, encendida: bool) -> frozenset[str]:
     """
     if clave not in OPCIONALES:
         raise ValueError(f"no hay ninguna herramienta opcional «{clave}»")
+    return _poner_en("encendidas", clave, encendida, OPCIONALES)
+
+
+def poner_experimental(clave: str, encendida: bool) -> frozenset[str]:
+    """Como `poner`, para la lista de `EXPERIMENTALES` (C-0526). Quién puede
+    encenderlo —sólo desde la PC— lo decide la ruta web, no esto."""
+    if clave not in EXPERIMENTALES:
+        raise ValueError(f"no hay ningún permiso experimental «{clave}»")
+    return _poner_en("experimentales", clave, encendida, EXPERIMENTALES)
+
+
+def _poner_en(lista_de: str, clave: str, encendida: bool, validas) -> frozenset[str]:
     with _cerrojo:
         ruta = archivo()
         # En fresco y no por `encendidas`: lo que se escribe parte del disco.
         datos = _leer_para_escribir(ruta)
-        lista = [c for c in datos.get("encendidas", []) if c != clave]
+        lista = [c for c in datos.get(lista_de, []) if c != clave]
         if encendida:
             lista.append(clave)
         ruta.parent.mkdir(parents=True, exist_ok=True)
         aparte = ruta.with_name(ruta.name + ".tmp")
         with aparte.open("w", encoding="utf-8") as f:
-            f.write(json.dumps({**datos, "encendidas": sorted(set(lista))}, ensure_ascii=False) + "\n")
+            f.write(json.dumps({**datos, lista_de: sorted(set(lista))}, ensure_ascii=False) + "\n")
             f.flush()
             os.fsync(f.fileno())
         aparte.replace(ruta)
-    return frozenset(c for c in lista if c in OPCIONALES)
+    return frozenset(c for c in lista if c in validas)

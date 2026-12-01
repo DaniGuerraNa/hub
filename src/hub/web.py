@@ -36,7 +36,7 @@ from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES, GZipMiddle
 
 from . import consumo as _consumo_mod
 from . import (acceso, agentes, api, asistente, busqueda, canal, catalogo,
-               comandos, config, conversaciones, db, encargos, entrega, entrevistador, extensiones,
+               comandos, config, conversaciones, db, encargos, entrega, entrevistador, extensiones, gestor,
                ideas, informes, insignias,
                interfaz, intercambio, lienzos, maquetas, navegacion, navegador, opcionales, orquestador,
                programados, registry, restauracion, rele, rele_encargos, salud, servicios,
@@ -1389,22 +1389,27 @@ async def conexiones_nueva(request: Request):
 
 @app.get("/archivos")
 def archivos_vista(request: Request, ruta: str = ""):
-    """Qué hay y dónde, sin poder tocarlo.
+    """Qué hay y dónde. Con el gestor apagado, sin poder tocarlo.
 
     Nació de un caso de viaje: estando fuera le preguntan «¿tienes el repo tal?»
     y la respuesta vive en una máquina que no tiene delante. Por eso enseña
-    nombres y rutas y **nada más** —ni contenido, ni escritura, ni ejecutar—, que
-    es lo que la deja fuera del interruptor de terminal (decisión 163): se puede
-    usar con la terminal remota apagada.
+    nombres y rutas, y apagado el gestor **nada más** —ni contenido, ni
+    escritura, ni ejecutar—, que es lo que deja el listado fuera del
+    interruptor de terminal (decisión 163): se puede usar con la terminal
+    remota apagada. Con «Editar archivos» encendido (C-0526, decisión 489) la
+    misma pantalla abre, sube y edita, por `gestor`, y desde fuera eso sí pide
+    la terminal remota.
 
     Los errores de confinamiento se pintan como aviso y no como 500: el que los
     ve está lejos, y un error genérico ahí no se puede depurar.
     """
+    de_casa = _desde_casa(request)
+    puede = gestor.puede(de_casa=de_casa)
     con = conexion()
     try:
         error = ""
         try:
-            datos = api.explorar(con, ruta)
+            datos = api.explorar(con, ruta, gestor=puede)
         except (navegador.FueraDeRaiz, navegador.NoNavegable) as exc:
             error, datos = str(exc), api.explorar(con, "")
         return _vista(
@@ -1413,6 +1418,10 @@ def archivos_vista(request: Request, ruta: str = ""):
             {
                 "d": datos,
                 "error": error,
+                # Encendido pero desde fuera y con la terminal remota cerrada:
+                # se dice por qué no se ofrece, en vez de esconderlo sin más.
+                "gestor_sin_terminal": gestor.encendido() and not puede,
+                "limite": intercambio.tamano(gestor.LIMITE),
                 # Las plantillas con huecos (decisión 251).
                 "comandos": api.comandos_preparados(),
                 "titulo": "Archivos",
@@ -1421,6 +1430,158 @@ def archivos_vista(request: Request, ruta: str = ""):
         )
     finally:
         con.close()
+
+
+# ───────────────── el gestor de archivos (C-0526, decisión 489) ─────────────────
+#
+# 🔴 Todo por `gestor`, que comprueba en el borde (interruptor, terminal
+# remota desde fuera, confín, `never`, llaves, `.git`, `HUB_HOME`). Apagado,
+# estas rutas no existen: 404. Todas `def`: leen y escriben disco (C-0385).
+# El `Origin` de los POST lo pone el middleware de siempre (162).
+
+
+def _aparato(request: Request) -> str:
+    """Quién escribió, para el registro del gestor: la PC o el aparato dado de alta."""
+    if _desde_casa(request):
+        return "esta PC"
+    dispositivo = acceso.reconocer(request.cookies.get(acceso.COOKIE)) or {}
+    return str(dispositivo.get("nombre") or "un aparato")
+
+
+def _quiere_json(request: Request) -> bool:
+    return "application/json" in request.headers.get("accept", "")
+
+
+def _gestor_fallo(request: Request, exc: Exception, volver: str):
+    """Apagado es 404 —la ruta no existe para quien no lo encendió—; lo demás se
+    dice en llano, en JSON para el script o en la pantalla a la que se vuelve."""
+    if isinstance(exc, gestor.Apagado):
+        raise StarletteHTTPException(status_code=404)
+    codigo = 409 if isinstance(exc, gestor.CambioDebajo) else 400
+    if _quiere_json(request):
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=codigo)
+    return _volver(volver, str(exc))
+
+
+def _carpeta_de(ruta: str) -> str:
+    return f"/archivos?ruta={quote(ruta)}" if ruta else "/archivos"
+
+
+@app.get("/archivos/abrir")
+def archivos_abrir(request: Request, ruta: str = ""):
+    """Un archivo: el texto en un editor, la imagen en la página, lo demás para bajar.
+
+    El texto va escapado dentro de la página (Jinja), nunca servido como lo
+    que es: un HTML se edita como texto y no se ejecuta aquí."""
+    con = conexion()
+    try:
+        try:
+            a = gestor.abrir(con, ruta, de_casa=_desde_casa(request))
+        except (gestor.Apagado, gestor.NoPermitido) as exc:
+            return _gestor_fallo(request, exc, _carpeta_de(str(Path(ruta).parent) if ruta else ""))
+    finally:
+        con.close()
+    return _vista(request, "archivo.html", {"a": a, "titulo": a["nombre"], "seccion": "archivos"})
+
+
+@app.get("/archivos/ver")
+def archivos_ver(request: Request, ruta: str = "", bajar: str = ""):
+    """El archivo en sí: raster en línea (`nosniff`, `sandbox`), lo demás descarga."""
+    con = conexion()
+    try:
+        try:
+            destino, tipo, cabeceras = gestor.servir(con, ruta, de_casa=_desde_casa(request), bajar=bool(bajar))
+        except (gestor.Apagado, gestor.NoPermitido) as exc:
+            return _gestor_fallo(request, exc, "/archivos")
+    finally:
+        con.close()
+    if tipo == "application/octet-stream":
+        return FileResponse(destino, filename=destino.name, media_type=tipo, headers=cabeceras)
+    return FileResponse(destino, media_type=tipo, headers=cabeceras)
+
+
+@app.post("/archivos/subir")
+def archivos_subir(request: Request, archivo: list[UploadFile] = File(...), carpeta: str = Form(""),
+                   pegado: str = Form("")):
+    """Lo soltado, pegado o elegido, a esa carpeta. Varios a la vez, cada uno
+    por `gestor.subir`: el que no entra se dice con su motivo y no impide los
+    demás, como en el intercambio."""
+    de_casa, aparato = _desde_casa(request), _aparato(request)
+    subidos: list[str] = []
+    fallos: list[str] = []
+    con = conexion()
+    try:
+        for uno in archivo:
+            nombre = uno.filename or "archivo"
+            try:
+                subidos.append(gestor.subir(con, carpeta, nombre, uno.file.read(), de_casa=de_casa,
+                                            aparato=aparato, pegado=bool(pegado)).name)
+            except gestor.Apagado as exc:
+                return _gestor_fallo(request, exc, _carpeta_de(carpeta))
+            except gestor.NoPermitido as exc:
+                fallos.append(f"«{nombre}»: {exc}")
+    finally:
+        con.close()
+    if _quiere_json(request):
+        return JSONResponse({"ok": not fallos, "subidos": subidos, "fallos": fallos},
+                            status_code=200 if subidos or not fallos else 400)
+    hecho = (f"Subido como «{subidos[0]}»." if len(subidos) == 1
+             else f"Subidos {len(subidos)}." if subidos else "")
+    if not fallos:
+        return _volver(_carpeta_de(carpeta), hecho, fugaz=True)
+    return _volver(_carpeta_de(carpeta), f"{hecho} No se subió " + "; ".join(fallos) + ".", hecho=bool(subidos))
+
+
+@app.post("/archivos/carpeta")
+def archivos_carpeta(request: Request, carpeta: str = Form(""), nombre: str = Form("")):
+    con = conexion()
+    try:
+        try:
+            hecha = gestor.crear_carpeta(con, carpeta, nombre, de_casa=_desde_casa(request),
+                                         aparato=_aparato(request))
+        except (gestor.Apagado, gestor.NoPermitido) as exc:
+            return _gestor_fallo(request, exc, _carpeta_de(carpeta))
+    finally:
+        con.close()
+    if _quiere_json(request):
+        return {"ok": True, "ruta": str(hecha)}
+    return _volver(_carpeta_de(carpeta), f"Carpeta «{hecha.name}» creada.", fugaz=True)
+
+
+@app.post("/archivos/mover")
+def archivos_mover(request: Request, origen: str = Form(""), carpeta: str = Form(""),
+                   nombre: str = Form("")):
+    """Mover a otra carpeta, o renombrar (la misma carpeta y otro nombre)."""
+    con = conexion()
+    try:
+        try:
+            hacia = gestor.mover(con, origen, carpeta, nombre, de_casa=_desde_casa(request),
+                                 aparato=_aparato(request))
+        except (gestor.Apagado, gestor.NoPermitido) as exc:
+            return _gestor_fallo(request, exc, _carpeta_de(str(Path(origen).parent) if origen else ""))
+    finally:
+        con.close()
+    if _quiere_json(request):
+        return {"ok": True, "ruta": str(hacia)}
+    return _volver(_carpeta_de(str(hacia.parent)), f"Ahora es «{hacia.name}».", fugaz=True)
+
+
+@app.post("/archivos/guardar")
+def archivos_guardar(request: Request, ruta: str = Form(""), texto: str = Form(""),
+                     huella: str = Form("")):
+    """Guarda lo editado si nadie lo cambió debajo (409 si sí: no se pisa)."""
+    con = conexion()
+    try:
+        try:
+            nueva = gestor.guardar_texto(con, ruta, texto, huella, de_casa=_desde_casa(request),
+                                         aparato=_aparato(request))
+        except (gestor.Apagado, gestor.NoPermitido, gestor.CambioDebajo) as exc:
+            return _gestor_fallo(request, exc, f"/archivos/abrir?ruta={quote(ruta)}")
+    finally:
+        con.close()
+    if _quiere_json(request):
+        return {"ok": True, "huella": nueva}
+    return _volver(f"/archivos/abrir?ruta={quote(ruta)}", "Guardado.", fugaz=True)
 
 
 @app.get("/api/salud")
@@ -2141,6 +2302,32 @@ def opcionales_poner(clave: str = Form(""), encendida: str = Form(""),
     return _volver(destino, f"{nombre} apagado: ya no sale en ningún menú.", fugaz=True)
 
 
+@app.post("/opcionales/experimental")
+def opcionales_experimental(request: Request, clave: str = Form(""), encendida: str = Form(""),
+                            destino: str = Form("/guia#experimentales")):
+    """Enciende o apaga un permiso experimental (C-0526, decisión 489).
+
+    🔴 Encender, sólo desde la PC: es conceder leer y cambiar archivos, y eso
+    no se decide desde un teléfono que alguien encontró. Apagar, desde
+    cualquier sitio: cerrar nunca es el riesgo."""
+    if encendida not in ("si", "no"):
+        return _volver(destino, "No se entiende si encenderlo o apagarlo: no se ha cambiado nada.")
+    if encendida == "si" and not _desde_casa(request):
+        return _volver(destino, "Esto sólo se enciende desde la PC donde corre el hub.")
+    try:
+        opcionales.poner_experimental(clave, encendida == "si")
+    except ValueError:
+        return _volver(destino, "No se conoce ese permiso: no se ha cambiado nada.")
+    except opcionales.Ilegible as exc:
+        return _volver(destino, f"No se ha cambiado nada: {exc}.")
+    except OSError as exc:
+        return _volver(destino, f"No se pudo guardar: {exc}")
+    nombre = opcionales.EXPERIMENTALES[clave].nombre
+    if encendida == "si":
+        return _volver(destino, f"{nombre} encendido: ya se ofrece en Archivos.", fugaz=True)
+    return _volver(destino, f"{nombre} apagado.", fugaz=True)
+
+
 @app.post("/api/componentes/preparar")
 async def api_componentes_preparar(request: Request):
     """Lo mismo que el botón, para el asistente: prepara, no lanza (decisión 293)."""
@@ -2522,8 +2709,9 @@ def api_voz_descargar(modelo: str = Form(...)):
 async def archivos_terminal(request: Request):
     """Abre una ventana de tmux en esa carpeta, con el comando escrito y sin Enter.
 
-    🔴 **No ejecuta nada**, y de eso depende que el navegador siga viviendo
-    fuera del interruptor de la terminal (decisiones 203 y 163): crear la
+    🔴 **No ejecuta nada**, y de eso depende que el listado siga viviendo
+    fuera del interruptor de la terminal (decisiones 203 y 163; el gestor de
+    archivos, que escribe, sí pide la terminal desde fuera: 489): crear la
     ventana y dejar la orden escrita es el tercer caso de la regla dura 15, el
     mismo de «Restaurar». El Enter lo pone una persona.
 
@@ -3311,6 +3499,8 @@ def guia_vista(request: Request):
     try:
         return _vista(request, "guia.html", {
             "g": api.guia(con), "inf": api.informes_fallos(), "titulo": "Guía", "seccion": "guia",
+            # Un permiso experimental sólo se enciende desde la PC (C-0526).
+            "desde_casa": _desde_casa(request),
         })
     finally:
         con.close()

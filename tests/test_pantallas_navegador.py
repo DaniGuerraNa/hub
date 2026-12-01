@@ -43,6 +43,8 @@ SIN_ENLACE = {
     "/api/pregunta/{pregunta_id}": "la pide el relé, no una pantalla",
     "/api/sesion/{session_id}": "la pide el asistente con el id de un transcript",
     "/reuniones/miniatura/{n}": "sólo se enseña con el agente de Windows latiendo hace segundos",
+    "/archivos/abrir": "sólo existe con «Editar archivos» encendido, que viene apagado (489)",
+    "/archivos/ver": "sólo existe con «Editar archivos» encendido, que viene apagado (489)",
 }
 
 # Un píxel PNG de verdad: el navegador lo decodifica y no se queja.

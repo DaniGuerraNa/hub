@@ -124,8 +124,9 @@ dueno: Tu nombre
   código, sale aparte, en letra de código, con **Copiar** encima. Sus enlaces
   sólo llevan a pantallas del hub, nunca fuera.
 - **Modo voz** (el botón de las ondas, junto al micrófono): hablas sin tocar
-  nada. Escucha, manda lo que dijiste cuando te callas, lee la respuesta y
-  vuelve a escuchar, hasta que salgas con **✕**. Puedes contestarle en cuanto
+  nada. Escucha, manda lo que dijiste cuando te callas unos dos segundos (una
+  pausa corta para pensar no lo corta), lee la respuesta y vuelve a escuchar,
+  hasta que salgas con **✕**. Cada vez puedes hablar hasta tres minutos. Puedes contestarle en cuanto
   calla. Para interrumpirle mientras habla, háblale y sigue: lo que digas le
   llega (o toca el círculo); tocarlo mientras te escucha manda ya lo
   que llevas dicho. **Pausar** apaga

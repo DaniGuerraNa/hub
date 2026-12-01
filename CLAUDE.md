@@ -73,7 +73,9 @@ de la pantalla **Actualizaciones** (`/actualizaciones`), que hace lo mismo que
    que el usuario marcó `ejecutable: true` en su `comandos.yml` (clonar
    repos), con su sí en Pendientes a cada orden; sólo crea carpetas nuevas y
    nunca entra en una que ya exista. No marques un comando como ejecutable
-   por tu cuenta: ese archivo es suyo.
+   por tu cuenta: ese archivo es suyo. La otra es el gestor de archivos de la web
+   (experimental, apagado de fábrica): es la mano del usuario, sólo desde la
+   web y nunca para un agente; no lo enciendas tú.
 2. **Nunca se almacena un secreto.** Sólo datos de conexión y un puntero a dónde
    vive la credencial. El hub comprueba si el puntero existe; jamás lo abre.
 3. **Nada automático.** No archiva, no expira y no hace push. Mide y muestra;

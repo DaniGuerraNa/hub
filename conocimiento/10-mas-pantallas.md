@@ -266,6 +266,20 @@ ventana que estás mirando.
 Navegas por las carpetas de tus proyectos: nombres y rutas, sin abrir ni
 tocar nada. «Abrir terminal aquí» abre una ventana de tmux en esa carpeta.
 
+**Editar archivos (experimental).** Viene apagado. Si lo enciendes en
+[Guía → Funciones experimentales](/guia#experimentales) —sólo se puede desde la
+PC donde corre el hub—, Archivos funciona como un explorador: abres un archivo
+(el texto se edita y se guarda con Ctrl+S; las imágenes se ven; lo demás se
+descarga), subes eligiendo, soltando archivos encima o pegando una imagen con
+Ctrl+V, creas carpetas, renombras y mueves arrastrando una fila sobre una
+carpeta. Nunca pisa nada: lo que subes con un nombre que ya existe se guarda
+como `-2`, mover a un nombre ocupado falla, y si el archivo cambió mientras lo
+editabas te avisa en vez de guardar encima. No borra. No abre ni cambia llaves
+(`.env`, `.ssh`…), el interior de `.git`, los datos del hub ni los proyectos con
+guardrail `never`. Desde el teléfono hace falta además la terminal remota
+abierta, también para leer. Cada cambio queda apuntado (qué, cuándo, desde qué
+aparato, sin el contenido) en `~/.local/share/hub/gestor/registro.jsonl`.
+
 Si declaras **comandos preparados**, puedes elegir uno y dejarlo escrito en esa
 ventana **sin Enter**: lo lanzas tú. Útil desde el móvil, donde escribir una
 orden larga no es práctico. Van en `~/.local/share/hub/comandos.yml`:

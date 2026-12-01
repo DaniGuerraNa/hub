@@ -157,6 +157,36 @@
 {% endfor %}
 </section>
 
+{# Los permisos experimentales (C-0526, decisión 489): no son herramientas —no
+   salen en ningún menú—, sino algo más que hace una pantalla que ya existe.
+   Apagados de fábrica; encender, sólo desde la PC; apagar, desde donde sea. #}
+<section id="experimentales" aria-labelledby="experimentales-titulo">
+<h2 class="con-placa" id="experimentales-titulo">{{ ui.placa('aviso') }}<span>Funciones experimentales</span></h2>
+<p class="tenue opcionales-intro">Dan más permisos de los de siempre. Vienen apagadas; enciéndelas sólo si sabes lo
+  que conceden. Valen para todos los aparatos.</p>
+{% for x in g.experimentales %}
+<div class="tarjeta" id="experimental-{{ x.clave }}">
+  <div class="fila">
+    <div class="pila">
+      <strong>{{ x.nombre }}: {{ 'encendido' if x.encendida else 'apagado' }}</strong>
+      <span class="tenue">{{ x.que_concede }}</span>
+      {% if not x.encendida and not desde_casa %}<span class="tenue">Sólo se enciende desde la PC donde corre el hub.</span>{% endif %}
+    </div>
+    {% if x.encendida or desde_casa %}
+    <form method="post" action="/opcionales/experimental"
+          {% if not x.encendida %}data-confirmar-titulo="Encender «{{ x.nombre }}»" data-confirmar-ok="Encender"
+          data-confirmar="{{ x.que_concede }}"{% endif %}>
+      <input type="hidden" name="clave" value="{{ x.clave }}">
+      <input type="hidden" name="encendida" value="{{ 'no' if x.encendida else 'si' }}">
+      <input type="hidden" name="destino" value="/guia#experimentales">
+      <button class="principal">{{ 'Apagar' if x.encendida else 'Encender' }}</button>
+    </form>
+    {% endif %}
+  </div>
+</div>
+{% endfor %}
+</section>
+
 {# Cómo se abren las ventanas de «Preparar con Claude» (C-0522, decisión
    480): lo mismo que recuerda cada formulario del botón, por si se quiere
    cambiar sin abrir ninguna. Formulario normal, por instalación. #}

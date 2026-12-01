@@ -6,6 +6,9 @@ carpetas en un móvil es malo, así que lo que este módulo sirve es **inventari
 —qué hay y dónde—, no un gestor de archivos.
 
 🔴 **Tres cosas que este módulo NO hace, y ninguna es una versión corta.**
+Desde la decisión 489 hay un gestor de archivos experimental que sí abre y
+escribe, con «Editar archivos» encendido: vive en `gestor.py`, no aquí, para
+que este módulo conserve su garantía entera.
 
 1. **No sirve contenido.** Ni `cat`, ni previsualización, ni descargas. Decisión
    suya del 2026-09-14, y la garantía es estructural y no un filtro: una lista de

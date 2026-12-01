@@ -1050,7 +1050,21 @@ def _silencio(tmp_path, secuencia: str):
 
 def test_corta_al_callarse_despues_de_hablar(tmp_path):
     fin, t = _silencio(tmp_path, "[[0.004, 400], [0.08, 2000], [0.005, 3000]]")
-    assert fin == "callado" and t == 400 + 2000 + 1300
+    assert fin == "callado" and t == 400 + 2000 + 2200
+
+
+def test_una_pausa_para_pensar_no_corta_la_frase(tmp_path):
+    """C-0529: con 1,3 s se cortaba al dueño pensando a mitad de frase."""
+    fin, _ = _silencio(tmp_path, "[[0.004, 400], [0.08, 3000], [0.005, 1800], [0.08, 2000], [0.005, 400]]")
+    assert fin is None
+
+
+def test_un_mensaje_largo_no_se_corta_al_minuto(tmp_path):
+    """C-0529: un audio largo se cortaba a los 60 s; el tope son 3 minutos."""
+    fin, t = _silencio(tmp_path, "[[0.004, 400], [0.08, 90000]]")
+    assert fin is None
+    fin, t = _silencio(tmp_path, "[[0.004, 400], [0.08, 200000]]")
+    assert fin == "largo" and t == 180000
 
 
 def test_una_pausa_corta_al_hablar_no_corta(tmp_path):
@@ -1076,12 +1090,12 @@ def test_si_empieza_a_hablar_al_abrir_el_microfono_no_se_tira_la_frase(tmp_path,
     como fondo, su propia voz era el fondo y a los 8 s se tiraba lo dicho."""
     antes = f"[0.004, {desde}], " if desde else ""
     fin, t = _silencio(tmp_path, f"[{antes}[0.08, 2000], [0.005, 3000]]")
-    assert fin == "callado" and t == desde + 2000 + 1300
+    assert fin == "callado" and t == desde + 2000 + 2200
 
 
 def test_un_si_dicho_mientras_se_mide_el_fondo_tambien_cuenta(tmp_path):
     fin, t = _silencio(tmp_path, "[[0.08, 300], [0.004, 3000]]")
-    assert fin == "callado" and t == 300 + 1300
+    assert fin == "callado" and t == 300 + 2200
 
 
 # Un analizador de audio que mide silencio: basta para que corra el bucle de 100 ms.

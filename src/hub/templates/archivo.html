@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% import "_ui.html" as ui %}
+{% block contenido %}
+{# Un archivo abierto con el gestor (C-0526, decisión 489). El texto va
+   escapado dentro del <textarea> —Jinja—, nunca servido como lo que es: un
+   HTML se edita aquí como texto y no se ejecuta. La imagen viene de
+   `/archivos/ver`, que sólo sirve raster en línea; lo demás se descarga. #}
+
+<style>
+  .archivo-migas { display:flex; flex-wrap:wrap; align-items:center; gap:4px; font-size:var(--letra-3) }
+  .archivo-migas a { color:var(--texto-3); text-decoration:none }
+  .archivo-migas a:hover { color:var(--acento) }
+  .archivo-migas .sep { color:var(--texto-4) }
+  .archivo-migas .hoy { color:var(--texto); font-weight:550 }
+  .archivo-acciones { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:10px }
+  .archivo-acciones .tenue { font-size:var(--letra-2) }
+  #editor-texto { width:100%; min-height:62vh; margin-top:12px; font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+                  line-height:1.45; tab-size:4; white-space:pre; resize:vertical }
+  /* En el teléfono, el tamaño de campo de base (16 px, para que no haga zoom). */
+  @media (min-width: 601px) { #editor-texto { font-size:var(--letra-3) } }
+  .archivo-imagen { display:block; max-width:100%; height:auto; margin-top:12px;
+                    border:1px solid var(--borde); border-radius:var(--r-input) }
+  #editor-estado:empty { display:none }
+</style>
+
+{{ ui.cabecera_vista(a.nombre, 'Abierto con «Editar archivos». Nada se pisa: si cambió mientras lo editabas, te avisa.') }}
+
+<div class="tarjeta">
+  <div class="archivo-migas">
+    <a href="/archivos">Raíces</a>
+    {% for m in a.migas %}
+      <span class="sep">/</span>
+      {% if loop.last %}<span class="hoy">{{ m.nombre }}</span>
+      {% else %}<a href="/archivos?ruta={{ m.ruta | urlencode }}">{{ m.nombre }}</a>{% endif %}
+    {% endfor %}
+  </div>
+
+  <div class="archivo-acciones" id="archivo-acciones" data-ruta="{{ a.ruta }}" data-carpeta="{{ a.carpeta }}"
+       data-nombre="{{ a.nombre }}">
+    {% if a.tipo == 'texto' %}<button class="principal" form="editor-gestor" id="editor-guardar">Guardar</button>{% endif %}
+    <a class="boton" href="/archivos/ver?ruta={{ a.ruta | urlencode }}&amp;bajar=1">Descargar</a>
+    <button type="button" class="boton renombrar" data-nombre="{{ a.nombre }}">Renombrar</button>
+    <a class="boton" href="/archivos?ruta={{ a.carpeta | urlencode }}">Volver a la carpeta</a>
+    <span class="tenue">{{ tamano(a.tamano) }}</span>
+    <span class="tenue" id="editor-estado" role="status"></span>
+  </div>
+
+  {% if a.tipo == 'texto' %}
+  <form method="post" action="/archivos/guardar" id="editor-gestor">
+    <input type="hidden" name="ruta" value="{{ a.ruta }}">
+    <input type="hidden" name="huella" value="{{ a.huella }}">
+    <textarea name="texto" id="editor-texto" spellcheck="false" autocomplete="off"
+              aria-label="Contenido de {{ a.nombre }}">{{ a.texto }}</textarea>
+  </form>
+  {% elif a.tipo == 'imagen' %}
+  <img class="archivo-imagen" src="/archivos/ver?ruta={{ a.ruta | urlencode }}" alt="{{ a.nombre }}">
+  {% else %}
+  <p class="tenue">No se abre aquí: {{ a.motivo }}. Se puede descargar.</p>
+  {% endif %}
+</div>
+
+<script src="/static/gestor.js"></script>
+{% endblock %}

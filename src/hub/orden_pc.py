@@ -539,7 +539,7 @@ def _nunca(hechos: dict, comando: str, lectura: bool, vetadas: list[str]) -> str
             for vet in vetadas:
                 if r == vet or vet.startswith(r + "\\") or r.startswith(vet + "\\"):
                     return f"toca la carpeta de un proyecto tuyo, o una que la contiene ({vet}): ahí sólo escribe su sesión"
-        from .secretario.archivos import CARPETAS_LLAVE
+        from .llaves import CARPETAS_LLAVE
         for parte in re.split(r"[\\:]+", texto):
             if parte.strip() in CARPETAS_LLAVE:
                 return f"toca una carpeta de llaves ({parte.strip()})"

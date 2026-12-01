@@ -9,6 +9,9 @@ trabajando así— y a la vez choca de frente con lo que sostiene este proyecto:
 * el navegador de archivos **no lee contenido** (decisión 203, elegida por él),
   así que descargarse cualquier archivo indexado está descartado también — esa
   garantía es estructural y no un filtro de nombres.
+  (Desde la 489, con el gestor experimental encendido, el dueño sí puede abrir y
+  subir en sus carpetas desde la web; apagado, que es como viene, esto sigue
+  siendo el único camino.)
 
 La salida no es relajar ninguna: es **una carpeta del hub** por la que pasan las
 cosas a propósito. Lo que sube del teléfono aterriza aquí y en ningún otro
@@ -157,15 +160,22 @@ def destino(con: sqlite3.Connection, elegido: str = "", *, session: str = "",
     return subcarpeta(proyecto_id, slot["id"] if slot else None, slot["nombre"] if slot else "")
 
 
-def libre(nombre: str, dentro: str = "") -> Path:
+def libre(nombre: str, dentro: str = "", *, base: Path | None = None, sanear=None) -> Path:
     """Un destino que no pisa nada. Subir dos veces «foto.jpg» son dos archivos.
 
     Pisar en silencio sería perder lo de antes sin decirlo, y aquí lo de antes
     puede ser justo lo que el agente acaba de dejar para que te lo lleves.
+
+    `base` y `sanear` son del gestor de archivos (C-0526): una carpeta ya
+    resuelta y confinada por quien llama, que existe (aquí no se crea), y su
+    propia forma de limpiar el nombre, que conserva tildes y espacios. Sin
+    ellos, la carpeta de intercambio y `nombre_seguro`, como siempre.
     """
-    base = carpeta() / ruta_segura(dentro) if dentro else carpeta()
-    base.mkdir(parents=True, exist_ok=True)
-    destino = base / nombre_seguro(nombre)
+    sanear = sanear or nombre_seguro
+    if base is None:
+        base = carpeta() / ruta_segura(dentro) if dentro else carpeta()
+        base.mkdir(parents=True, exist_ok=True)
+    destino = base / sanear(nombre)
     if not destino.exists():
         return destino
     tronco, punto, extension = destino.name.partition(".")

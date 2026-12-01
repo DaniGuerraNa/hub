@@ -13,7 +13,7 @@
      la de aquí arriba— y `el.hidden = true` queda sin efecto visible. Es el
      mismo fallo de la decisión 202, que costó dos causas y tres archivos. */
   .fila-arch[hidden] { display:none }
-  .fila-arch:hover { background:var(--superficie-2) }
+  .fila-arch:hover { background:var(--superficie2) }
   .fila-arch .nom { flex:1 1 40%; min-width:0; overflow:hidden; text-overflow:ellipsis;
                     white-space:nowrap; font-size:14px }
   /* Encoge y se dobla: con `flex:none`, rama + «46 sin commitear» + proyecto
@@ -28,7 +28,7 @@
   .migas a { color:var(--texto-3); text-decoration:none }
   .migas a:hover { color:var(--acento) }
   .migas .sep { color:var(--texto-4) }
-  .migas .hoy { color:var(--texto-1); font-weight:550 }
+  .migas .hoy { color:var(--texto); font-weight:550 }
   .abrir-aqui { display:flex; flex-wrap:wrap; gap:8px; align-items:center;
                 margin-top:10px; padding-top:10px; border-top:1px solid var(--borde) }
   .abrir-aqui select { width:auto; flex:none; max-width:260px }
@@ -39,10 +39,37 @@
   @media (max-width: 600px) {
     #filtro-arch { flex:1 1 100%; max-width:none }
   }
+  /* El gestor de archivos (C-0526): sólo se pinta con «Editar archivos»
+     encendido. Soltar sobre la tarjeta sube aquí; sobre una carpeta, dentro
+     de ella. */
+  .gestor-barra { display:flex; flex-wrap:wrap; gap:8px; align-items:center;
+                  margin-top:10px; padding-top:10px; border-top:1px solid var(--borde) }
+  .gestor-barra .tenue { font-size:var(--letra-2) }
+  .gestor-barra input[type=file] { display:none }
+  .tarjeta.encima { outline:2px dashed var(--acento); outline-offset:-6px }
+  .fila-arch.encima { background:var(--superficie2); outline:2px dashed var(--acento); outline-offset:-3px }
+  .fila-arch .nom.enlace-nom { color:inherit; text-decoration:none }
+  .fila-arch .renombrar { flex:none }
+  .fila-arch .tam { font-size:var(--letra-2) }
+  #gestor-estado:empty { display:none }
 </style>
 
+{% if d.gestor %}
+{{ ui.cabecera_vista('Archivos',
+    'Qué hay y dónde. «Editar archivos» está encendido: abre, sube, pega, renombra, mueve y edita. No borra.') }}
+{% else %}
 {{ ui.cabecera_vista('Archivos',
     'Qué hay y dónde. Sólo nombres y rutas: el hub no abre archivos ni toca nada.') }}
+{% endif %}
+
+{% if gestor_sin_terminal %}
+<div class="aviso">
+  {{ ui.placa('aviso', '') }}
+  <div class="pila"><strong>«Editar archivos» está encendido, pero no desde aquí.</strong>
+    <span class="tenue">Desde otro aparato hace falta la terminal remota abierta, también para leer: cambiar un
+      archivo de un repo es casi lo mismo que ejecutar algo.</span></div>
+</div>
+{% endif %}
 
 {% if error %}
 <div class="aviso" style="border-left-color:var(--alerta)">
@@ -103,8 +130,23 @@
   </form>
   {% endif %}
 
+  {# El gestor (C-0526, decisión 489). «Subir» funciona sin JavaScript;
+     soltar, pegar, mover y renombrar los pone `gestor.js`. #}
+  {% if d.gestor %}
+  <form method="post" action="/archivos/subir" enctype="multipart/form-data" class="gestor-barra"
+        id="gestor-barra" data-carpeta="{{ d.ruta }}">
+    <input type="hidden" name="carpeta" value="{{ d.ruta }}">
+    <label class="boton">Subir archivos<input type="file" name="archivo" multiple id="gestor-elegir"></label>
+    <button type="button" class="boton" id="gestor-nueva-carpeta">Nueva carpeta</button>
+    <span class="tenue">o suéltalos aquí, o pega una imagen. Hasta {{ limite }} cada uno; nunca se pisa uno que ya esté.</span>
+    <noscript><button class="boton">Subir lo elegido</button></noscript>
+    <span class="tenue" id="gestor-estado" role="status"></span>
+  </form>
+  {% endif %}
+
   {% if d.arriba is not none %}
-  <a class="fila-arch" href="/archivos?ruta={{ d.arriba | urlencode }}" data-fijo="1">
+  <a class="fila-arch" href="/archivos?ruta={{ d.arriba | urlencode }}" data-fijo="1"
+     {% if d.gestor %}data-carpeta-destino="{{ d.arriba }}"{% endif %}>
     {{ ui.placa('carpeta', '', 'sm') }}<span class="nom tenue">.. subir</span>
   </a>
   {% endif %}
@@ -116,6 +158,18 @@
       <span class="nom">{{ e.nombre }}</span>
       <span class="met"><span class="insignia riesgo">fuera</span></span>
     </div>
+    {% elif e.carpeta and d.gestor %}
+    {# Con el gestor, la fila es un bloque y el enlace es el nombre: un botón
+       dentro de un enlace no es HTML válido. El nombre ocupa casi toda la fila. #}
+    <div class="fila-arch" draggable="true" data-ruta="{{ e.ruta }}" data-carpeta-destino="{{ e.ruta }}">
+      {{ ui.placa('carpeta' if not e.repo else 'script', 'ok' if e.repo else '', 'sm') }}
+      <a class="nom enlace-nom" href="/archivos?ruta={{ e.ruta | urlencode }}">{{ e.nombre }}</a>
+      <span class="met">
+        {% if e.rama %}<span class="insignia mono">{{ e.rama }}</span>{% endif %}
+        {% if e.sucios %}<span class="insignia riesgo">{{ e.sucios }} sin commitear</span>{% endif %}
+      </span>
+      <button type="button" class="boton renombrar" data-nombre="{{ e.nombre }}">Renombrar</button>
+    </div>
     {% elif e.carpeta %}
     <a class="fila-arch" href="/archivos?ruta={{ e.ruta | urlencode }}">
       {{ ui.placa('carpeta' if not e.repo else 'script', 'ok' if e.repo else '', 'sm') }}
@@ -126,6 +180,13 @@
         {% if e.proyecto and not d.migas %}<span class="tenue" style="font-size:12px">{{ e.proyecto }}</span>{% endif %}
       </span>
     </a>
+    {% elif d.gestor %}
+    <div class="fila-arch es-archivo" draggable="true" data-ruta="{{ e.ruta }}">
+      {{ ui.placa('documento', '', 'sm') }}
+      <a class="nom enlace-nom" href="/archivos/abrir?ruta={{ e.ruta | urlencode }}">{{ e.nombre }}</a>
+      <span class="met tenue tam">{{ tamano(e.tamano) }}</span>
+      <button type="button" class="boton renombrar" data-nombre="{{ e.nombre }}">Renombrar</button>
+    </div>
     {% else %}
     <div class="fila-arch es-archivo">
       {{ ui.placa('documento', '', 'sm') }}
@@ -157,4 +218,8 @@
 
 <script src="/static/archivos.js"></script>
 <script src="/static/comandos.js"></script>
+{% if d.gestor %}
+<script src="/static/soltar.js"></script>
+<script src="/static/gestor.js"></script>
+{% endif %}
 {% endblock %}

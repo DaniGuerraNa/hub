@@ -17,7 +17,6 @@ Lo leído va al modelo con la suscripción del dueño, como el resto de lo suyo
 
 from __future__ import annotations
 
-import fnmatch
 import os
 import re
 import shutil
@@ -25,14 +24,10 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
+# La lista de llaves es una sola, la de `hub.llaves` (C-0526): la usa también el gestor.
+from ..llaves import CARPETAS_LLAVE, LLAVES, es_llave  # noqa: F401
 from . import memoria
 
-#: Lo que nunca se abre, por nombre de archivo.
-LLAVES = (".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", "id_rsa*", "id_ed25519*", "*.keystore",
-          ".npmrc", ".pypirc", ".pgpass", ".netrc", "credentials", "credentials.json", "*.kdbx",
-          "*credential*", "*secret*", "*password*", "*keystore*", "*truststore*", "application-prod.y*ml")
-#: Carpetas que no se abren nunca, estén donde estén.
-CARPETAS_LLAVE = {"secrets", "secretos", ".secretos", ".ssh", ".aws", ".gnupg"}
 #: Carpetas que no se recorren al buscar o al pedir lo reciente: pesan y no son suyas.
 SALTAR = {".git", "node_modules", ".venv", "venv", "__pycache__", ".next", "dist", "build", ".gradle",
           ".idea", "Pods", ".terraform", "target", ".cache"}
@@ -58,10 +53,6 @@ def proyectos() -> list[dict]:
     from .. import registry
     return [{"id": p.id, "nombre": p.nombre, "dominio": p.dominio, "ruta": p.asiento, "nota": (p.nota or "")[:300]}
             for p in registry.cargar() if p.asiento]
-
-
-def es_llave(nombre: str) -> bool:
-    return any(fnmatch.fnmatch(nombre.lower(), patron) for patron in LLAVES)
 
 
 def resolver(proyecto: str, ruta: str = "") -> tuple[Path, Path]:

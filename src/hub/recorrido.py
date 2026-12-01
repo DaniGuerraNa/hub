@@ -91,6 +91,8 @@ NO_SE_VISITAN = {
 PIDEN_CONSULTA = {
     "/navegante/imagen": "sin `flujo`, `cuando` y `nombre` contesta 404 a propósito",
     "/navegante/corrida": "sin `flujo` y `cuando` vuelve a /navegante",
+    "/archivos/abrir": "sin `ruta`, o con «Editar archivos» apagado (como viene), 404 a propósito (489)",
+    "/archivos/ver": "sin `ruta`, o con «Editar archivos» apagado (como viene), 404 a propósito (489)",
 }
 
 #: Rutas cuyo único parámetro no se toma prestado de otra ruta que se llame

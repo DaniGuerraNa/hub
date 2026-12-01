@@ -46,6 +46,15 @@ volver a oírlo y ver «Lo que entendí». Hace falta el hub con el modelo del
 dictado descargado (el menú junto al micrófono, en Trabajo); si falta, el
 estudio te dice dónde bajarlo.
 
+**Mandarle archivos.** Con 📎, pegándolos o soltándolos en el chat, además de
+imágenes y audios, **cualquier archivo**: un .md, un .json, un PDF, una hoja
+de cálculo, un .zip o un vídeo. Claude los abre con su nombre; un .zip lo
+descomprime el estudio al lado (no dentro de tu app) para que Claude lo lea, y
+de un vídeo, que Claude no puede ver, le llega lo que se oye pasado a texto
+(hasta 25 MB). En el chat salen con su nombre y se pueden volver a bajar;
+nunca se abren dentro del estudio. **Desde 100 MB te pregunta antes** de
+adjuntarlo, porque subirlo tarda y ocupa disco; el máximo es 2 GB.
+
 Contestar, aprobar y comentar se hace **en el estudio**, no desde el hub. El
 hub no le manda nada: le pregunta cómo está y qué proyectos tiene, y de lo que
 contesta sólo enseña eso. Ni rutas ni lo que se habla con Claude.

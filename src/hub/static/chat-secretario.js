@@ -2169,9 +2169,11 @@ function ponerVoz(u, idioma, voces, ajustes) {
 /* ── cuándo se dejó de hablar (decisión 314) ──
  * Un estado y una muestra de volumen (RMS 0-1) cada `ms`. Los primeros 400 ms
  * miden el ruido de fondo; habla quien pasa de 3 veces ese fondo (y de un
- * mínimo). Tras haber hablado, 1,3 s por debajo es el final. Sin hablar en
- * 8 s, se deja de escuchar: el micrófono abierto sin nadie gasta batería y
- * graba lo que no se pidió. Y nunca más de 60 s seguidos.
+ * mínimo). Tras haber hablado, 2,2 s por debajo es el final: con 1,3 s se
+ * cortaba al dueño pensando a mitad de frase, y quien quiere mandarlo antes
+ * toca el círculo (C-0529). Sin hablar en 8 s, se deja de escuchar: el
+ * micrófono abierto sin nadie gasta batería y graba lo que no se pidió. Y
+ * nunca más de 3 minutos seguidos (eran 60 s, y un audio largo se cortaba).
  *
  * El fondo es el MÍNIMO de esos 400 ms, acotado a 0,02, y lo oído
  * mientras se medía cuenta al cerrar la medida (C-0285). Con la media, quien
@@ -2197,9 +2199,9 @@ function silencioTras(e, rms, ms) {
   for (const [valor, paso] of s.midiendo) oir(valor, paso);
   s.midiendo = [];
   oir(rms, ms);
-  if (s.hablo && s.callado >= 1300) s.fin = 'callado';
+  if (s.hablo && s.callado >= 2200) s.fin = 'callado';
   else if (!s.hablo && s.t >= 8000) s.fin = 'nada';
-  else if (s.t >= 60000) s.fin = 'largo';
+  else if (s.t >= 180000) s.fin = 'largo';
   return s;
 }
 

@@ -13,6 +13,25 @@ bash scripts/actualizar.sh
 Al terminar te enseña esta misma lista, sólo con las versiones que acabas de
 cruzar.
 
+## 0.21.0 — 2026-12-01
+
+### Qué tienes que hacer
+
+- Nada. «Editar archivos» viene apagado; si lo quieres, enciéndelo en **Guía → Funciones experimentales**, desde la PC.
+- Si usas el estudio: después de actualizar, en **Estudio**, acepta su actualización (la 0.14).
+
+### Nuevo
+
+- **Editar archivos (experimental).** Encendido, la pantalla Archivos funciona como un explorador: abre y edita texto (Ctrl+S), enseña imágenes, sube eligiendo, soltando o pegando una imagen, crea carpetas, renombra y mueve arrastrando. Nunca pisa un archivo ni borra; si el archivo cambió mientras lo editabas, te avisa. No toca llaves, `.git`, los datos del hub ni los proyectos `never`. Desde el teléfono pide además la terminal remota abierta.
+- **El estudio acepta cualquier archivo en su chat** (estudio 0.14): .md, .json, PDF, .zip, vídeos… Claude los abre con su nombre, un .zip se descomprime aparte para que lo lea y de un vídeo le llega lo que se oye. Desde 100 MB te pregunta antes de adjuntarlo; el máximo es 2 GB.
+
+### Qué cambia en lo que ya usabas
+
+- Nada mientras no lo enciendas: Archivos sigue enseñando sólo nombres y rutas.
+- En el estudio, una foto de más de 10 MB o un audio de más de 25 MB ya no se rechazan: se guardan (el audio grande, sin pasarlo a texto).
+- **Modo voz del secretario**: espera 2,2 s de silencio antes de dar por terminado lo que dices (eran 1,3 s y te cortaba al pensar) y acepta hasta 3 minutos seguidos (eran 60 s). Si quieres mandarlo antes, toca el círculo.
+- En el teléfono, lo que entendió mientras piensa sale en su propia fila y en pocas líneas: ya no se estira hasta tapar la pantalla.
+
 ## 0.20.0 — 2026-11-29
 
 ### Qué tienes que hacer

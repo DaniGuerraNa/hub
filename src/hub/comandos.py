@@ -256,21 +256,18 @@ def crea(id_comando: str, valores: dict, ruta: str) -> Path | None:
 def carpeta_para(con: sqlite3.Connection, ruta: str, *, respetar_never: bool) -> tuple[Path, str | None]:
     """La carpeta resuelta contra el confín del navegador (`api.confin`, el
     único) y el proyecto al que pertenece. `CarpetaInvalida` si no vale."""
-    from . import api, navegador, registry
+    from . import api, navegador
 
     try:
-        destino = navegador.resolver(ruta, api.confin(con))
+        destino, proyecto_id, _ = api.resolver_en_confin(con, ruta, respetar_never=respetar_never)
     except (navegador.FueraDeRaiz, navegador.NoNavegable) as exc:
         raise CarpetaInvalida(str(exc)) from None
+    except api.ProyectoNever as exc:
+        # Regla dura 7: `never` es nunca, aunque lo pida él; primero se cambia el guardrail.
+        raise CarpetaInvalida(f"esa carpeta es de «{exc.nombre}», que tiene "
+                              "guardrail `never`: ahí no se prepara ni se corre nada") from None
     if not destino.is_dir():
         raise CarpetaInvalida("sólo se puede abrir una terminal en una carpeta")
-    proyecto_id = registry.atribuidor(con).atribuir(str(destino))
-    if respetar_never and proyecto_id:
-        proyecto = api.obtener_proyecto(con, proyecto_id) or {}
-        # Regla dura 7: `never` es nunca, aunque lo pida él; primero se cambia el guardrail.
-        if proyecto.get("guardrail") == "never":
-            raise CarpetaInvalida(f"esa carpeta es de «{proyecto.get('nombre') or proyecto_id}», que tiene "
-                                  "guardrail `never`: ahí no se prepara ni se corre nada")
     return destino, proyecto_id
 
 
