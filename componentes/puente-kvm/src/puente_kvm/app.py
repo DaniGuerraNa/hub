@@ -21,6 +21,7 @@ import asyncio
 import contextlib
 import io
 import json
+import math
 import os
 import re
 import struct
@@ -2044,8 +2045,18 @@ def crear_app(dispositivo: Dispositivo | None = None, hosts: set[str] | None = N
                     if tipo == "raton":
                         ancho = getattr(p.dispositivo, "ancho", 1920) or 1920
                         alto = getattr(p.dispositivo, "alto", 1080) or 1080
-                        estado["x"] = max(0, min(int(orden["x"]), ancho - 1))
-                        estado["y"] = max(0, min(int(orden["y"]), alto - 1))
+                        if "fx" in orden or "fy" in orden:
+                            # En qué punto de la imagen (0 a 1), con el tamaño
+                            # real del Mac de ahora: el que la página apuntó al
+                            # abrirse puede ser otro (C-0532).
+                            fx, fy = float(orden["fx"]), float(orden["fy"])
+                            if not (math.isfinite(fx) and math.isfinite(fy)):
+                                raise ValueError("proporción no válida")
+                            x, y = round(fx * ancho), round(fy * alto)
+                        else:
+                            x, y = int(orden["x"]), int(orden["y"])
+                        estado["x"] = max(0, min(x, ancho - 1))
+                        estado["y"] = max(0, min(y, alto - 1))
                         botones = int(orden.get("b", 0)) & 0x07
                         if botones & ~estado["botones"]:
                             cuenta["clics"] += 1  # un botón que baja; moverse no cuenta

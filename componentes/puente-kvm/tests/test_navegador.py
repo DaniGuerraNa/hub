@@ -571,6 +571,26 @@ def test_el_zoom_llega_al_tamano_real_y_el_clic_cae_donde_se_ve(pagina):
     assert pagina.errores == []
 
 
+def test_el_raton_cae_donde_esta_la_cruz_aunque_la_pagina_apuntara_otro_tamano(pagina):
+    # El 1-dic, en un Mac de verdad: la página apuntó al abrirse un tamaño de
+    # pantalla y el puente convertía con el real, y el puntero del Mac se iba
+    # quedando por encima de la cruz cuanto más abajo (C-0532). Aquí, la página
+    # cree que el Mac mide 1920×1200 y mide 1920×1080.
+    sim = Simulador(lineas=["x"])
+    with en_marcha(sim) as base:
+        pagina.goto(base + "/panel")
+        pagina.wait_for_timeout(300)
+        pagina.evaluate("document.querySelector('#pantalla').dataset.alto = '1200'")
+        pagina.click("#mando-usar")
+        r = pagina.locator("#directo").bounding_box()
+        pagina.mouse.click(r["x"] + r["width"] * 0.5, r["y"] + r["height"] * 0.75)
+        pagina.wait_for_timeout(300)
+        assert sim.puntero == (960, 810)
+        # Y el sondeo del estado le vuelve a dar el tamaño real.
+        pagina.wait_for_function("document.querySelector('#pantalla').dataset.alto === '1080'", timeout=8000)
+    assert pagina.errores == []
+
+
 # ── tras actualizar: reiniciar el puente y reabrir la conversación (C-0470) ──
 # Dos pasos con botón en el aviso de código viejo, sin comandos. El reinicio
 # de verdad no se hace aquí (pararía el puente de las pruebas): `reinicio.pedir`

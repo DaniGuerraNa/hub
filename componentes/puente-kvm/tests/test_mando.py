@@ -150,6 +150,28 @@ def test_el_raton_se_queda_dentro_de_la_pantalla(entorno):
     assert sim.puntero == (1919, 0)
 
 
+def test_el_raton_por_proporcion_usa_el_tamano_real_del_mac(entorno):
+    # La página manda en qué punto de la imagen está (0 a 1): no depende del
+    # tamaño que apuntó al abrirse (C-0532).
+    c, sim = entorno
+    with c.websocket_connect("/ws/mando", headers=PERSONA) as ws:
+        ws.send_text(json.dumps({"t": "raton", "fx": 0.5, "fy": 0.75, "x": 1, "y": 1, "b": 0}))
+        ws.send_text(json.dumps({"t": "soltar"}))
+    assert sim.puntero == (960, 810)
+
+
+def test_una_proporcion_fuera_de_la_imagen_se_queda_en_el_borde_y_una_rota_no_mueve(entorno):
+    c, sim = entorno
+    with c.websocket_connect("/ws/mando", headers=PERSONA) as ws:
+        ws.send_text(json.dumps({"t": "raton", "fx": 1.7, "fy": -0.2, "b": 0}))
+        ws.send_text(json.dumps({"t": "soltar"}))
+    assert sim.puntero == (1919, 0)
+    with c.websocket_connect("/ws/mando", headers=PERSONA) as ws:
+        ws.send_text(json.dumps({"t": "raton", "fx": "NaN", "fy": 0.5, "b": 0}))
+        ws.send_text(json.dumps({"t": "soltar"}))
+    assert sim.puntero == (1919, 0)
+
+
 def test_invertir_la_rueda_vale_para_claude_y_para_la_persona(entorno):
     c, sim = entorno
     sim.editor.lineas = [f"l{i}" for i in range(200)]

@@ -233,6 +233,15 @@
   let zonaPintada = '';
   function pintarEstado(e) {
     ultimoEstado = e;
+    // El tamaño del Mac cambia al conectar el aparato o al cambiar su
+    // resolución: el de la página no puede ser el de cuando se abrió (C-0532).
+    const disp = e.dispositivo || {};
+    if (disp.ancho > 0 && disp.alto > 0) {
+      for (const pant of $$('.pantalla[data-ancho]')) {
+        if (pant.dataset.ancho !== String(disp.ancho)) pant.dataset.ancho = disp.ancho;
+        if (pant.dataset.alto !== String(disp.alto)) pant.dataset.alto = disp.alto;
+      }
+    }
     const modo = e.control.modo;
     // La de la cabecera y, en «Pantalla grande» (sin cabecera), la de su barra.
     for (const pc of $$('#placa-control, [data-placa-control]')) {
@@ -1033,11 +1042,17 @@
       if (ws && ws.readyState === 1) ws.send(JSON.stringify(o));
       else if (ws && ws.readyState === 0 && antesDeAbrir.length < 200) antesDeAbrir.push(o);
     };
+    // Al puente va en qué punto de la imagen está (`fx`, `fy`, de 0 a 1) y él lo
+    // pasa a píxeles con el tamaño real del Mac: con el que la página apuntó al
+    // abrirse, el puntero se quedaba por encima de la cruz cuanto más abajo
+    // (C-0532). `x`, `y` quedan para la medición del retraso.
     const punto = (e) => {
       const r = Directo.superficie().getBoundingClientRect();
       const ancho = Number(pantallaMando.dataset.ancho) || 1920;
       const alto = Number(pantallaMando.dataset.alto) || 1080;
-      return { x: Math.round((e.clientX - r.left) / r.width * ancho), y: Math.round((e.clientY - r.top) / r.height * alto) };
+      const fx = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+      const fy = Math.min(1, Math.max(0, (e.clientY - r.top) / r.height));
+      return { fx, fy, x: Math.round(fx * ancho), y: Math.round(fy * alto) };
     };
     const codigoDe = (e) => (casillaCtrl.checked && e.code in CAMBIO_CTRL) ? CAMBIO_CTRL[e.code] : HID[e.code];
     const bitDe = (boton) => ({ 0: 1, 2: 2, 1: 4 })[boton] || 0;

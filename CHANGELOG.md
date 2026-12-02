@@ -13,6 +13,16 @@ bash scripts/actualizar.sh
 Al terminar te enseña esta misma lista, sólo con las versiones que acabas de
 cruzar.
 
+## 0.21.3 — 2026-12-01
+
+### Qué tienes que hacer
+
+- Actualizar y, en el puente, **recargar la página** (F5) si la tenías abierta.
+
+### Qué cambia en lo que ya usabas
+
+- **Puente KVM: al usar el Mac desde la pantalla, el puntero del Mac cae donde está tu cruz.** La página apuntaba el tamaño de la pantalla del Mac al abrirse y no lo volvía a mirar; si el Mac medía otra cosa (o el aparato aún no había conectado), el puntero se quedaba por encima de la cruz, más cuanto más abajo, y lo de abajo no se podía seleccionar. Ahora la página dice en qué punto de la imagen estás y el puente lo pasa al tamaño real del Mac.
+
 ## 0.21.2 — 2026-12-01
 
 ### Qué tienes que hacer
