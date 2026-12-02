@@ -65,6 +65,7 @@ def test_lo_tecleado_lo_leido_y_los_nombres_no_llegan_ni_a_los_archivos_ni_al_zi
 
         def dar():
             assert c.post("/api/control", json={"accion": "dar"}, headers=PERSONA).status_code == 200
+            c.get("/api/pantalla.png")  # mira antes de teclear (C-0533)
 
         # Un turno de Claude, con lo que traen sus hooks (que lleva contenido).
         hook(c, "UserPromptSubmit", sesion, prompt=f"lee {NOMBRE} y escribe {CANARIO}")
@@ -238,6 +239,7 @@ def test_con_el_interruptor_apagado_no_se_escribe_nada():
         assert r.status_code == 200 and r.json()["mediciones"]["activas"] is False
         mediciones.borrar()  # lo del arranque
         c.post("/api/control", json={"accion": "dar"}, headers=PERSONA)
+        c.get("/api/pantalla.png")  # mira antes de teclear (C-0533)
         assert c.post("/api/teclear", json={"texto": "hola"}).status_code == 200
         assert c.post("/api/lecturas", json={"nombre": "x"}).status_code == 200
         esperar(c)

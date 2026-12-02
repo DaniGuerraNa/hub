@@ -13,6 +13,17 @@ bash scripts/actualizar.sh
 Al terminar te enseña esta misma lista, sólo con las versiones que acabas de
 cruzar.
 
+## 0.21.4 — 2026-12-01
+
+### Qué tienes que hacer
+
+- Si usas el Puente KVM: después de actualizar, abre una conversación nueva con Claude en el puente (o reábrela) para que lea sus reglas nuevas.
+
+### Qué cambia en lo que ya usabas
+
+- **Puente KVM: Claude tiene que mirar la pantalla antes de teclear, y el puente lo exige.** Si desde su último clic o atajo que puede cambiar dónde va lo tecleado (Cmd+F, Esc, cambiar de pestaña, que le des el control) no ha visto la pantalla, el puente no deja que teclee ni que pulse lo que escribe, borra o selecciona (Cmd+A, Enter, Retroceso, pegar…), y le dice que mire. Antes era sólo una regla: con prisa, un Cmd+A que debía ir al buscador cayó en el editor y lo tecleado sustituyó el archivo entero, que el editor guardó solo. Moverse, buscar, copiar y deshacer no lo piden, así que leer apenas se nota.
+- Lo que el puente no puede ver: si tocas el Mac con su propio ratón o teclado mientras Claude tiene el control. Para un editor que guarda solo, lo seguro sigue siendo darle a Claude acceso de sólo lectura en ese programa.
+
 ## 0.21.3 — 2026-12-01
 
 ### Qué tienes que hacer

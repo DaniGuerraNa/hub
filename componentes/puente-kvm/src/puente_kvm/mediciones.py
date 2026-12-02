@@ -71,7 +71,7 @@ HERRAMIENTAS = frozenset({
 
 #: Por qué falló una herramienta, por la respuesta del servicio (`mcp_servidor.clase_de_error`).
 ERRORES_HERRAMIENTA = frozenset({
-    "ninguno", "sin_control", "ocupado", "intraducible", "aparato", "peticion", "no_existe", "prohibido",
+    "ninguno", "sin_control", "ocupado", "sin_mirar", "intraducible", "aparato", "peticion", "no_existe", "prohibido",
     "servicio", "sin_servicio", "tiempo", "local", "otro",
 })
 

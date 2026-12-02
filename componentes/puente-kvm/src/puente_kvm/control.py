@@ -112,6 +112,9 @@ class Control:
     #: La sesión de Claude Code a la que se dio el «navegar» (su `--session-id`):
     #: los hooks de esa sesión son de este pedido, no «otra sesión».
     sesion: str = ""
+    #: Cuándo se dio, en `time.monotonic()`: para comparar con la última mirada
+    #: de Claude sin que un salto del reloj de pared lo engañe (C-0533 del hub).
+    desde_mono: float = 0.0
 
     def dar(self, permisos: frozenset[str] = frozenset()) -> None:
         """Da el control con `permisos` (de `PERMISOS`). Sin ellos, ninguno: los
@@ -120,6 +123,7 @@ class Control:
         if desconocidos:
             raise ValueError(f"permiso desconocido: {', '.join(sorted(desconocidos))}")
         self.modo, self.desde, self.motivo = CLAUDE, time.time(), "dado en la pantalla"
+        self.desde_mono = time.monotonic()
         self.ultima_accion = time.time()
         self.alcance, self.zonas_clic, self.sesion = "todo", [], ""
         self.concesion = uuid.uuid4().hex[:12]
@@ -131,6 +135,7 @@ class Control:
         (`pedidos.py`). Sin permiso de correcciones, y sólo `zonas_clic` para
         hacer clic. Lo devuelve `retomar` como cualquier otro."""
         self.modo, self.desde, self.motivo = CLAUDE, time.time(), "sólo navegar, pedido desde el teléfono"
+        self.desde_mono = time.monotonic()
         self.ultima_accion = time.time()
         self.alcance, self.zonas_clic, self.sesion = "navegar", list(zonas_clic), sesion
         self.concesion = uuid.uuid4().hex[:12]

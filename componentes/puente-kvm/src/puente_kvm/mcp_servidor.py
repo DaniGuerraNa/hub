@@ -89,7 +89,7 @@ class ErrorPuente(RuntimeError):
 
 
 # La clase de cada error, para las mediciones: por el código que da `app.fallo`.
-_POR_ESTADO = {423: "sin_control", 409: "ocupado", 422: "intraducible", 503: "aparato", 400: "peticion",
+_POR_ESTADO = {423: "sin_control", 409: "ocupado", 428: "sin_mirar", 422: "intraducible", 503: "aparato", 400: "peticion",
                404: "no_existe", 403: "prohibido", 500: "servicio"}
 
 

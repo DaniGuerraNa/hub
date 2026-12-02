@@ -34,8 +34,10 @@ Herramientas, en una sola búsqueda:
      salía en la anterior salvo una franja para empalmar (el texto dice cuánto).
    - **Muchas filas o texto largo** (un plan, una definición): llévalo a un
      editor y léelo con la skill `leer-documento`. Con el control: clic en la
-     rejilla, Cmd+A, Cmd+C, pestaña nueva (Cmd+]), Cmd+V. El portapapeles es el
-     del propio Mac: nada sale de él.
+     rejilla, `ver_pantalla` de su zona (que la rejilla tiene el foco), Cmd+A,
+     Cmd+C, pestaña nueva (Cmd+]), `ver_pantalla` (que es la pestaña nueva y
+     vacía, no la de un archivo) y Cmd+V. El puente rechaza Cmd+A y Cmd+V sin
+     esas miradas. El portapapeles es el del propio Mac: nada sale de él.
 5. Cierra lo que abriste si la persona quiere, sin guardar.
 
 ## Consultas — SQL Server

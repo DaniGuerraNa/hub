@@ -99,6 +99,7 @@ def test_teclear_por_la_api_no_pulsa_opcion_x_ni_un_caracter_antes():
     with puente_simulado() as (c, sim):
         assert config.leer_ajustes()["perfil"]["reservadas"] == ["alt+x"]  # de fábrica
         c.post("/api/control", json={"accion": "dar"}, headers=PERSONA)
+        c.get("/api/pantalla.png")  # mira antes de teclear (C-0533)
         r = c.post("/api/teclear", json={"texto": "SELECT 1 -- ≈ 2"})
         assert r.status_code == 422 and "alt+x" in r.json()["detail"]
         assert sim.pulsaciones == 0
@@ -287,6 +288,7 @@ def test_calibrar_un_mac_con_una_fuente_que_el_puente_no_tiene_de_punta_a_punta(
 
         def dar():
             c.post("/api/control", json={"accion": "dar"}, headers=PERSONA)
+            c.get("/api/pantalla.png")  # mira antes de teclear (C-0533)
 
         # Lo que pasó: con «Español - ISO», el HTML sale cambiado.
         dar()
@@ -429,6 +431,7 @@ def test_sin_hooks_si_probar_falla_a_mitad_el_control_vuelve_y_la_ronda_no_se_ap
             raise RuntimeError("se cortó el USB a mitad")
         monkeypatch.setattr(Motor, "teclear", corta)
         c.post("/api/control", json={"accion": "dar"}, headers=PERSONA)
+        c.get("/api/pantalla.png")  # mira antes de teclear (C-0533)
         r = c.post("/api/teclado/probar", json={"medida": b["id"]})
         assert r.status_code == 500 and "se cortó" in r.json()["detail"]
         assert c.get("/api/estado").json()["control"]["modo"] == "libre"

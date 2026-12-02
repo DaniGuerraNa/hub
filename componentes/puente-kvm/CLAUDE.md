@@ -34,6 +34,17 @@ por la interfaz gráfica. Las herramientas son las del servidor MCP
    **antes de teclear, la pantalla completa**. Para comprobar algo que tiene
    sitio conocido (una celda, un diálogo, la barra de estado), basta su zona:
    `ver_pantalla(x=…, y=…, ancho=…, alto=…)` cuesta una fracción.
+   **El puente lo exige:** `teclear` y los atajos que escriben, borran o
+   seleccionan (Cmd+A, Enter, Tab, Retroceso, Cmd+V…) se rechazan si desde el
+   último clic o atajo que puede mover el foco (Cmd+F, Esc, cambiar de pestaña,
+   que la persona toque el Mac, que te den el control) no has mirado. Tras
+   Cmd+F, mira la zona del buscador: si no se abrió, Cmd+A seleccionaría el
+   archivo entero y lo tecleado lo sustituiría (un editor que guarda solo lo
+   deja hecho; pasó el 1-dic). No lo piden: moverse (flechas, páginas, inicio
+   y fin, con ⇧ o ⌘, y ⌥←/→), Cmd+F, Cmd+G, Cmd+C, un solo Cmd+Z y Esc. Un
+   Enter o un Tab dentro de `teclear` cuenta como mover el foco. Justo tras un
+   clic, `ver_pantalla` espera el retraso del vídeo para no enseñarte la
+   pantalla de antes.
 3. **Nunca guardes ni ejecutes en el Mac.** Ni Cmd+S, ni F5, ni ejecutar un
    `ALTER`, ni pulsar «Ejecutar». Escribes en el editor; guardar es de la persona.
 4. **Lo que escribes de vuelta pasa por `proponer_cambio`** y lo aprueba la

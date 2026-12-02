@@ -38,7 +38,7 @@ from fastapi.templating import Jinja2Templates
 from PIL import Image, ImageDraw, ImageFont
 from starlette.background import BackgroundTask
 
-from . import (cambios, comprobar, config, conversaciones, hid, huellas, jiggler, lecturas, mediciones, movil,
+from . import (cambios, comprobar, config, conversaciones, foco, hid, huellas, jiggler, lecturas, mediciones, movil,
                navegar, ocr, pedidos, reinicio, repertorio, reunion, teclados, terminal, vigilancia)
 from .control import PERMISOS, TOPE_CARACTERES, TOPE_LINEAS, Bitacora, Control, Permiso, SinControl
 from .dispositivo import AparatoNoDisponible, Dispositivo
@@ -202,6 +202,11 @@ class Puente:
         # con sus cuentas, y cuándo acabó la última herramienta y llegó el último
         # mensaje (`time.monotonic()`), para el hueco entre herramientas.
         self.turnos: dict[str, dict] = {}
+        # Mirar antes de teclear (C-0533 del hub, `foco.py`): cuándo pidió Claude
+        # su última captura y qué pudo mover el foco después (hora y qué fue).
+        # Las dos en `time.monotonic()`.
+        self.mirado = 0.0
+        self.foco: tuple[float, str] = (0.0, "")
         self.fin_herramienta = 0.0
         self.ultimo_mensaje = 0.0
         self.version_claude_code: str | None = None
@@ -379,6 +384,25 @@ class Puente:
             f"({lineas} {'línea' if lineas == 1 else 'líneas'}, {caracteres} caracteres)"
             + (", sobre una lectura sin verificar" if c.sin_verificar else ""),
             quien="puente", cambio=c.id)
+
+    def mover_foco(self, que: str) -> None:
+        """Algo pudo cambiar dónde va lo tecleado: lo visto antes ya no vale."""
+        self.foco = (time.monotonic(), que)
+
+    def ultimo_foco(self) -> tuple[float, str]:
+        """Lo último que pudo mover el foco. Dar el control cuenta: la persona
+        venía de usar el Mac."""
+        t, que = self.foco
+        if self.control.desde_mono >= t:
+            return self.control.desde_mono, "te dieron el control"
+        return t, que
+
+    def falta_mirar(self) -> str | None:
+        """Si Claude tiene que mirar antes de teclear, el porqué; si no, None."""
+        if self.control.modo != "claude" or self.control.alcance == "navegar":
+            return None  # sin el control, o sólo navegando, el motor ya lo rechaza y dice por qué
+        t, que = self.ultimo_foco()
+        return foco.motivo(que) if self.mirado < t else None
 
     def devolver_al_acabar(self, motivo: str, por: str = "otro") -> None:
         """Como `devolver_control`, pero sin cortar la tarea en marcha (C-0488).
@@ -1006,10 +1030,21 @@ def crear_app(dispositivo: Dispositivo | None = None, hosts: set[str] | None = N
     async def api_pantalla_png(req: Request, region: str = "completa"):
         imagen_de_esta_web(req)
         p = puente(req)
+        # Sólo la pide Claude (su `ver_pantalla`): la web de la persona va por el
+        # directo. Es lo que cuenta como haber mirado (C-0533). El fotograma
+        # llega con el retraso del vídeo: justo tras un clic, enseñaría la
+        # pantalla de antes. Se espera lo que falte, y lo visto vale desde
+        # «ahora menos el retraso».
+        retraso = p.motor.retardo_video()
+        falta = p.ultimo_foco()[0] + retraso - time.monotonic()
+        if falta > 0:
+            await asyncio.sleep(min(falta, retraso))
+        visto = time.monotonic() - retraso
         try:
             img = await p.motor.captura()
         except Exception as e:
             raise fallo(e) from e
+        p.mirado = max(p.mirado, visto)
         if region == "editor":
             img = p.motor.recortar(img)
         buf = io.BytesIO()
@@ -1097,24 +1132,41 @@ def crear_app(dispositivo: Dispositivo | None = None, hosts: set[str] | None = N
     async def api_teclear(req: Request):
         de_claude(req)
         p, datos = puente(req), await cuerpo(req)
+        if falta := p.falta_mirar():
+            raise HTTPException(428, falta)
+        texto = str(datos.get("texto", ""))
         try:
             async with p.motor.ocupar("teclear"):
-                n = await p.motor.teclear(str(datos.get("texto", "")))
+                n = await p.motor.teclear(texto)
             return {"pulsaciones": n}
         except Exception as e:
             raise fallo(e) from e
+        finally:
+            # Un Enter cierra un diálogo y un Tab pasa a otro campo: lo siguiente
+            # iría a donde nadie ha mirado.
+            if "\n" in texto or "\t" in texto:
+                p.mover_foco("un Enter o un Tab dentro de lo tecleado")
 
     @app.post("/api/atajo")
     async def api_atajo(req: Request):
         de_claude(req)
         p, datos = puente(req), await cuerpo(req)
+        nombre = str(datos.get("atajo", ""))
         try:
             veces = max(1, min(int(datos.get("veces", 1)), 200))
+        except (TypeError, ValueError):
+            raise HTTPException(400, "veces tiene que ser un número") from None
+        if foco.pide_mirar(nombre, veces) and (falta := p.falta_mirar()):
+            raise HTTPException(428, falta)
+        try:
             async with p.motor.ocupar(f"atajo {datos.get('atajo')}"):
-                await p.motor.atajo(str(datos.get("atajo", "")), veces=veces)
+                await p.motor.atajo(nombre, veces=veces)
             return {"ok": True}
         except Exception as e:
             raise fallo(e) from e
+        finally:
+            if foco.mueve_el_foco(nombre):
+                p.mover_foco(f"el atajo {nombre}")
 
     @app.post("/api/ir_a_linea")
     async def api_ir_a_linea(req: Request):
@@ -1126,6 +1178,8 @@ def crear_app(dispositivo: Dispositivo | None = None, hosts: set[str] | None = N
             return {"ok": True}
         except Exception as e:
             raise fallo(e) from e
+        finally:
+            p.mover_foco("ir a una línea")
 
     # ── el teclado del Mac: medirlo (Claude) ────────────────────────────────
     # Activar una medida no está aquí: lo hace la persona en Ajustes
@@ -1141,6 +1195,8 @@ def crear_app(dispositivo: Dispositivo | None = None, hosts: set[str] | None = N
     async def api_teclado_sondear(req: Request):
         de_claude(req)
         p = puente(req)
+        if falta := p.falta_mirar():
+            raise HTTPException(428, falta)
         try:
             async with p.motor.ocupar("sondear el teclado"):
                 p.control.comprobar()  # antes de apuntar nada: sin control, no se teclea
@@ -1180,6 +1236,8 @@ def crear_app(dispositivo: Dispositivo | None = None, hosts: set[str] | None = N
     async def api_teclado_probar(req: Request):
         de_claude(req)
         p, datos = puente(req), await cuerpo(req)
+        if falta := p.falta_mirar():
+            raise HTTPException(428, falta)
         try:
             b = teclados.cargar(str(datos.get("medida", "")))
             texto, ronda = teclados.consulta(b, str(datos.get("motor") or "SQL Server"), p.motor.reservadas())
@@ -1234,6 +1292,8 @@ def crear_app(dispositivo: Dispositivo | None = None, hosts: set[str] | None = N
             return {"ok": True}
         except Exception as e:
             raise fallo(e) from e
+        finally:
+            p.mover_foco(f"el clic en ({datos.get('x')}, {datos.get('y')})")
 
     @app.post("/api/rueda")
     async def api_rueda(req: Request):
