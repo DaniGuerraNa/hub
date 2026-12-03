@@ -93,6 +93,11 @@
        sea dos pantallas por debajo del pliegue. Con `60vh` el taller entero
        cabe en pantalla y media. */
     .centro { flex:none; height:60vh; }
+    /* Con la nota oculta, ese 60vh dejaba debajo su sitio en blanco (C-0534):
+       la terminal baja hasta la barra de abajo. El alto lo mide
+       `estirarSinNota()` —lo que hay encima cambia con los avisos—, y sin JS
+       se queda el de siempre. */
+    .taller.sin-nota > .centro { height:var(--alto-sin-nota, 60vh); }
     /* La barra de la sesión en una línea: el selector, la marca, el
        micrófono y el «⋯» (C-0480). */
     .barra-term { padding:4px 8px; gap:4px; }
@@ -2073,6 +2078,7 @@ if (document.documentElement.dataset.barra === 'plegada') document.getElementByI
     preset = nombre;
     ponerRail();
     taller.classList.toggle('sin-nota', !p.nota);
+    estirarSinNota();
     guardado.set('preset', nombre);
     guardado.set('sinNota', !p.nota);
     document.querySelectorAll('[data-preset]').forEach(b =>
@@ -2116,8 +2122,37 @@ if (document.documentElement.dataset.barra === 'plegada') document.getElementByI
     oculta = taller.classList.toggle('sin-nota', oculta);
     guardado.set('sinNota', oculta);
     botonesNota.forEach(b => b.setAttribute('aria-pressed', String(!oculta)));
+    estirarSinNota();
     reajustar();
   }
+
+  /* En el teléfono la terminal mide 60vh para dejar la nota debajo; oculta
+   * la nota, ese sitio quedaba en blanco (C-0534). Aquí se mide cuánto hay
+   * desde lo alto de la terminal hasta el suelo —la barra de abajo de la
+   * interfaz nueva, o el hueco que la de siempre guarda al secretario— con la
+   * página arriba del todo, que es como se llega. Nunca menos que el 60vh de
+   * siempre: con muchos avisos encima, la página se desplaza como antes. */
+  function estirarSinNota() {
+    if (!window.matchMedia('(max-width: 720px)').matches || !taller.classList.contains('sin-nota')) {
+      taller.style.removeProperty('--alto-sin-nota');
+      return;
+    }
+    const centro = taller.querySelector('.centro');
+    let suelo = window.innerHeight;
+    const barra = document.querySelector('.rail-global');
+    if (barra) {
+      const c = getComputedStyle(barra), r = barra.getBoundingClientRect();
+      const abajo = (c.position === 'fixed' || c.position === 'sticky') && r.height > 0
+        && Math.abs(r.bottom - window.innerHeight) < 2;
+      if (abajo) suelo -= r.height;
+    }
+    const columna = document.querySelector('.principal-col');
+    if (columna) suelo -= parseFloat(getComputedStyle(columna).paddingBottom) || 0;
+    const arriba = centro.getBoundingClientRect().top + window.scrollY;
+    const alto = Math.max(Math.round(suelo - arriba), Math.round(window.innerHeight * 0.6));
+    taller.style.setProperty('--alto-sin-nota', alto + 'px');
+  }
+  window.addEventListener('resize', estirarSinNota);
   botonesNota.forEach(b => b.addEventListener('click', () => { cerrarMenus(); alternarNota(); }));
   document.getElementById('plegar-lado').addEventListener('click', () => alternarNota(true));
   document.getElementById('desplegar-lado').addEventListener('click', () => alternarNota(false));
@@ -2151,6 +2186,10 @@ if (document.documentElement.dataset.barra === 'plegada') document.getElementByI
 
   aplicarPreset(guardado.get('preset', 'comodo'), false);
   if (guardado.get('sinNota', false)) taller.classList.add('sin-nota');
+  // Y otra vez con todo cargado: las hojas y fuentes cambian lo que mide lo
+  // de encima de la terminal.
+  estirarSinNota();
+  window.addEventListener('load', estirarSinNota);
   botonesNota.forEach(b => b.setAttribute('aria-pressed', String(!taller.classList.contains('sin-nota'))));
   addEventListener('resize', reajustar);
 

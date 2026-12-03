@@ -1367,3 +1367,54 @@ def test_la_barra_de_la_sesion_cabe_en_una_linea(chromium, cual, ancho):
         pequenos = [c for c in m["controles"] if c["h"] < 44 or (c["que"] != "ir-a" and c["w"] < 44)]
         assert not pequenos, pequenos
     contexto.close()
+
+
+@pytest.mark.parametrize("nueva", [True, False], ids=["nueva", "de-siempre"])
+@_con_tmux
+def test_en_el_telefono_al_ocultar_la_nota_la_terminal_ocupa_su_hueco(chromium, nueva):
+    """C-0534: en el teléfono la terminal tenía un alto fijo (60vh) para dejar
+    sitio a la nota debajo; al ocultarla, ese sitio quedaba en blanco. Oculta
+    con su botón, la terminal baja hasta el suelo —la barra de abajo de la
+    interfaz nueva, o el hueco que la de siempre guarda al secretario— y gana
+    filas; al volver a enseñarla, las devuelve."""
+    if nueva and not interfaz.disponible():
+        pytest.skip("esta instalación no trae la interfaz nueva")
+    base, navegador = chromium
+    if nueva:
+        contexto = _con_la_nueva(navegador, base, 390)
+    else:
+        contexto = navegador.new_context(viewport={"width": 390, "height": 844}, is_mobile=True,
+                                         has_touch=True, locale="es-ES")
+    pagina = contexto.new_page()
+    pagina.goto(base + "/trabajo", wait_until="load")
+    pagina.wait_for_selector("#marco .xterm-screen")
+    pagina.wait_for_timeout(500)
+    filas = "() => document.querySelectorAll('#marco .xterm-rows > div').length"
+    medir = """() => {
+      const r = (s) => document.querySelector(s).getBoundingClientRect();
+      const barra = document.querySelector('.rail-global'), c = getComputedStyle(barra), b = barra.getBoundingClientRect();
+      const abajo = (c.position === 'fixed' || c.position === 'sticky') && b.height > 0 && Math.abs(b.bottom - innerHeight) < 2;
+      const hueco = parseFloat(getComputedStyle(document.querySelector('.principal-col')).paddingBottom) || 0;
+      const suelo = (abajo ? b.top : innerHeight) - hueco, centro = r('.centro');
+      // Nunca menos que el 60vh de siempre: con mucho encima, la página se desplaza.
+      return { suelo: Math.max(suelo, centro.top + innerHeight * 0.6), centro: centro.bottom, alto: innerHeight };
+    }"""
+    alternar = "() => [...document.querySelectorAll('[data-alternar-nota]')].find(b => b.offsetParent).click()"
+    # Los avisos del arnés («falta terminar de actualizar», «el snapshotter no
+    # ha latido») no están en un hub sano y se comen el hueco que se mide.
+    pagina.evaluate("document.querySelectorAll('.aviso-accion').forEach(e => e.remove())")
+    pagina.wait_for_timeout(300)
+    con_nota = pagina.evaluate(filas)
+    pagina.evaluate(alternar)
+    pagina.wait_for_timeout(600)
+    m, sin_nota = pagina.evaluate(medir), pagina.evaluate(filas)
+    print(f"\n[C-0534] {'nueva' if nueva else 'de siempre'}: {con_nota} filas con nota, {sin_nota} sin ella; {m}")
+    assert m["centro"] == pytest.approx(m["suelo"], abs=2), m
+    assert sin_nota >= con_nota + 3, (con_nota, sin_nota)
+
+    pagina.evaluate(alternar)
+    pagina.wait_for_timeout(600)
+    assert pagina.evaluate(filas) == con_nota
+    alto = pagina.evaluate("document.querySelector('.centro').getBoundingClientRect().height")
+    assert alto == pytest.approx(m["alto"] * 0.6, abs=1), alto   # el 60vh de siempre, con la nota debajo
+    contexto.close()

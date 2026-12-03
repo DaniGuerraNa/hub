@@ -13,6 +13,16 @@ bash scripts/actualizar.sh
 Al terminar te enseña esta misma lista, sólo con las versiones que acabas de
 cruzar.
 
+## 0.21.5 — 2026-12-03
+
+### Nuevo
+
+- **La portada del repositorio, al día.** El README trae un recorrido animado, un vídeo de 2 minutos, capturas, un diagrama de cómo está hecho y la lista de pantallas completa (faltaban el secretario, el tablero, los talleres, el puente, el estudio y el banco de dictado). Sus imágenes viven en `docs/`.
+
+### Qué cambia en lo que ya usabas
+
+- **Trabajo, en el teléfono: al ocultar la nota, la terminal ocupa su sitio.** Antes la terminal se quedaba con el mismo alto y debajo quedaba un hueco en blanco; ahora baja hasta la barra de abajo y gana filas. Al volver a enseñar la nota, recupera su tamaño.
+
 ## 0.21.4 — 2026-12-01
 
 ### Qué tienes que hacer
