@@ -48,6 +48,17 @@ def test_dictar_da_el_texto_por_stdout_y_las_medidas_sin_texto_por_stderr(tmp_pa
     assert not [x for x in (tmp_path / "voz").iterdir() if x.suffix == ".ogg"]
 
 
+def test_un_programa_aparte_dicta_con_su_origen_y_el_estudio_sigue_igual(tmp_path, nota):
+    """Un programa personal de esta máquina (C-0538) entra por la misma orden;
+    su dictado no puede quedar en el registro como del estudio (regla 13)."""
+    r = _orden(tmp_path, "dictar", nota, "--origen", "aparte", transcriptor="print('hola')")
+    assert r.returncode == 0 and "origen=aparte" in r.stderr and "origen=estudio" not in r.stderr
+    r = _orden(tmp_path, "dictar", nota, transcriptor="print('hola')")
+    assert "origen=estudio" in r.stderr
+    r = _orden(tmp_path, "dictar", nota, "--origen", "secretario", transcriptor="print('hola')")
+    assert r.returncode != 0
+
+
 def test_cada_forma_de_no_tener_texto_sale_con_su_codigo(tmp_path, nota):
     vacio = tmp_path / "vacio.webm"
     vacio.write_bytes(b"")

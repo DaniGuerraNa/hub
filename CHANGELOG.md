@@ -13,6 +13,16 @@ bash scripts/actualizar.sh
 Al terminar te enseña esta misma lista, sólo con las versiones que acabas de
 cruzar.
 
+## 0.21.6 — 2026-12-04
+
+### Qué tienes que hacer
+
+- Si usas el estudio: tras actualizar el hub, abre la pantalla Estudio y, en «Hay una versión nueva del estudio», pulsa «Preparar con Claude» para pasar a la 0.16.
+
+### Qué cambia en lo que ya usabas
+
+- **Estudio 0.16: una instrucción larga ya no se corta a los 30 minutos.** Mientras Claude siga dando señales, el turno sigue; sólo se corta si lleva 20 minutos sin ninguna (parece atascado) o pasa de 8 horas, y el aviso dice cuál de las dos fue. La pantalla Estudio te ofrecerá la actualización.
+
 ## 0.21.5 — 2026-12-03
 
 ### Nuevo

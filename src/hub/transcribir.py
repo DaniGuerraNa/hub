@@ -1245,7 +1245,9 @@ def _dictar_guardado(ruta: Path, idioma: str, medidas: dict | None, usar_glosari
 
 
 #: Quién pidió el dictado: lo manda el cliente y se valida contra esta lista.
-ORIGENES = ("secretario", "terminal", "tablero", "estudio")
+#: `aparte` es un programa personal de esta máquina que dicta por la orden de
+#: abajo, como el estudio (C-0538).
+ORIGENES = ("secretario", "terminal", "tablero", "estudio", "aparte")
 
 
 def origen_valido(origen: str | None) -> str:
@@ -1298,7 +1300,7 @@ def podar_dictados(ahora: float | None = None) -> int:
     return borrados
 
 
-# ── la orden, para el estudio (C-0525, decisión 488) ──────────────────────
+# ── la orden, para el estudio y los programas aparte (C-0525, decisión 488; C-0538) ──
 #
 # El estudio es un kit aparte, en otro puerto: no entra por `/api/voz` (su
 # origen no se admite nunca, 162) ni lleva su propio Whisper. Lanza esto con
@@ -1324,6 +1326,9 @@ def main(argv: list[str] | None = None) -> int:
     d.add_argument("--adjunto", action="store_true",
                    help="un audio que alguien mandó: sin el glosario y sin copia en voz/ si falla")
     d.add_argument("--idioma", choices=IDIOMAS, default="es")
+    # Quién dicta, para el registro: el estudio por omisión (así su kit sigue
+    # igual) o un programa aparte de esta máquina (C-0538).
+    d.add_argument("--origen", choices=("estudio", "aparte"), default="estudio")
     sub.add_parser("estado", help="el modelo elegido, el descargado y el cargado, en JSON")
     sub.add_parser("calentar", help="cargar el Whisper antes de la frase")
     args = ap.parse_args(argv)
@@ -1339,7 +1344,7 @@ def main(argv: list[str] | None = None) -> int:
     except OSError:
         print("No encuentro el audio.", file=sys.stderr)
         return SALIDA_AUDIO_INVALIDO
-    medidas: dict = {"origen": "estudio"}
+    medidas: dict = {"origen": args.origen}
     t0 = time.perf_counter()
     try:
         texto = dictado(datos, args.ruta.name, args.idioma, medidas,
