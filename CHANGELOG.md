@@ -13,6 +13,20 @@ bash scripts/actualizar.sh
 Al terminar te enseña esta misma lista, sólo con las versiones que acabas de
 cruzar.
 
+## 0.23.0 — 2026-12-08
+
+### Qué tienes que hacer
+
+- Si usas el laboratorio de arquitecturas con el hub en un servidor (o en otra PC) y quieres abrirlo desde la tuya: en su pantalla, pon el laboratorio al día a la 0.2 con «Preparar con Claude» de «Hay una versión nueva»; después, una vez, «Abrirlo desde otro aparato» → «Preparar con Claude». Desde tu PC, los dos piden la terminal remota abierta (pantalla Acceso).
+
+### Nuevo
+
+- **El laboratorio de arquitecturas se abre desde otro aparato.** Con el hub en un servidor, desde tu PC por la red privada: «Abrir el laboratorio» lleva a su segundo puerto, que se publica una vez en tu red privada con «Preparar con Claude» (siempre pidiéndote permiso a cada paso) y por el que sólo entra un aparato dado de alta en el hub. El puerto de esa máquina sigue sin publicarse. Hace falta el laboratorio 0.2.
+
+### Qué cambia en lo que ya usabas
+
+- **«Preparar con Claude» del estudio y del laboratorio también desde otro aparato**, si tienes la terminal remota abierta: la ventana se abre en la máquina del hub y la lanzas tú con Enter desde la terminal web. Con la terminal cerrada, la pantalla te dice por qué no sale y dónde abrirla. Abrir el estudio desde otro aparato sigue sin poderse.
+
 ## 0.22.0 — 2026-12-08
 
 ### Qué tienes que hacer

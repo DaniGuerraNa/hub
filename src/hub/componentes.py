@@ -41,7 +41,7 @@ ALIAS = {"navegante": "navegador-lab", "puente": "puente-kvm"}
 # La pantalla de cada uno: a donde se vuelve si prepararlo falla.
 PANTALLA = {"navegador-lab": "/navegante", "reuniones": "/reuniones", "puente-kvm": "/puente",
             "puente-kvm-movil": "/puente", "estudio": "/estudio", "arquitecturas": "/arquitecturas",
-            "actualizacion": "/actualizaciones"}
+            "arquitecturas-fuera": "/arquitecturas", "actualizacion": "/actualizaciones"}
 
 # 🔴 Los componentes viven DENTRO del clon, y `actualizar.sh` se niega a
 # avanzar con cambios sin commit (paso 1). Por eso se preparan con
@@ -189,7 +189,12 @@ class KitConServicio:
     `privado`: su repositorio no es público y no está en el `kits.yml` del
     hub; la sesión pide la dirección y lo declara (`kits.declarar_propio`).
     `salud_dice`: lo que su `/api/salud` tiene que decir además de la
-    versión, para saber que es él."""
+    versión, para saber que es él.
+    `publicable`: su web se puede abrir desde otro aparato por un segundo
+    puerto con su propia puerta de aparato, y «Preparar con Claude» lo publica
+    en la red privada (`<nombre>-fuera`, en `DE_RED`; decisión 493). Por kit y
+    no para todos: el estudio crea y corre apps con Claude, y publicarlo es
+    otra decisión."""
 
     kit: str
     opcional: str
@@ -199,6 +204,7 @@ class KitConServicio:
     salud_dice: str
     puerto_implicito: bool = False
     privado: bool = False
+    publicable: bool = False
 
 
 KITS_CON_SERVICIO: dict[str, KitConServicio] = {
@@ -207,8 +213,23 @@ KITS_CON_SERVICIO: dict[str, KitConServicio] = {
     "arquitecturas": KitConServicio(kit="lab-arquitecturas", opcional="arquitecturas",
                                     unidad="lab-arquitecturas", pantalla="Laboratorio de arquitecturas",
                                     modulo="arquitecturas", salud_dice='"programa": "lab-arquitecturas"',
-                                    privado=True),
+                                    privado=True, publicable=True),
 }
+
+#: Lo que se añade al nombre de un kit `publicable` para su encargo de
+#: publicarlo en la red privada (`arquitecturas-fuera`).
+FUERA = "-fuera"
+
+
+def _de_kit(nombre: str) -> tuple[str, KitConServicio, bool] | None:
+    """El kit con servicio de ese encargo —el suyo o el de publicarlo— y si es
+    el de publicarlo; None si no es de un kit."""
+    publicar = nombre.endswith(FUERA)
+    clave = nombre[: -len(FUERA)] if publicar else nombre
+    k = KITS_CON_SERVICIO.get(clave)
+    if k is None or (publicar and not k.publicable):
+        return None
+    return clave, k, publicar
 
 
 def _modulo(nombre: str):
@@ -391,8 +412,36 @@ PASO_PRIVADO = (
     "este hub, y sigue. "
 )
 
-for _nombre in KITS_CON_SERVICIO:
+# 🔴 Publicar en la red privada SÓLO el segundo puerto de un kit `publicable`
+# (decisión 493), el que pregunta al hub por el aparato; nunca el de casa, que
+# no pregunta nada. El puerto lo dice su propia salud: el hub no lo escribe
+# aquí. Lo ejecuta la sesión con la persona delante y pidiendo permiso a cada
+# orden (`DE_RED`), como el del puente (472) y el de Acceso (465): `hub-web`
+# nunca ejecuta `tailscale serve`. Encargo aparte del de instalar, para que
+# aquél pueda seguir «Sin pedir permiso» y éste siempre pregunte (480).
+ENCARGO_FUERA = (
+    "Prepara {pantalla} del hub (el kit {kit}) para abrirlo desde otro aparato, por la red privada "
+    "de Tailscale. No cambies nada de esta carpeta. Desde WSL, Tailscale es el de Windows "
+    "(tailscale.exe); si no, tailscale. 1) Pregunta a http://127.0.0.1:{puerto}/api/salud, con curl "
+    "o con python3: tiene que decir {salud_dice}, y su \"fuera\" trae el puerto para otros aparatos "
+    "(\"fuera\": {{\"puerto\": N}}). Si no contesta, dime que vuelva a la pantalla {pantalla} y lo "
+    "instale y arranque antes con «Preparar con Claude»; si contesta sin \"fuera\", esa versión no "
+    "se abre desde fuera: dime que lo actualice desde esa pantalla, y para. 2) Publica SÓLO ese "
+    "puerto N, con tailscale serve --bg --https=N http://127.0.0.1:N, y compruébalo con tailscale "
+    "serve status. Si pide activar serve o https en la consola de Tailscale, dame el enlace y espera "
+    "a que lo haga yo. Si dice que hace falta ser administrador, dame la orden exacta para que la "
+    "corra yo y espera: no uses sudo. 3) Comprueba que el hub ya está publicado en la red privada "
+    "(tailscale serve status lo dice); si no, dime que antes vaya a la pantalla Acceso del hub y siga "
+    "«Preparar con Claude» de allí. 🔴 Nunca publiques el puerto {puerto}: es el de esta máquina y no "
+    "pregunta por el aparato. Nunca tailscale funnel, nunca escuchar en 0.0.0.0, abrir puertos ni "
+    "tocar el cortafuegos. Al terminar dime que, desde el otro aparato, vuelva a la pantalla "
+    "{pantalla} del hub y lo abra desde allí: sólo entra un aparato dado de alta en el hub."
+)
+
+for _nombre, _kit in KITS_CON_SERVICIO.items():
     ENCARGOS[_nombre] = ENCARGO_KIT
+    if _kit.publicable:
+        ENCARGOS[_nombre + FUERA] = ENCARGO_FUERA
 
 
 ENCARGOS["actualizacion"] = (
@@ -416,11 +465,12 @@ ENCARGOS["actualizacion"] = (
 def _encargo(nombre: str) -> str:
     """El encargo de `ENCARGOS`; el de un kit con servicio, con su puerto
     puesto: el que busca el hub, para que lo instalado sea lo que la pantalla
-    va a mirar."""
-    k = KITS_CON_SERVICIO.get(nombre)
-    if k is None:
+    va a mirar. El de publicarlo, también: es el que no se publica."""
+    de_kit = _de_kit(nombre)
+    if de_kit is None:
         return ENCARGOS[nombre]
-    m = _modulo(nombre)
+    clave, k, _ = de_kit
+    m = _modulo(clave)
     n = m.puerto()
     opcion = "" if k.puerto_implicito and n == m.PUERTO_POR_OMISION else f" --puerto {n}"
     privado = PASO_PRIVADO.format(kit=k.kit) if k.privado else ""
@@ -433,17 +483,25 @@ def _encargo(nombre: str) -> str:
 
 def _donde_se_prepara(nombre: str) -> Path:
     """La carpeta de la ventana: la del componente; la de un kit con servicio,
-    el clon del hub, porque su kit puede no estar aún en disco."""
+    el clon del hub, porque su kit puede no estar aún en disco. La de
+    publicarlo, la del kit: publicar lo instalado exige tenerlo (493)."""
     if nombre == "actualizacion":
         return config.RAIZ_REPO
-    k = KITS_CON_SERVICIO.get(nombre)
-    if k is not None:
+    de_kit = _de_kit(nombre)
+    if de_kit is not None:
+        clave, k, publicar = de_kit
         from . import opcionales
         if not opcionales.encendida(k.opcional):
             # Apagado, el hub se ve como si no existiera (438, 461).
             raise ValueError(f"{k.pantalla} está apagado en esta instalación: se enciende en "
                              "Ajustes → Guía, en «Herramientas opcionales»")
-        if not se_puede_preparar(nombre):
+        if publicar:
+            ruta = _modulo(clave).kit()
+            if ruta is None:
+                raise ValueError(f"el kit «{k.kit}» no está instalado: antes, «Preparar con Claude» "
+                                 "lo instala y lo arranca")
+            return ruta
+        if not se_puede_preparar(clave):
             # Sin kit y sin catálogo el encargo fallaría en su primera orden.
             raise ValueError(f"el kit «{k.kit}» no está instalado ni en el catálogo de kits de este "
                              "hub, así que no hay de dónde traerlo")
@@ -455,7 +513,8 @@ def _donde_se_prepara(nombre: str) -> Path:
 
 #: Los encargos que cambian lo que la máquina deja ver a la red: ahí la
 #: ventana siempre pide permiso (`permisos_ventana.posible`, decisión 480).
-DE_RED = frozenset({"puente-kvm-movil"})
+DE_RED = frozenset({"puente-kvm-movil",
+                    *(n + FUERA for n, k in KITS_CON_SERVICIO.items() if k.publicable)})
 
 
 def permisos(nombre: str) -> tuple[bool, str]:
@@ -485,8 +544,8 @@ def preparar(nombre: str, modo: str = "manual") -> dict:
     nombre = ALIAS.get(nombre, nombre)
     if nombre not in ENCARGOS:
         raise ValueError(f"no hay ningún componente «{nombre}»: son navegante, reuniones, puente "
-                         "(y su puerto del teléfono, puente-kvm-movil), estudio, arquitecturas y "
-                         "actualizacion")
+                         "(y su puerto del teléfono, puente-kvm-movil), estudio, arquitecturas "
+                         "(y publicarlo en la red privada, arquitecturas-fuera) y actualizacion")
     destino = _donde_se_prepara(nombre)
     if not destino.is_dir():
         raise ValueError(f"no está en {destino}")

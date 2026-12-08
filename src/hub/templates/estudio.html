@@ -74,11 +74,13 @@
      se compara con el catálogo, y lo pone al día la sesión de Claude. #}
   <section class="tarjeta prep" id="actualizar" aria-labelledby="estudio-actualizar">
     <h2 id="estudio-actualizar">Hay una versión nueva del estudio</h2>
-    {% if e.local %}
+    {% if e.preparar_aqui %}
     {{ prep.cabeza('Corre la ' ~ e.actualizar.corre ~ ' y hay publicada la ' ~ e.actualizar.publicada ~ ', con arreglos. «Preparar con Claude» abre una ventana con Claude y el encargo escrito: trae la versión nueva, la instala y reinicia el estudio, pidiéndote permiso para cada paso o sin pedirlo, como elijas abajo. Lo lanzas tú con Enter.',
                    'estudio', 'Ayúdame a actualizar el estudio a su versión nueva.', rail.hay_asistente) }}
     {% else %}
-    <p class="tenue">Corre la {{ e.actualizar.corre }} y hay publicada la {{ e.actualizar.publicada }}. Se actualiza en la PC donde corre: allí, esta pantalla tiene «Preparar con Claude».</p>
+    <p class="tenue">Corre la {{ e.actualizar.corre }} y hay publicada la {{ e.actualizar.publicada }}. Se actualiza
+      con «Preparar con Claude», que abre una ventana con Claude en la máquina del hub: desde este aparato hace
+      falta la terminal remota abierta, en <a href="/acceso">Acceso</a>.</p>
     {% endif %}
   </section>
   {% endif %}
@@ -112,22 +114,25 @@
 
   {% else %}
   {# Sin un comando para la persona (C-0503): lo que falta lo hace la sesión
-     de «Preparar con Claude», que se abre sólo desde la PC donde corre. #}
+     de «Preparar con Claude», que se ofrece donde hay una terminal a mano: en
+     la PC donde corre, o desde fuera con la terminal remota abierta (493). #}
   {% set sig = prep.siguiente_de(e.pasos) | trim %}
   <section class="tarjeta prep" id="instalar" aria-labelledby="estudio-instalar">
     <h2 id="estudio-instalar">Instalarlo y arrancarlo</h2>
-    {% if e.local and e.se_puede_preparar %}
+    {% if e.preparar_aqui and e.se_puede_preparar %}
     {{ prep.cabeza('Un programa aparte, del kit «estudio». «Preparar con Claude» abre una ventana con Claude y el encargo escrito: trae el kit, lo instala, lo arranca y comprueba que contesta, pidiéndote permiso para cada paso o sin pedirlo, como elijas abajo. Lo lanzas tú con Enter.',
                    'estudio', 'Ayúdame a instalar y arrancar el estudio: qué me falta y cómo lo consigo.',
                    rail.hay_asistente) }}
-    {% elif e.local %}
+    {% elif e.preparar_aqui %}
     {{ prep.cabeza('Un programa aparte, del kit «estudio». Su kit no está en esta máquina ni en el catálogo de kits de este hub, así que no hay de dónde traerlo.',
                    'estudio', 'Ayúdame a instalar y arrancar el estudio: qué me falta y cómo lo consigo.',
                    rail.hay_asistente, false) }}
     {% elif e.se_puede_preparar %}
-    <p class="tenue">Se instala y se arranca en la PC donde corre: allí, esta pantalla tiene «Preparar con Claude».</p>
+    <p class="tenue">Se instala y se arranca con «Preparar con Claude», que abre una ventana con Claude en la
+      máquina del hub: desde este aparato hace falta la terminal remota abierta, en <a href="/acceso">Acceso</a>.
+      Se cierra sola al reiniciar el hub.</p>
     {% else %}
-    <p class="tenue">Se instala y se arranca en la PC donde corre.</p>
+    <p class="tenue">Se instala y se arranca en la máquina del hub.</p>
     {% endif %}
     <ol class="prep-pasos">
       {% for paso in e.pasos %}{{ prep.paso(paso, loop.index, paso.id == sig) }}{% endfor %}

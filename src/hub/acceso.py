@@ -503,6 +503,20 @@ def nombre_de_host(host: str | None) -> str:
     return partes_de_host(host)[0]
 
 
+def nombre_de_fuera(host: str | None) -> str | None:
+    """El nombre de fuera por el que se entró —sin puerto, de `acceso.yml` y
+    nunca uno de casa—, o None (decisiones 472 y 493).
+
+    Con él se arman los enlaces a los programas aparte publicados en la red
+    privada («Ver el Mac», «Abrir el laboratorio») y contesta
+    `GET /api/acceso/aparato`. Quien lo usa para un enlace exige además que no
+    se entrara desde casa: el nombre se puede falsear, la conexión no."""
+    nombre = nombre_de_host(host)
+    if not nombre or nombre in HOSTS_LOCALES or nombre not in hosts(tolerante=True):
+        return None
+    return nombre
+
+
 def es_host_local(host: str | None) -> bool:
     """¿El nombre por el que se ha entrado es uno de casa?
 
@@ -802,6 +816,17 @@ _cerrojo = threading.Lock()
 
 def terminal_remota() -> bool:
     return _terminal_remota
+
+
+def terminal_a_mano(de_casa: bool) -> bool:
+    """Si quien pide puede llegar a una terminal del hub: de casa, o de fuera
+    con la terminal remota abierta (decisiones 163, 489 y 493).
+
+    Es la condición de lo que equivale a tener una shell —el gestor de
+    archivos, «Preparar con Claude» de los kits con servicio—: a quien ya la
+    tiene no se le da un poder nuevo. El aparato dado de alta lo exige antes la
+    puerta de `web`; esto no lo repite."""
+    return de_casa or terminal_remota()
 
 
 def abrir_terminal_remota(abierta: bool) -> bool:

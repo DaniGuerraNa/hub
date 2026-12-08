@@ -1056,9 +1056,7 @@ def api_acceso_aparato(request: Request):
     navegador). Desde fuera serviría para probar testigos."""
     if not _es_de_casa(request.headers.get("host"), _ip(request)) or request.headers.get("origin"):
         return JSONResponse({"detail": "esto sólo se pregunta desde esta máquina"}, status_code=403)
-    host = request.headers.get("x-hub-host") or ""
-    nombre = acceso.nombre_de_host(host)
-    de_fuera = bool(nombre) and nombre not in acceso.HOSTS_LOCALES and nombre in acceso.hosts(tolerante=True)
+    de_fuera = acceso.nombre_de_fuera(request.headers.get("x-hub-host")) is not None
     dispositivo = acceso.reconocer(request.headers.get("x-hub-dispositivo")) if de_fuera else None
     if dispositivo:
         acceso.marcar_uso(str(dispositivo.get("id")))
@@ -2234,15 +2232,9 @@ def puente_vista(request: Request):
     `Host` no cuenta como de casa. Detrás de `tailscale serve` la conexión es
     de loopback pero el nombre es el de fuera, y ahí la web del puente no
     llega: escucha sólo en 127.0.0.1 y no pasa por la puerta de /acceso."""
-    anfitrion = request.headers.get("host")
-    local = bool(anfitrion) and _es_de_casa(anfitrion, _ip(request))
-    # El nombre de fuera por el que se entró, si es uno de acceso.yml: con él se
-    # arma «Ver el Mac» del teléfono (472). Nunca uno de casa ni uno que no esté.
-    nombre = acceso.nombre_de_host(anfitrion)
-    de_fuera = nombre if (not local and nombre and nombre not in acceso.HOSTS_LOCALES
-                          and nombre in acceso.hosts(tolerante=True)) else None
-    return _vista(request, "puente.html", {"p": api.puente(local, de_fuera), "titulo": "Puente KVM",
-                                           "seccion": "puente"})
+    local = _desde_casa(request)
+    return _vista(request, "puente.html", {"p": api.puente(local, _nombre_de_fuera(request, local)),
+                                           "titulo": "Puente KVM", "seccion": "puente"})
 
 
 @app.post("/puente/avisos")
@@ -2269,7 +2261,8 @@ async def puente_avisos(request: Request):
 def estudio_vista(request: Request):
     """El estudio, si está encendido: si contesta, sus proyectos y cómo se
     abre (decisión 461). Abrirlo, con el mismo criterio que /puente: sólo
-    desde la PC donde corre."""
+    desde la PC donde corre. «Preparar con Claude», también desde fuera con la
+    terminal remota abierta (493)."""
     return _vista(request, "estudio.html", {"e": api.estudio(_desde_casa(request)),
                                             "titulo": "Estudio", "seccion": "estudio"})
 
@@ -2277,16 +2270,28 @@ def estudio_vista(request: Request):
 @app.get("/arquitecturas")
 def arquitecturas_vista(request: Request):
     """El laboratorio de arquitecturas, si está encendido: si contesta y cómo
-    se abre (decisión 492). Abrirlo, como el estudio: sólo desde la PC donde
-    corre."""
-    return _vista(request, "arquitecturas.html", {"a": api.arquitecturas(_desde_casa(request)),
-                                                  "titulo": "Laboratorio de arquitecturas",
-                                                  "seccion": "arquitecturas"})
+    se abre (decisión 492). Desde la PC donde corre, por su dirección de casa;
+    desde fuera, por su puerto publicado en la red privada y con el nombre por
+    el que se entró aquí (493)."""
+    local = _desde_casa(request)
+    return _vista(request, "arquitecturas.html",
+                  {"a": api.arquitecturas(local, _nombre_de_fuera(request, local)),
+                   "titulo": "Laboratorio de arquitecturas", "seccion": "arquitecturas"})
 
 
 def _desde_casa(request: Request) -> bool:
+    """El nombre de casa **y** la conexión desde esta máquina, y sin `Host` no
+    cuenta: detrás de `tailscale serve` la conexión es de loopback pero el
+    nombre es el de fuera (el criterio de la terminal)."""
     anfitrion = request.headers.get("host")
     return bool(anfitrion) and _es_de_casa(anfitrion, _ip(request))
+
+
+def _nombre_de_fuera(request: Request, local: bool) -> str | None:
+    """El nombre de fuera de `acceso.yml` por el que se entró, para armar el
+    enlace a un programa aparte publicado en la red privada (472, 493). Nunca
+    entrando desde casa."""
+    return None if local else acceso.nombre_de_fuera(request.headers.get("host"))
 
 
 @app.post("/opcionales")

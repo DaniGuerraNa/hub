@@ -3319,7 +3319,10 @@ def estudio(local: bool) -> dict[str, Any]:
 
     Las direcciones —la del estudio y la de cada proyecto— sólo van si
     `local`: su web no pasa por la puerta de /acceso (regla dura 8), y desde
-    otro aparato no se ofrece abrirla. Sin contestar van además sus pasos
+    otro aparato no se ofrece abrirla. «Preparar con Claude» sí sale desde
+    otro aparato con la terminal remota abierta (`preparar_aqui`, 493): la
+    ventana nace en esta máquina y se lanza con Enter por la terminal web, que
+    ya exige aparato e interruptor. Sin contestar van además sus pasos
     (`componentes.pasos_estudio`), que preguntan a systemd si lo hay: hasta 5 s
     más si no contesta."""
     from . import estudio as _e
@@ -3327,7 +3330,8 @@ def estudio(local: bool) -> dict[str, Any]:
         return {"encendida": False}
     estado = _e.estado()
     datos: dict[str, Any] = {"encendida": True, "local": local, "estado": estado,
-                             "proyectos": [dict(p) for p in estado["proyectos"] or []]}
+                             "proyectos": [dict(p) for p in estado["proyectos"] or []],
+                             **_preparar_aqui(local)}
     if local:
         datos.update(direccion=_e.direccion(), puerto=_e.puerto(), variable_puerto=_e.VARIABLE_PUERTO)
         for p in datos["proyectos"]:
@@ -3340,7 +3344,7 @@ def estudio(local: bool) -> dict[str, Any]:
     if not estado["vivo"]:
         # Lo que falta, en pasos y sin un comando para la persona: lo hace la
         # sesión de «Preparar con Claude» (C-0503). Sin rutas, así que sirve
-        # también desde fuera; el botón sólo se ofrece desde la PC donde corre.
+        # también desde fuera; el botón, donde hay terminal a mano (493).
         from . import componentes as _c
         pasos = _c.pasos_estudio(estado)
         datos.update(pasos=pasos, listo=_c.listo(pasos), se_puede_preparar=_c.se_puede_preparar("estudio"))
@@ -3350,7 +3354,15 @@ def estudio(local: bool) -> dict[str, Any]:
 # ─────────────────────── el laboratorio de arquitecturas ───────────────────────
 
 
-def arquitecturas(local: bool) -> dict[str, Any]:
+def _preparar_aqui(local: bool) -> dict[str, bool]:
+    """Si en esta petición sale «Preparar con Claude» de un kit con servicio
+    (decisión 493): con una terminal a mano (`acceso.terminal_a_mano`). Sin
+    ella, la plantilla dice por qué no sale en vez de esconderlo."""
+    from . import acceso as _acceso
+    return {"preparar_aqui": _acceso.terminal_a_mano(local)}
+
+
+def arquitecturas(local: bool, nombre_de_fuera: str | None = None) -> dict[str, Any]:
     """Lo que pinta /arquitecturas (decisión 492): si está encendido, si
     contesta, con qué versión y si su profesor tiene `claude`, y cómo se abre
     o se instala.
@@ -3359,17 +3371,29 @@ def arquitecturas(local: bool) -> dict[str, Any]:
     (`arquitecturas.estado`, un GET a loopback con 0,8 s de plazo): ni el raíl
     ni el muestreo lo hacen. Apagado no se le pregunta nada. Contestando, si
     hay versión nueva se mira con `git ls-remote` como mucho cada hora
-    (`kits.ultima_etiqueta`). La dirección sólo va si `local` (regla dura 8).
-    Sin contestar van sus pasos, que preguntan a systemd si lo hay."""
+    (`kits.ultima_etiqueta`). La dirección de casa sólo va si `local` (regla
+    dura 8). Desde otro aparato, `abrir_fuera` (493): su segundo puerto, el
+    que dice su salud, por el mismo nombre de fuera por el que se entró aquí
+    (`nombre_de_fuera`, que valida quien llama), armado como «Ver el Mac»
+    (472). Que ese puerto esté publicado no lo sabe el hub —`hub-web` no
+    ejecuta `tailscale`—: por eso al lado va cómo publicarlo
+    (`se_puede_publicar`). Sin contestar van sus pasos, que preguntan a
+    systemd si lo hay."""
     from . import arquitecturas as _a
     from . import componentes as _c
     if not _opcionales.encendida("arquitecturas"):
         return {"encendida": False}
     estado = _a.estado()
     datos: dict[str, Any] = {"encendida": True, "local": local, "estado": estado,
-                             "profesor": _a.PROFESOR.get(estado.get("profesor") or "")}
+                             "profesor": _a.PROFESOR.get(estado.get("profesor") or ""),
+                             **_preparar_aqui(local)}
     if local:
         datos["direccion"] = _a.direccion()
+    fuera = estado.get("fuera")
+    if not local and nombre_de_fuera and fuera:
+        datos["abrir_fuera"] = f"https://{nombre_de_fuera}:{fuera}/"
+    # Publicarlo pide el kit en disco: la ventana se abre en su carpeta.
+    datos["se_puede_publicar"] = bool(estado["vivo"] and fuera and _a.kit() is not None)
     if estado["vivo"]:
         nueva = _a.version_nueva(estado.get("version"))
         if nueva:

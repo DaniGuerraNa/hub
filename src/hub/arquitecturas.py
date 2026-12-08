@@ -13,13 +13,17 @@ el enlace para abrirlo en una pestaña aparte.
 - **Un POST al laboratorio.** Las misiones y el profesor son de la persona,
   en su pantalla: el hub no tiene botón para nada de eso.
 - **Hacer de proxy** de su web ni embeberla: la puerta de `/acceso` no la
-  cubre (regla dura 8), y dentro lanza `claude`. Se abre en la PC donde corre
-  y en ningún otro sitio. La dirección es literal.
+  cubre (regla dura 8), y dentro lanza `claude`. En la PC donde corre se abre
+  por su dirección de casa, literal. Desde otro aparato, por su segundo puerto
+  (el que dice su salud en `fuera`), publicado en la red privada por la
+  persona con «Preparar con Claude» y con su propia puerta, que pregunta al
+  hub si el aparato está dado de alta (decisión 493). El hub sólo arma el
+  enlace: ni lo publica ni lo atraviesa.
 - **Llamar al profesor.** Es del kit (`claude -p` con la cuenta de quien lo
   usa); el hub sólo dice si lo tiene.
 - **Dejar pasar lo que no está en su lista.** De su salud, sólo `vivo`, la
-  versión y si el profesor tiene `claude`, y sólo si `programa` es el suyo: en
-  su puerto puede contestar otro programa.
+  versión, si el profesor tiene `claude` y el puerto de fuera, y sólo si
+  `programa` es el suyo: en su puerto puede contestar otro programa.
 """
 
 from __future__ import annotations
@@ -46,7 +50,7 @@ KIT = "lab-arquitecturas"
 PROGRAMA = "lab-arquitecturas"
 
 #: Lo único que sale de aquí.
-CLAVES = ("vivo", "motivo", "version", "profesor")
+CLAVES = ("vivo", "motivo", "version", "profesor", "fuera")
 #: Cómo está el profesor, lista cerrada: con `claude` explica; sin él, el
 #: laboratorio enseña sólo sus guías escritas.
 PROFESOR = {"listo": "El profesor está listo: usa tu cuenta de Claude",
@@ -73,9 +77,24 @@ def _profesor(valor: object) -> str | None:
     return None
 
 
+def _puerto_de_fuera(valor: object) -> int | None:
+    """Su `fuera.puerto` si es un puerto (1-65535, entero de verdad: ni texto
+    ni booleano); lo demás no pasa. Va a un enlace: nada más que un número.
+
+    🔴 Nunca el de casa: es el que se publica en la red privada, y el socket de
+    casa no pregunta por el aparato (493)."""
+    if isinstance(valor, dict):
+        n = valor.get("puerto")
+        if isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= 65535 and n != puerto():
+            return n
+    return None
+
+
 def estado(espera: float = ESPERA_S) -> dict[str, Any]:
-    """Cómo está el laboratorio: `vivo`, `motivo`, `version` y `profesor`.
-    Nunca lanza, y no tarda más que `espera`."""
+    """Cómo está el laboratorio: `vivo`, `motivo`, `version`, `profesor` y
+    `fuera` (el puerto de su segundo socket, el que se publica en la red
+    privada; sin él, esa versión no se abre desde fuera). Nunca lanza, y no
+    tarda más que `espera`."""
     salida: dict[str, Any] = {"vivo": False, "motivo": None}
     try:
         salud = consulta_local.pedir_json(puerto(), "/api/salud", espera, TOPE_SALUD)
@@ -92,6 +111,9 @@ def estado(espera: float = ESPERA_S) -> dict[str, Any]:
     profesor = _profesor(salud.get("profesor"))
     if profesor:
         salida["profesor"] = profesor
+    fuera = _puerto_de_fuera(salud.get("fuera"))
+    if fuera:
+        salida["fuera"] = fuera
     return salida
 
 

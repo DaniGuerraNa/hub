@@ -429,9 +429,22 @@ def test_desde_fuera_sin_contestar_ve_los_pasos_sin_boton_ni_carpeta(de_fuera_co
     html = de_fuera_con_alta.get("/estudio").text
     tarjeta = _instalar(html)
     assert 'id="prep-kit"' in tarjeta and "Preparar con Claude</button>" not in tarjeta
-    assert "Se instala y se arranca en la PC donde corre" in tarjeta
+    assert "hace falta la terminal remota abierta" in tarjeta and 'href="/acceso"' in tarjeta
     assert "install.sh" not in html and str(kits.ruta_de("estudio", "0.1")) not in html
     assert "kit" not in api.estudio(local=False)
+
+
+def test_desde_fuera_con_la_terminal_remota_abierta_sale_preparar_pero_no_abrirlo(  # noqa: F811
+        de_fuera_con_alta, encendido, con_systemd, monkeypatch):
+    """Con el hub en un servidor (493): el «Preparar» sí, porque la ventana se
+    lanza por la terminal web; abrir su web desde fuera, no."""
+    from hub import acceso
+    monkeypatch.setattr(acceso, "_terminal_remota", True)
+    kits.ruta_de("estudio", "0.1").mkdir(parents=True)
+    html = de_fuera_con_alta.get("/estudio").text
+    tarjeta = _instalar(html)
+    assert "Preparar con Claude</button>" in tarjeta and 'name="nombre" value="estudio"' in tarjeta
+    assert "127.0.0.1:" not in html and "direccion" not in api.estudio(local=False)
 
 
 # ───────────────────────────── preparar con Claude ─────────────────────────────

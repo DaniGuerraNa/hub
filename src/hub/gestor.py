@@ -96,7 +96,7 @@ def encendido() -> bool:
 def puede(*, de_casa: bool) -> bool:
     """Si el gestor se ofrece en esta petición: encendido y, desde fuera, con la
     terminal remota abierta (decisión 163; el aparato lo exige la puerta)."""
-    return encendido() and (de_casa or acceso.terminal_remota())
+    return encendido() and acceso.terminal_a_mano(de_casa)
 
 
 def _exigir(con: sqlite3.Connection, ruta: str, *, de_casa: bool) -> Path:

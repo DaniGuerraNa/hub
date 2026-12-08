@@ -6,8 +6,9 @@
 
 <style>
   /* Una columna: cómo está y, si no contesta, sus pasos para instalarlo y
-     arrancarlo. Sin `iframe`: el laboratorio se abre en su pestaña y sólo
-     desde la PC donde corre (decisión 492). */
+     arrancarlo. Sin `iframe`: el laboratorio se abre en su pestaña, desde la
+     PC donde corre (492) o desde otro aparato por su puerto publicado en la
+     red privada, que pregunta al hub por el aparato (493). */
   .arq-v { display:grid; gap:14px; grid-template-columns:minmax(0, 1fr); max-width:880px; }
   .arq-v > .tarjeta { margin:0; }
   .arq-v > .tarjeta > h2 { margin:0 0 10px; font-size:var(--letra-4); }
@@ -56,45 +57,79 @@
       <p>En una pestaña aparte. Las misiones y el profesor están allí, no en el hub.</p>
       {% elif a.direccion %}
       <p>Cuando conteste, aquí tendrás «Abrir el laboratorio».</p>
+      {% elif a.abrir_fuera and s.vivo %}
+      <a class="boton cta" href="{{ a.abrir_fuera }}" target="_blank" rel="noopener">Abrir el laboratorio</a>
+      <p>En una pestaña aparte, por tu red privada: sólo entra un aparato dado de alta en el hub. Si no abre,
+        falta publicarlo una vez: abajo, «Abrirlo desde otro aparato».</p>
+      {% elif s.vivo and not s.fuera %}
+      <p>Este laboratorio sólo se abre en la PC donde corre: no tiene puerto para otros aparatos. Llega con la
+        versión 0.2; si ya la tiene, se instaló sin él o ese puerto lo usa otro programa.</p>
+      {% elif not s.vivo and not a.local %}
+      <p>Cuando conteste, aquí tendrás «Abrir el laboratorio».</p>
       {% else %}
-      <p>Se abre en la PC donde corre: su web escucha sólo en esa máquina y no pasa por la puerta del hub.
-        Desde este aparato ves cómo está.</p>
+      <p>Se abre en la PC donde corre, o desde otro aparato entrando al hub por tu red privada.
+        Desde aquí ves cómo está.</p>
       {% endif %}
     </div>
   </section>
+
+  {% if s.vivo and a.se_puede_publicar %}
+  {# Su segundo puerto, el que pregunta al hub por el aparato, publicado en la
+     red privada por la sesión de Claude y pidiendo permiso a cada orden
+     (`arquitecturas-fuera`, decisión 493). El hub no sabe si ya lo está:
+     `hub-web` no ejecuta `tailscale`. Por eso se ofrece también con el enlace
+     ya a la vista. #}
+  <section class="tarjeta prep" id="fuera" aria-labelledby="arq-fuera">
+    <h2 id="arq-fuera">Abrirlo desde otro aparato</h2>
+    {% if a.preparar_aqui %}
+    {{ prep.cabeza('Hace falta, una vez, publicar en tu red privada el puerto del laboratorio para otros aparatos (el ' ~ s.fuera ~ '; nunca el de esta máquina, que no pregunta por el aparato). «Preparar con Claude» abre una ventana con Claude y el encargo escrito, que te pide permiso para cada orden porque cambia lo que la máquina deja ver a la red. Lo lanzas tú con Enter. Después, desde el otro aparato, esta misma pantalla tiene «Abrir el laboratorio»: sólo entra un aparato dado de alta en el hub.',
+                   'arquitecturas-fuera', 'Ayúdame a abrir el laboratorio de arquitecturas desde otro aparato.',
+                   rail.hay_asistente) }}
+    {% else %}
+    <p class="tenue">Publicarlo en tu red privada se hace con «Preparar con Claude», que abre una ventana con
+      Claude en la máquina del hub. Desde este aparato hace falta la terminal remota abierta: se abre en
+      <a href="/acceso">Acceso</a>, y se cierra sola al reiniciar el hub.</p>
+    {% endif %}
+  </section>
+  {% endif %}
 
   {% if s.vivo and a.actualizar %}
   {# Lo que corre se compara con la última versión de su repositorio, mirada
      como mucho cada hora; lo pone al día la sesión de Claude. #}
   <section class="tarjeta prep" id="actualizar" aria-labelledby="arq-actualizar">
     <h2 id="arq-actualizar">Hay una versión nueva del laboratorio</h2>
-    {% if a.local %}
+    {% if a.preparar_aqui %}
     {{ prep.cabeza('Corre la ' ~ a.actualizar.corre ~ ' y hay publicada la ' ~ a.actualizar.publicada ~ '. «Preparar con Claude» abre una ventana con Claude y el encargo escrito: trae la versión nueva, la instala y reinicia el laboratorio, pidiéndote permiso para cada paso o sin pedirlo, como elijas abajo. Lo lanzas tú con Enter.',
                    'arquitecturas', 'Ayúdame a actualizar el laboratorio de arquitecturas a su versión nueva.', rail.hay_asistente) }}
     {% else %}
-    <p class="tenue">Corre la {{ a.actualizar.corre }} y hay publicada la {{ a.actualizar.publicada }}. Se actualiza en la PC donde corre: allí, esta pantalla tiene «Preparar con Claude».</p>
+    <p class="tenue">Corre la {{ a.actualizar.corre }} y hay publicada la {{ a.actualizar.publicada }}. Se actualiza
+      con «Preparar con Claude», que abre una ventana con Claude en la máquina del hub: desde este aparato hace
+      falta la terminal remota abierta, en <a href="/acceso">Acceso</a>.</p>
     {% endif %}
   </section>
   {% endif %}
 
   {% if not s.vivo %}
   {# Sin un comando para la persona (C-0503): lo que falta lo hace la sesión
-     de «Preparar con Claude», que se abre sólo desde la PC donde corre. #}
+     de «Preparar con Claude», que se ofrece donde hay una terminal a mano: en
+     la PC donde corre, o desde fuera con la terminal remota abierta (493). #}
   {% set sig = prep.siguiente_de(a.pasos) | trim %}
   <section class="tarjeta prep" id="instalar" aria-labelledby="arq-instalar">
     <h2 id="arq-instalar">Instalarlo y arrancarlo</h2>
-    {% if a.local and a.se_puede_preparar %}
+    {% if a.preparar_aqui and a.se_puede_preparar %}
     {{ prep.cabeza('Un programa aparte, del kit «lab-arquitecturas», cuyo código está en un repositorio privado. «Preparar con Claude» abre una ventana con Claude y el encargo escrito: la primera vez te pide la dirección del repositorio que te dieron y comprueba que tienes acceso; después lo trae, lo instala, lo arranca y comprueba que contesta, pidiéndote permiso para cada paso o sin pedirlo, como elijas abajo. Lo lanzas tú con Enter.',
                    'arquitecturas', 'Ayúdame a instalar y arrancar el laboratorio de arquitecturas: qué me falta y cómo lo consigo.',
                    rail.hay_asistente) }}
-    {% elif a.local %}
+    {% elif a.preparar_aqui %}
     {{ prep.cabeza('Un programa aparte, del kit «lab-arquitecturas». No hay de dónde traerlo.',
                    'arquitecturas', 'Ayúdame a instalar y arrancar el laboratorio de arquitecturas: qué me falta y cómo lo consigo.',
                    rail.hay_asistente, false) }}
     {% elif a.se_puede_preparar %}
-    <p class="tenue">Se instala y se arranca en la PC donde corre: allí, esta pantalla tiene «Preparar con Claude».</p>
+    <p class="tenue">Se instala y se arranca con «Preparar con Claude», que abre una ventana con Claude en la
+      máquina del hub: desde este aparato hace falta la terminal remota abierta, en <a href="/acceso">Acceso</a>.
+      Se cierra sola al reiniciar el hub.</p>
     {% else %}
-    <p class="tenue">Se instala y se arranca en la PC donde corre.</p>
+    <p class="tenue">Se instala y se arranca en la máquina del hub.</p>
     {% endif %}
     <ol class="prep-pasos">
       {% for paso in a.pasos %}{{ prep.paso(paso, loop.index, paso.id == sig) }}{% endfor %}

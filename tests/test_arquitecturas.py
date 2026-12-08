@@ -2,10 +2,13 @@
 
 Lo que se protege: que apagado —como viene— no salga en ningún menú ni se le
 pregunte nada; que sólo cuente como vivo el programa que dice ser él, y que de
-su salud sólo pasen la versión y si el profesor tiene `claude`; que abrirlo
-sólo se ofrezca desde la PC donde corre; y que su repositorio privado se
-declare por la puerta de los kits, con las credenciales de git de la persona,
-sin que su dirección quede nunca en lo que se publica.
+su salud sólo pasen la versión, si el profesor tiene `claude` y su puerto de
+fuera; que su dirección de casa sólo se dé desde la PC donde corre y, desde
+otro aparato, sólo el enlace a su puerto de fuera por el nombre por el que se
+entró (493); que «Preparar con Claude» salga donde hay una terminal a mano; que
+publicarlo siempre pida permiso y nunca publique el puerto de casa; y que su
+repositorio privado se declare por la puerta de los kits, con las credenciales
+de git de la persona, sin que su dirección quede nunca en lo que se publica.
 """
 
 from __future__ import annotations
@@ -236,10 +239,137 @@ def test_sin_contestar_y_sin_kit_ofrece_preparar_con_claude_porque_es_privado(cl
         assert comando not in tarjeta, comando
 
 
-def test_desde_fuera_sin_contestar_ve_los_pasos_sin_boton(de_fuera_con_alta, encendido, con_systemd):  # noqa: F811
+def test_desde_fuera_con_la_terminal_cerrada_ve_los_pasos_y_por_que_no_hay_boton(  # noqa: F811
+        de_fuera_con_alta, encendido, con_systemd):
     tarjeta = _instalar(de_fuera_con_alta.get("/arquitecturas").text)
     assert 'id="prep-kit"' in tarjeta and "Preparar con Claude</button>" not in tarjeta
-    assert "Se instala y se arranca en la PC donde corre" in tarjeta
+    assert "hace falta la terminal remota abierta" in tarjeta and 'href="/acceso"' in tarjeta
+
+
+def test_desde_fuera_con_la_terminal_remota_abierta_sale_preparar(  # noqa: F811
+        de_fuera_con_alta, encendido, con_systemd, monkeypatch):
+    """El tester con el hub en un servidor nunca es «de casa» (493): la
+    ventana nace en el servidor y la lanza con Enter por la terminal web, que
+    ya le exige aparato e interruptor."""
+    from hub import acceso
+    monkeypatch.setattr(acceso, "_terminal_remota", True)
+    tarjeta = _instalar(de_fuera_con_alta.get("/arquitecturas").text)
+    assert "Preparar con Claude</button>" in tarjeta and 'name="nombre" value="arquitecturas"' in tarjeta
+    assert "terminal remota" not in tarjeta
+
+
+# ───────────────────────────── abrirlo desde fuera (493) ─────────────────────────────
+
+#: Lo que contesta el laboratorio 0.2: además, el puerto de su segundo socket.
+SALUD_FUERA = {**SALUD, "version": "0.2", "fuera": {"puerto": 8841}}
+
+
+def test_su_salud_trae_el_puerto_de_fuera_y_solo_si_es_un_puerto(lab_falso, monkeypatch):
+    lab_falso(SALUD_FUERA)
+    assert arquitecturas.estado()["fuera"] == 8841
+    for raro in ("8841", True, 0, 70000, None, [8841], {"puerto": "8841"}):
+        lab_falso({**SALUD, "fuera": {"puerto": raro} if not isinstance(raro, dict) else raro})
+        assert "fuera" not in arquitecturas.estado(), raro
+
+
+def test_un_puerto_de_fuera_que_es_el_de_casa_no_pasa(lab_falso):
+    """Es el que se publica en la red privada: el de casa no pregunta por el
+    aparato, y publicarlo abriría el laboratorio a cualquiera de la red."""
+    falso = lab_falso()
+    falso.salud = {**SALUD, "fuera": {"puerto": arquitecturas.puerto()}}
+    e = arquitecturas.estado()
+    assert e["vivo"] and "fuera" not in e
+
+
+def test_desde_fuera_contestando_se_abre_por_su_puerto_de_fuera_y_el_nombre_por_el_que_se_entro(  # noqa: F811
+        de_fuera_con_alta, encendido, lab_falso):
+    from test_acceso import FUERA
+    lab_falso(SALUD_FUERA)
+    html = de_fuera_con_alta.get("/arquitecturas").text
+    assert re.search(rf'<a class="boton cta" href="https://{re.escape(FUERA)}:8841/" target="_blank" '
+                     r'rel="noopener">Abrir el laboratorio</a>', html)
+    assert "127.0.0.1:" not in html and html.count('class="boton cta"') == 1
+
+
+def test_el_enlace_de_fuera_nunca_sale_desde_casa_ni_sin_un_nombre_de_fuera(lab_falso, encendido):
+    lab_falso(SALUD_FUERA)
+    assert "abrir_fuera" not in api.arquitecturas(local=True, nombre_de_fuera="hub.ejemplo.ts.net")
+    assert "abrir_fuera" not in api.arquitecturas(local=False)
+    assert api.arquitecturas(local=False, nombre_de_fuera="hub.ejemplo.ts.net")["abrir_fuera"] == \
+        "https://hub.ejemplo.ts.net:8841/"
+
+
+def test_una_version_sin_puerto_de_fuera_dice_que_hay_que_actualizarla(de_fuera_con_alta, encendido,  # noqa: F811
+                                                                       lab_falso):
+    lab_falso()
+    r = de_fuera_con_alta.get("/arquitecturas")
+    assert "Abrir el laboratorio</a>" not in r.text and "127.0.0.1:" not in r.text
+    assert "Este laboratorio sólo se abre en la PC donde corre: no tiene puerto para otros aparatos" in r.text
+    assert 'id="fuera"' not in r.text
+
+
+def _fuera(html: str) -> str:
+    trozo = html[html.index('id="fuera"'):]
+    return trozo[:trozo.index("</section>")]
+
+
+@pytest.fixture
+def kit_en_disco(tmp_path, monkeypatch):
+    carpeta = tmp_path / "lab-arquitecturas" / "0.2"
+    carpeta.mkdir(parents=True)
+    monkeypatch.setattr(arquitecturas, "kit", lambda: carpeta)
+    return carpeta
+
+
+def test_publicarlo_sale_con_la_terminal_a_mano_y_siempre_pidiendo_permiso(  # noqa: F811
+        de_fuera_con_alta, encendido, lab_falso, kit_en_disco, monkeypatch):
+    from hub import acceso
+    lab_falso(SALUD_FUERA)
+    tarjeta = _fuera(de_fuera_con_alta.get("/arquitecturas").text)
+    assert "Preparar con Claude</button>" not in tarjeta and 'href="/acceso"' in tarjeta
+    monkeypatch.setattr(acceso, "_terminal_remota", True)
+    tarjeta = _fuera(de_fuera_con_alta.get("/arquitecturas").text)
+    assert 'name="nombre" value="arquitecturas-fuera"' in tarjeta and "Preparar con Claude</button>" in tarjeta
+    assert "Aquí siempre te pide permiso" in tarjeta and 'value="sin-preguntar"' not in tarjeta
+    for comando in COMANDOS + ("tailscale",):
+        assert comando not in tarjeta, comando
+
+
+def test_sin_el_kit_en_disco_no_se_ofrece_publicarlo(cliente, encendido, lab_falso):
+    lab_falso(SALUD_FUERA)
+    assert 'id="fuera"' not in cliente.get("/arquitecturas").text
+
+
+def test_publicarlo_abre_claude_en_el_kit_pidiendo_permiso_y_solo_con_su_puerto_de_fuera(
+        cliente, encendido, ventanas, kit_en_disco, monkeypatch):
+    monkeypatch.delenv("ARQUITECTURAS_PUERTO", raising=False)
+    assert "arquitecturas-fuera" in componentes.DE_RED
+    r = cliente.post("/componentes/preparar", headers=ORIGEN, follow_redirects=False,
+                     data={"nombre": "arquitecturas-fuera", "permisos": "sin-preguntar"})
+    assert r.headers["location"].startswith("/trabajo?session=hub&ventana=4")
+    ruta, nombre, _, texto = ventanas[0]
+    assert ruta == str(kit_en_disco) and nombre == "preparar-arquitecturas-fuera"
+    assert "--permission-mode manual" in texto and "bypassPermissions" not in texto
+    for frase in ("http://127.0.0.1:8799/api/salud", '"fuera": {"puerto": N}',
+                  "tailscale serve --bg --https=N http://127.0.0.1:N", "tailscale serve status",
+                  "Nunca publiques el puerto 8799", "Nunca tailscale funnel", "0.0.0.0", "no uses sudo",
+                  "pantalla Acceso", "dado de alta"):
+        assert frase in texto, frase
+
+
+def test_publicarlo_sin_el_kit_instalado_no_abre_nada(cliente, encendido, ventanas, monkeypatch):
+    monkeypatch.setattr(arquitecturas, "kit", lambda: None)
+    r = cliente.post("/componentes/preparar", data={"nombre": "arquitecturas-fuera"}, headers=ORIGEN,
+                     follow_redirects=False)
+    assert r.headers["location"].startswith("/arquitecturas") and ventanas == []
+
+
+def test_el_estudio_no_se_publica():
+    """Su web crea y corre apps con Claude: publicarla es otra decisión (493)."""
+    assert not componentes.KITS_CON_SERVICIO["estudio"].publicable
+    assert "estudio-fuera" not in componentes.ENCARGOS and "estudio-fuera" not in componentes.DE_RED
+    with pytest.raises(KeyError):
+        componentes._encargo("estudio-fuera")
 
 
 def test_con_una_version_publicada_mas_nueva_ofrece_actualizarlo(cliente, encendido, lab_falso, monkeypatch):

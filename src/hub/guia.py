@@ -93,9 +93,11 @@ PANTALLAS: list[dict[str, Any]] = [
                    "Abrir el estudio o un proyecto en una pestaña aparte, desde la PC donde corre",
                    # 🔴 El proceso de instalarlo y arrancarlo, en llano y sin un comando:
                    # el secretario guía con esto (`hub_buscar`, C-0503).
-                   "Si no contesta, desde la PC donde corre: pulsar «Preparar con Claude», debajo de "
-                   "«Instalarlo y arrancarlo». Se abre una ventana en Trabajo con Claude y el encargo "
-                   "ya escrito; hay que pulsar Enter en ella para que empiece",
+                   "Si no contesta: pulsar «Preparar con Claude», debajo de «Instalarlo y arrancarlo». "
+                   "Se abre una ventana en Trabajo con Claude y el encargo ya escrito; hay que pulsar "
+                   "Enter en ella para que empiece",
+                   "Desde otro aparato (por ejemplo, con el hub en un servidor), el botón sólo sale con la "
+                   "terminal remota abierta, en Acceso; si no, la pantalla lo dice",
                    "En esa ventana, Claude trae el kit, lo instala, lo arranca y comprueba que contesta, "
                    "pidiendo permiso para cada paso (hay que contestarle) o sin pedirlo, según se elija junto "
                    "al botón. Si falta algo del sistema "
@@ -112,11 +114,16 @@ PANTALLAS: list[dict[str, Any]] = [
                  "que las explica usando tu cuenta de Claude. Es un programa aparte, de un repositorio "
                  "privado: aquí ves si contesta y lo abres.",
      "que_haces": ["Ver si el laboratorio contesta, con qué versión y si su profesor tiene Claude Code",
-                   "Abrirlo en una pestaña aparte, desde la PC donde corre; las misiones se hacen allí",
+                   "Abrirlo en una pestaña aparte con «Abrir el laboratorio»; las misiones se hacen allí",
                    # 🔴 En llano y sin un comando: el secretario guía con esto.
-                   "Si no contesta, desde la PC donde corre: pulsar «Preparar con Claude», debajo de "
-                   "«Instalarlo y arrancarlo». Se abre una ventana en Trabajo con Claude y el encargo "
-                   "ya escrito; hay que pulsar Enter en ella para que empiece",
+                   "Si no contesta: pulsar «Preparar con Claude», debajo de «Instalarlo y arrancarlo». "
+                   "Se abre una ventana en Trabajo con Claude y el encargo ya escrito; hay que pulsar "
+                   "Enter en ella para que empiece. Desde otro aparato, el botón sólo sale con la terminal "
+                   "remota abierta, en Acceso",
+                   "Para abrirlo desde otro aparato (por ejemplo, con el hub en un servidor): una vez, "
+                   "«Preparar con Claude» bajo «Abrirlo desde otro aparato», que lo publica en la red "
+                   "privada pidiendo permiso para cada paso. Después, desde ese aparato, esta pantalla "
+                   "tiene «Abrir el laboratorio». Sólo entra un aparato dado de alta en el hub",
                    "La primera vez, Claude pide la dirección del repositorio que te dio quien te invitó, "
                    "comprueba que tu cuenta tiene acceso (si no, te dice cómo aceptar la invitación) y "
                    "después lo trae, lo instala, lo arranca y comprueba que contesta",

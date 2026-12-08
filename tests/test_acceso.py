@@ -837,6 +837,23 @@ def test_el_cli_guarda_el_nombre_y_arregla_por_la_misma_puerta(acceso_yml, capsy
     assert acceso._cli(["nombre", "*.ts.net"]) == 1
 
 
+@pytest.mark.parametrize("host, esperado", [
+    (FUERA, FUERA), (f"{FUERA}:8841", FUERA), (FUERA.upper(), FUERA),
+    ("localhost", None), ("127.0.0.1:8787", None), ("[::1]:8787", None),
+    ("otro.tail1a2b3c.ts.net", None), ("", None), (None, None)])
+def test_el_nombre_de_fuera_es_uno_de_acceso_yml_sin_puerto_y_nunca_uno_de_casa(acceso_yml, host, esperado):
+    assert acceso.nombre_de_fuera(host) == esperado
+
+
+def test_hay_terminal_a_mano_de_casa_o_de_fuera_con_la_terminal_remota_abierta():
+    assert acceso.terminal_a_mano(True) and not acceso.terminal_a_mano(False)
+    acceso.abrir_terminal_remota(True)
+    try:
+        assert acceso.terminal_a_mano(False)
+    finally:
+        acceso.abrir_terminal_remota(False)
+
+
 def test_poner_nombre_no_dice_listo_sobre_un_archivo_con_comodin(acceso_yml):
     acceso_yml.write_text("hosts:\n  - '*.ts.net'\n", encoding="utf-8")
     with pytest.raises(acceso.AccesoInvalido, match="arréglalo antes"):

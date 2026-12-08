@@ -31,7 +31,11 @@ Herramientas) y su pantalla es [`/estudio`](/estudio).
   y **sólo desde la PC donde corre**. Desde el teléfono u otro aparato ves
   cómo está y sus proyectos, sin los botones ni las direcciones.
 - **Si no contesta**, por qué (nada escuchando, no contestó a tiempo…) y sus
-  pasos para instalarlo y arrancarlo, con «Preparar con Claude».
+  pasos para instalarlo y arrancarlo, con «Preparar con Claude». Desde otro
+  aparato (por ejemplo, con el hub en un servidor), ese botón sale sólo con la
+  **terminal remota abierta** (pantalla Acceso): la ventana se abre en la
+  máquina del hub y se lanza con Enter desde la terminal web. Abrir el estudio
+  desde otro aparato, en cambio, no se puede.
 
 **Hablarle con la voz.** En el chat del estudio, junto a la caja, hay dos
 botones pequeños, como en el del secretario: el **micrófono** (hablas, lo
@@ -71,7 +75,8 @@ enseña tres pasos, cada uno hecho o por hacer:
    volver a arrancarlo.
 3. **Contesta en esta máquina.**
 
-Lo que falte lo hace **«Preparar con Claude»**, desde la PC donde corre: abre
+Lo que falte lo hace **«Preparar con Claude»**, desde la PC donde corre (o
+desde otro aparato con la terminal remota abierta): abre
 una ventana en Trabajo con Claude y el encargo escrito —traer el kit del
 catálogo, leer su instalador, instalarlo como servicio de usuario (o sin
 servicio, si no hay systemd), arrancarlo y comprobar que contesta— y la
