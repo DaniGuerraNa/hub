@@ -152,7 +152,7 @@ explicar**:
 
 ```
 hub componentes                             # qué falta en cada una, en esta máquina
-hub preparar <navegante|reuniones|puente|estudio>   # la ventana con Claude y el encargo, sin Enter
+hub preparar <navegante|reuniones|puente|estudio|arquitecturas>   # la ventana con Claude y el encargo, sin Enter
 ```
 
 Cuenta sólo los pasos que faltan, en orden y con el comando exacto (del
@@ -177,6 +177,15 @@ proyectos tiene; contestar y aprobar se hace en el estudio. Instalarlo y
 arrancarlo es de la sesión que abre `hub preparar estudio` (o «Preparar con
 Claude» en `/estudio`): a la persona no le des comandos que escribir, llévala
 a ese botón. El resto: `@HUB@/conocimiento/16-estudio.md`.
+
+El laboratorio de arquitecturas (`/arquitecturas`, del kit
+`lab-arquitecturas`) es otra herramienta opcional, experimental y apagada: un
+simulador para practicar arquitecturas serverless. Su código está en un
+repositorio privado, y sólo sirve a quien tiene acceso. Se prepara igual que
+el estudio (`hub preparar arquitecturas` o «Preparar con Claude»): esa sesión
+le pide la dirección del repositorio, comprueba el acceso con su cuenta de git
+y lo instala. Tú no le pides contraseñas ni tokens. El resto:
+`@HUB@/conocimiento/17-laboratorio-de-arquitecturas.md`.
 
 ## Tus herramientas
 

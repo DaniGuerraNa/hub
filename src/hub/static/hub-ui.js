@@ -23,6 +23,19 @@
         <div class="dlg-pie">${botones}</div>
       </form>`;
     document.body.appendChild(dlg);
+    // Enter en un campo envía el formulario con su PRIMER botón de envío, que
+    // es «Cancelar»: renombrar con Enter cerraba el cuadro sin guardar y la
+    // ventana seguía con el título de Claude Code (C-0543). Se envía con el de
+    // aceptar, y `requestSubmit` respeta la validación (un `required` vacío no
+    // cierra). Un textarea quiere su Enter para la línea nueva.
+    const formulario = dlg.querySelector('form');
+    formulario.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' || e.isComposing || e.target.tagName !== 'INPUT') return;
+      const acepta = formulario.querySelector('button[value="si"]');
+      if (!acepta) return;
+      e.preventDefault();
+      formulario.requestSubmit(acepta);
+    });
     return dlg;
   }
 

@@ -91,14 +91,17 @@ def registrar(version: str) -> None:
     tmp.replace(destino)
 
 
-def etiquetas(salida_ls_remote: str) -> list[str]:
+def etiquetas(salida_ls_remote: str, forma: re.Pattern = ETIQUETA, orden=None) -> list[str]:
     """Las versiones de una salida de `git ls-remote --tags`, de menor a mayor.
 
-    Ignora lo que no sea `vX.Y.Z` y las referencias `^{}` de etiquetas anotadas.
+    Ignora lo que no case con `forma` —por omisión `vX.Y.Z`, la del hub— y
+    las referencias `^{}` de etiquetas anotadas. Los kits van por `vX.Y` y
+    piden lo mismo con su forma y su `orden` (`kits.ultima_etiqueta`, 492):
+    una sola lectura de etiquetas, no dos que divergen.
     """
     vistas = {m.group(1) for linea in salida_ls_remote.splitlines()
-              if (m := ETIQUETA.search(linea.split("\t")[-1].strip()))}
-    return sorted(vistas, key=clave)
+              if (m := forma.search(linea.split("\t")[-1].strip()))}
+    return sorted(vistas, key=orden or clave)
 
 
 def buscar_remota(raiz: Path | None = None, *, ahora: datetime | None = None,

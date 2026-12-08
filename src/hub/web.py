@@ -2274,6 +2274,16 @@ def estudio_vista(request: Request):
                                             "titulo": "Estudio", "seccion": "estudio"})
 
 
+@app.get("/arquitecturas")
+def arquitecturas_vista(request: Request):
+    """El laboratorio de arquitecturas, si está encendido: si contesta y cómo
+    se abre (decisión 492). Abrirlo, como el estudio: sólo desde la PC donde
+    corre."""
+    return _vista(request, "arquitecturas.html", {"a": api.arquitecturas(_desde_casa(request)),
+                                                  "titulo": "Laboratorio de arquitecturas",
+                                                  "seccion": "arquitecturas"})
+
+
 def _desde_casa(request: Request) -> bool:
     anfitrion = request.headers.get("host")
     return bool(anfitrion) and _es_de_casa(anfitrion, _ip(request))

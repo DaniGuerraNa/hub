@@ -14,6 +14,8 @@ Se invoca desde el repo del hub:
     bash scripts/kit.sh verificar <ruta|id>
     bash scripts/kit.sh aplicar <id> <proyecto>  ← el plan y el encargo
     bash scripts/kit.sh quitar <id> <proyecto>   ← qué quedaría suelto
+    bash scripts/kit.sh declarar <id> <dirección> [version]
+                                                 ← un kit propio, en el catálogo de esta instalación
 
 🔴 `aplicar` y `quitar` **no escriben nada**: imprimen. El hub calcula y
 propone; escribir dentro del repo de otro proyecto lo hace un agente que corre
@@ -105,8 +107,17 @@ def instalar(id_kit: str, version: str | None) -> int:
               file=sys.stderr)
         return 1
     del_catalogo = str(datos.get("version") or "")
-    version = version or del_catalogo
     origen = str(datos.get("origen") or "")
+    if del_catalogo == kits.ULTIMA and not version:
+        # Un kit propio sin versión fija (492): la etiqueta más alta de su
+        # repositorio, preguntada ahora y no la apuntada hace una hora.
+        version = kits.version_publicada(id_kit, fresca=True)
+        if not version:
+            print(f"No se pudo saber la última versión de «{id_kit}»: su repositorio no contesta o "
+                  "no tiene ninguna etiqueta vX.Y. Comprueba que tienes acceso con "
+                  "git ls-remote --tags <dirección>.", file=sys.stderr)
+            return 1
+    version = version or del_catalogo
     if origen == "interno":
         # 🔴 La versión SE COMPRUEBA aunque el kit venga con el hub. Antes no:
         # `instalar base 99.9` —y `ruta base pepino`— devolvían la ruta de la
@@ -539,6 +550,19 @@ def quitar(id_kit: str, proyecto_id: str) -> int:
     return 0
 
 
+def declarar(id_kit: str, origen: str, version: str = kits.ULTIMA) -> int:
+    """Apunta un kit en el catálogo propio de esta instalación (492). No lo
+    instala: eso es `instalar`. Para un kit de repositorio privado, cuya
+    dirección no va nunca en el `kits.yml` del hub."""
+    try:
+        ruta = kits.declarar_propio(id_kit, origen, version)
+    except kits.KitInvalido as e:
+        print(str(e), file=sys.stderr)
+        return 1
+    print(f"  ✓ {id_kit} ({version}) apuntado en {ruta}. `instalar {id_kit}` lo trae.")
+    return 0
+
+
 def main(argv: list[str]) -> int:
     if not argv or argv[0] in ("-h", "--help", "ayuda"):
         print(__doc__)
@@ -560,6 +584,8 @@ def main(argv: list[str]) -> int:
         return aplicar(resto[0], resto[1])
     if orden == "quitar" and len(resto) > 1:
         return quitar(resto[0], resto[1])
+    if orden == "declarar" and len(resto) in (2, 3):
+        return declarar(*resto)
     print(f"No entiendo «{' '.join(argv)}».\n{__doc__}", file=sys.stderr)
     return 2
 

@@ -20,13 +20,17 @@ El estudio no es un componente del clon sino un kit (decisión 461), pero se
 prepara por esta misma puerta (C-0503, decisión 463): sus pasos, su encargo y
 su ventana. Por eso no está en `NOMBRES`, que es lo que viaja en
 `componentes/` (`publicacion.COMPONENTES`), y su ventana se abre en el clon
-del hub, donde está `scripts/kit.sh`: el kit puede no estar aún en disco.
+del hub, donde está `scripts/kit.sh`: el kit puede no estar aún en disco. El
+laboratorio de arquitecturas (492) es el segundo kit así: los dos van por una
+sola tabla, `KITS_CON_SERVICIO`, con unos pasos y un encargo para todos.
 """
 
 from __future__ import annotations
 
+import importlib
 import os
 import shutil
+from dataclasses import dataclass
 from pathlib import Path
 
 from . import config, maquina, mirar
@@ -36,7 +40,8 @@ NOMBRES = ("navegador-lab", "reuniones", "puente-kvm")
 ALIAS = {"navegante": "navegador-lab", "puente": "puente-kvm"}
 # La pantalla de cada uno: a donde se vuelve si prepararlo falla.
 PANTALLA = {"navegador-lab": "/navegante", "reuniones": "/reuniones", "puente-kvm": "/puente",
-            "puente-kvm-movil": "/puente", "estudio": "/estudio", "actualizacion": "/actualizaciones"}
+            "puente-kvm-movil": "/puente", "estudio": "/estudio", "arquitecturas": "/arquitecturas",
+            "actualizacion": "/actualizaciones"}
 
 # 🔴 Los componentes viven DENTRO del clon, y `actualizar.sh` se niega a
 # avanzar con cambios sin commit (paso 1). Por eso se preparan con
@@ -168,26 +173,84 @@ POR_QUE_TRABAJO_FUERA = ("PUENTE_TRABAJO es la carpeta donde trabaja Claude: fue
                          "para que lo leído del Mac no quede dentro y Claude no cargue las reglas del hub.")
 
 
-def pasos_estudio(estado: dict | None = None) -> list[dict]:
-    """Lo que necesita el estudio, en el orden en que se consigue (C-0503).
+@dataclass(frozen=True)
+class KitConServicio:
+    """Un kit de máquina con su servicio y su pantalla en el hub, que se
+    prepara por esta puerta (463, 492). Todos comparten pasos y encargo: un
+    segundo encargo copiado habría divergido al arreglar el primero.
 
-    Como en `pasos_puente`, «contesta» sólo va con el `estado` que midió
-    `estudio.estado()`. 🔴 Ningún paso le pide a la persona que escriba un
-    comando: lo que falte lo hace la sesión de «Preparar con Claude», y los
-    comandos van sólo en su encargo. Sin el kit en el catálogo no hay de dónde
-    traerlo, y el paso lo dice sin ofrecer nada."""
-    from . import estudio, salud
+    `modulo` es el del hub que lo mira (`estado`, `puerto`, `kit`,
+    `en_catalogo`, `PUERTO_POR_OMISION`). Su `install.sh` cumple el mismo
+    contrato: `--puerto N`, `--sin-servicio` (imprime al final el comando que
+    lo arranca) y no reinicia la unidad si ya corría. `puerto_implicito`: su
+    `install.sh` usa por omisión el mismo `PUERTO_POR_OMISION` que su módulo,
+    y con ése `--puerto` no va; si no, va siempre. El número no se escribe
+    aquí: sólo en su módulo (`tests/test_puertas.py`).
+    `privado`: su repositorio no es público y no está en el `kits.yml` del
+    hub; la sesión pide la dirección y lo declara (`kits.declarar_propio`).
+    `salud_dice`: lo que su `/api/salud` tiene que decir además de la
+    versión, para saber que es él."""
 
+    kit: str
+    opcional: str
+    unidad: str
+    pantalla: str
+    modulo: str
+    salud_dice: str
+    puerto_implicito: bool = False
+    privado: bool = False
+
+
+KITS_CON_SERVICIO: dict[str, KitConServicio] = {
+    "estudio": KitConServicio(kit="estudio", opcional="estudio", unidad="estudio", pantalla="Estudio",
+                              modulo="estudio", salud_dice='"vivo": true', puerto_implicito=True),
+    "arquitecturas": KitConServicio(kit="lab-arquitecturas", opcional="arquitecturas",
+                                    unidad="lab-arquitecturas", pantalla="Laboratorio de arquitecturas",
+                                    modulo="arquitecturas", salud_dice='"programa": "lab-arquitecturas"',
+                                    privado=True),
+}
+
+
+def _modulo(nombre: str):
+    """El módulo del hub que mira ese kit. Por nombre y en cada llamada: así
+    sus pruebas lo sustituyen donde lo usa todo el hub."""
+    return importlib.import_module(f".{KITS_CON_SERVICIO[nombre].modulo}", __package__)
+
+
+def se_puede_preparar(nombre: str) -> bool:
+    """Si «Preparar con Claude» tiene de dónde sacar el kit: ya instalado, en
+    el catálogo, o privado (la sesión pide su dirección)."""
+    k, m = KITS_CON_SERVICIO[nombre], _modulo(nombre)
+    return m.kit() is not None or m.en_catalogo() or k.privado
+
+
+def pasos_kit(nombre: str, estado: dict | None = None) -> list[dict]:
+    """Lo que necesita un kit con servicio, en el orden en que se consigue
+    (C-0503, C-0544).
+
+    Como en `pasos_puente`, «contesta» sólo va con el `estado` que midió su
+    módulo. 🔴 Ningún paso le pide a la persona que escriba un comando: lo que
+    falte lo hace la sesión de «Preparar con Claude», y los comandos van sólo
+    en su encargo. Sin el kit en el catálogo —y sin ser privado— no hay de
+    dónde traerlo, y el paso lo dice sin ofrecer nada."""
+    from . import salud
+
+    k, m = KITS_CON_SERVICIO[nombre], _modulo(nombre)
     hay_systemd = salud.hay_systemd_de_usuario()
-    if estudio.en_catalogo():
+    en_catalogo = m.en_catalogo()
+    if en_catalogo:
         como_kit = ("«Preparar con Claude» lo trae del catálogo de kits, en la versión publicada, "
                     "y lo instala contigo.")
+    elif k.privado:
+        como_kit = ("Su código no es público. «Preparar con Claude» te pedirá la dirección del "
+                    "repositorio que te dio quien te invitó, comprobará que tienes acceso y lo "
+                    "instalará contigo.")
     else:
         # El `kits.yml` del repo lo trae (C-0503): esto es un clon al que se
         # lo quitaron, y entonces no hay orden que dar ni botón que ofrecer.
         como_kit = "No está en el catálogo de kits de este hub, así que no hay de dónde traerlo."
     pasos = [
-        paso("kit", "El kit «estudio» está en esta máquina", estudio.kit() is not None, como_kit),
+        paso("kit", f"El kit «{k.kit}» está en esta máquina", m.kit() is not None, como_kit),
         paso("systemd", "Hay systemd de usuario, para que arranque solo", hay_systemd,
              "Aquí no lo hay: «Preparar con Claude» lo instala sin servicio y lo deja corriendo "
              "en una ventana propia. Al reiniciar la máquina no vuelve solo: se arranca otra vez "
@@ -197,11 +260,16 @@ def pasos_estudio(estado: dict | None = None) -> list[dict]:
         # 🔴 Ni un comando para la persona (C-0503): instalado y sin contestar
         # también lo resuelve la sesión, que lo arranca y mira por qué no.
         ahora = f"Ahora: {estado.get('motivo') or 'no contesta'}."
-        if pasos[0]["hecho"] or estudio.en_catalogo():
+        if pasos[0]["hecho"] or en_catalogo:
             ahora += (" Si ya estaba instalado, «Preparar con Claude» lo arranca, mira contigo por "
                       "qué no contestaba y te lo dice.")
         pasos.append(paso("contesta", "Contesta en esta máquina", bool(estado.get("vivo")), ahora))
     return pasos
+
+
+def pasos_estudio(estado: dict | None = None) -> list[dict]:
+    """Lo que necesita el estudio (`pasos_kit`)."""
+    return pasos_kit("estudio", estado)
 
 
 def listo(pasos: list[dict]) -> bool:
@@ -268,38 +336,63 @@ ENCARGOS = {
         "dime que en el teléfono abra el hub, pantalla Puente KVM, «Ver el Mac», y lo encienda allí "
         "(o en Ajustes de la web del puente): se queda encendido aunque el puente se reinicie."
     ),
-    # 🔴 La ventana se abre en el clon del hub sólo para usar su scripts/kit.sh:
-    # el encargo no toca nada más de esta carpeta. `install.sh` es de otro
-    # repositorio y escribe una unidad de usuario: lo lanza esta sesión, con la
-    # persona delante y su permiso, nunca `hub-web` (decisiones 121, 138 y 400).
-    "estudio": (
-        "Deja el estudio del hub funcionando en esta máquina, contestando en "
-        "http://127.0.0.1:{puerto}/. Estás en la carpeta del hub sólo para usar su gestor de "
-        "kits: no cambies nada de ella. 1) bash scripts/kit.sh ruta estudio dice dónde está el "
-        "kit; si dice que no está instalado, o si su versión es más vieja que la versión del "
-        "catálogo (la de kits.yml), bash scripts/kit.sh instalar estudio, que clona la "
-        "versión del catálogo; usa después esa ruta nueva. Lee su README.md y su install.sh antes de correr nada. 2) Mira si "
-        "hay systemd de usuario (systemctl --user show-environment). 3) Con systemd: si la "
-        "unidad estudio ya existe (systemctl --user cat estudio), arráncala (systemctl --user "
-        "restart estudio), y si acabas de instalar una versión nueva, antes bash \"<ruta del kit>/install.sh\"{opcion_puerto} "
-        "para que la unidad apunte a ella y después systemctl --user restart estudio, porque "
-        "install.sh no la reinicia si ya corría; si no existe, bash \"<ruta del kit>/install.sh\"{opcion_puerto}, que la deja "
-        "y la arranca. Sin systemd: bash \"<ruta del kit>/install.sh\" --sin-servicio"
-        "{opcion_puerto}, y arranca el comando que imprime al final en una ventana de tmux "
-        "(si ya hay una ventana estudio con una versión vieja corriendo, ciérrala antes, o la "
-        "nueva no podrá usar el puerto) "
-        "aparte de esta misma sesión (tmux new-window -d -n estudio …), para que siga vivo "
-        "cuando cierres esta y yo vea su registro en Trabajo. 4) Comprueba que contesta: "
-        "http://127.0.0.1:{puerto}/api/salud tiene que decir \"vivo\": true y su \"version\" la "
-        "del catálogo (con curl o con python3). Si no contesta, averigua por qué (con "
-        "systemd, journalctl --user -u estudio -n 50; sin él, la ventana de tmux), arréglalo "
-        "si está en tu mano y vuelve a comprobar. Si falta "
-        "python3 3.10 o más, git o claude, dime qué es y el comando exacto, y espera a que lo "
-        "instale yo: no uses sudo. Al terminar dime en llano si contesta, y que vuelva a la "
-        "pantalla Estudio del hub y pulse «Volver a mirar». Su web escucha sólo en 127.0.0.1: "
-        "no la abras a la red ni la publiques."
-    ),
 }
+
+
+# 🔴 La ventana de un kit con servicio se abre en el clon del hub sólo para
+# usar su scripts/kit.sh: el encargo no toca nada más de esta carpeta.
+# `install.sh` es de otro repositorio y escribe una unidad de usuario: lo lanza
+# esta sesión, con la persona delante y su permiso, nunca `hub-web`
+# (decisiones 121, 138 y 400). Uno para todos (`KITS_CON_SERVICIO`, 492).
+ENCARGO_KIT = (
+    "Deja {pantalla} del hub (el kit {kit}) funcionando en esta máquina, contestando en "
+    "http://127.0.0.1:{puerto}/. Estás en la carpeta del hub sólo para usar su gestor de "
+    "kits: no cambies nada de ella. {privado}1) bash scripts/kit.sh ruta {kit} dice dónde está el "
+    "kit; si dice que no está instalado, o si su versión es más vieja que la versión del "
+    "catálogo ({donde_version}), bash scripts/kit.sh instalar {kit}, que clona la "
+    "versión del catálogo; usa después esa ruta nueva. Lee su README.md y su install.sh antes de correr nada. 2) Mira si "
+    "hay systemd de usuario (systemctl --user show-environment). 3) Con systemd: si la "
+    "unidad {unidad} ya existe (systemctl --user cat {unidad}), arráncala (systemctl --user "
+    "restart {unidad}), y si acabas de instalar una versión nueva, antes bash \"<ruta del kit>/install.sh\"{opcion_puerto} "
+    "para que la unidad apunte a ella y después systemctl --user restart {unidad}, porque "
+    "install.sh no la reinicia si ya corría; si no existe, bash \"<ruta del kit>/install.sh\"{opcion_puerto}, que la deja "
+    "y la arranca. Sin systemd: bash \"<ruta del kit>/install.sh\" --sin-servicio"
+    "{opcion_puerto}, y arranca el comando que imprime al final en una ventana de tmux "
+    "(si ya hay una ventana {unidad} con una versión vieja corriendo, ciérrala antes, o la "
+    "nueva no podrá usar el puerto) "
+    "aparte de esta misma sesión (tmux new-window -d -n {unidad} …), para que siga vivo "
+    "cuando cierres esta y yo vea su registro en Trabajo. 4) Comprueba que contesta: "
+    "http://127.0.0.1:{puerto}/api/salud tiene que decir {salud_dice} y su \"version\" la "
+    "del catálogo, o la misma con un número más (0.1.0 es la 0.1), con curl o con python3. "
+    "Si no contesta, averigua por qué (con "
+    "systemd, journalctl --user -u {unidad} -n 50; sin él, la ventana de tmux), arréglalo "
+    "si está en tu mano y vuelve a comprobar. Si falta "
+    "python3 3.10 o más, git o claude, dime qué es y el comando exacto, y espera a que lo "
+    "instale yo: no uses sudo. Al terminar dime en llano si contesta, y que vuelva a la "
+    "pantalla {pantalla} del hub y pulse «Volver a mirar». Su web escucha sólo en 127.0.0.1: "
+    "no la abras a la red ni la publiques."
+)
+
+# 🔴 El paso de un kit de repositorio privado (492). La dirección la pega la
+# persona y la apunta `kit.sh declarar` en el catálogo propio de esta
+# instalación, nunca en el `kits.yml` del hub, que se publica. El acceso es el
+# de su cuenta de git: ni el hub ni la sesión guardan ni piden una contraseña
+# o un token (regla dura 5).
+PASO_PRIVADO = (
+    "0) Su código está en un repositorio privado. Si bash scripts/kit.sh listar no trae {kit}, "
+    "pídeme la dirección del repositorio que me dio quien me invitó (la pego yo: no la busques "
+    "ni la inventes) y comprueba que tengo acceso con GIT_TERMINAL_PROMPT=0 git ls-remote "
+    "--tags <dirección>. Si falla, explícame en llano, sin jerga, qué hacer: aceptar la "
+    "invitación al repositorio que me llegó por correo o en GitHub, y que git use mi cuenta "
+    "(gh auth login y después gh auth setup-git; si no tengo gh, dime el comando exacto para "
+    "instalarlo y espera a que lo haga yo) o mi llave SSH, si ya uso una. Nunca me pidas una "
+    "contraseña ni un token, ni los escribas en ningún archivo. Cuando git ls-remote conteste, "
+    "bash scripts/kit.sh declarar {kit} <dirección>, que la apunta en el catálogo propio de "
+    "este hub, y sigue. "
+)
+
+for _nombre in KITS_CON_SERVICIO:
+    ENCARGOS[_nombre] = ENCARGO_KIT
 
 
 ENCARGOS["actualizacion"] = (
@@ -321,30 +414,38 @@ ENCARGOS["actualizacion"] = (
 
 
 def _encargo(nombre: str) -> str:
-    """El encargo de `ENCARGOS`, con el puerto del estudio puesto: el que busca
-    el hub, para que lo instalado sea lo que la pantalla va a mirar."""
-    if nombre != "estudio":
+    """El encargo de `ENCARGOS`; el de un kit con servicio, con su puerto
+    puesto: el que busca el hub, para que lo instalado sea lo que la pantalla
+    va a mirar."""
+    k = KITS_CON_SERVICIO.get(nombre)
+    if k is None:
         return ENCARGOS[nombre]
-    from . import estudio
-    n = estudio.puerto()
-    opcion = "" if n == estudio.PUERTO_POR_OMISION else f" --puerto {n}"
-    return ENCARGOS[nombre].format(puerto=n, opcion_puerto=opcion)
+    m = _modulo(nombre)
+    n = m.puerto()
+    opcion = "" if k.puerto_implicito and n == m.PUERTO_POR_OMISION else f" --puerto {n}"
+    privado = PASO_PRIVADO.format(kit=k.kit) if k.privado else ""
+    donde = ("la última etiqueta vX.Y de su repositorio, que kit.sh instalar trae sola" if k.privado
+             else "la de kits.yml")
+    return ENCARGOS[nombre].format(pantalla=k.pantalla, kit=k.kit, unidad=k.unidad, puerto=n,
+                                   opcion_puerto=opcion, salud_dice=k.salud_dice, privado=privado,
+                                   donde_version=donde)
 
 
 def _donde_se_prepara(nombre: str) -> Path:
-    """La carpeta de la ventana: la del componente; la del estudio, el clon del
-    hub, porque su kit puede no estar aún en disco."""
+    """La carpeta de la ventana: la del componente; la de un kit con servicio,
+    el clon del hub, porque su kit puede no estar aún en disco."""
     if nombre == "actualizacion":
         return config.RAIZ_REPO
-    if nombre == "estudio":
-        from . import estudio, opcionales
-        if not opcionales.encendida("estudio"):
+    k = KITS_CON_SERVICIO.get(nombre)
+    if k is not None:
+        from . import opcionales
+        if not opcionales.encendida(k.opcional):
             # Apagado, el hub se ve como si no existiera (438, 461).
-            raise ValueError("el estudio está apagado en esta instalación: se enciende en "
+            raise ValueError(f"{k.pantalla} está apagado en esta instalación: se enciende en "
                              "Ajustes → Guía, en «Herramientas opcionales»")
-        if estudio.kit() is None and not estudio.en_catalogo():
+        if not se_puede_preparar(nombre):
             # Sin kit y sin catálogo el encargo fallaría en su primera orden.
-            raise ValueError("el kit «estudio» no está instalado ni en el catálogo de kits de este "
+            raise ValueError(f"el kit «{k.kit}» no está instalado ni en el catálogo de kits de este "
                              "hub, así que no hay de dónde traerlo")
         return config.RAIZ_REPO
     if nombre == "puente-kvm-movil":
@@ -384,7 +485,8 @@ def preparar(nombre: str, modo: str = "manual") -> dict:
     nombre = ALIAS.get(nombre, nombre)
     if nombre not in ENCARGOS:
         raise ValueError(f"no hay ningún componente «{nombre}»: son navegante, reuniones, puente "
-                         "(y su puerto del teléfono, puente-kvm-movil), estudio y actualizacion")
+                         "(y su puerto del teléfono, puente-kvm-movil), estudio, arquitecturas y "
+                         "actualizacion")
     destino = _donde_se_prepara(nombre)
     if not destino.is_dir():
         raise ValueError(f"no está en {destino}")

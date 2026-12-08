@@ -22,7 +22,6 @@ enlaces para abrirlo en una pestaña aparte.
 
 from __future__ import annotations
 
-import os
 import re
 import time
 from pathlib import Path
@@ -58,11 +57,7 @@ KIT = "estudio"
 
 def puerto() -> int:
     """`ESTUDIO_PUERTO` si es un puerto; si no, el de siempre."""
-    try:
-        n = int(os.environ.get(VARIABLE_PUERTO) or PUERTO_POR_OMISION)
-    except ValueError:
-        return PUERTO_POR_OMISION
-    return n if 0 < n < 65536 else PUERTO_POR_OMISION
+    return consulta_local.puerto(VARIABLE_PUERTO, PUERTO_POR_OMISION)
 
 
 def direccion() -> str:
@@ -129,27 +124,24 @@ def estado(espera: float = ESPERA_S) -> dict[str, Any]:
     return salida
 
 
+# Lo del catálogo es de `kits` (C-0544, 492): el laboratorio de arquitecturas
+# lo pregunta igual, y una segunda copia habría divergido al arreglar una.
+
+
 def en_catalogo() -> bool:
     """Si el catálogo de kits sabe de dónde traer el del estudio (C-0503)."""
-    return KIT in kits.catalogo()
+    return kits.en_catalogo(KIT)
 
 
 def version_publicada() -> str | None:
     """La versión del kit que da el catálogo, o None si no está en él."""
-    version = (kits.catalogo().get(KIT) or {}).get("version")
-    return str(version) if version else None
+    return kits.version_publicada(KIT)
 
 
 def version_nueva(corre: str | None) -> str | None:
     """La del catálogo si es más nueva que la que corre; si no, None. Quien
     ya lo tenía instalado no recibía los arreglos del kit (27-nov)."""
-    publicada = version_publicada()
-    if not corre or not publicada:
-        return None
-    try:
-        return publicada if kits.es_mas_nueva(publicada, corre) else None
-    except ValueError:
-        return None
+    return kits.version_nueva(KIT, corre)
 
 
 def kit() -> Path | None:

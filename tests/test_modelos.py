@@ -110,6 +110,11 @@ def test_nadie_en_src_arranca_claude_sin_modelo() -> None:
             # estado que lee, no arranca nada. Sólo ese archivo y esa forma.
             if archivo == SRC / "puente.py" and re.match(r"""\s*["']claude["']\s*:""", linea):
                 continue
+            # Si el profesor del laboratorio de arquitecturas tiene `claude`
+            # es una clave de su salud (decisión 492): la lee, no arranca nada.
+            # Sólo ese archivo y esa forma.
+            if archivo == SRC / "arquitecturas.py" and re.search(r"""valor(\.get\(|\[)["']claude["']""", linea):
+                continue
             # La excepción declarada, en el renglón o justo encima —que es donde
             # cae un comentario—. Es lo que la separa de un descuido: se ve con
             # un `grep -rn "modelo: hereda" src/`, y es una lista corta.

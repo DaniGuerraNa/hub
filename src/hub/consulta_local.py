@@ -1,10 +1,12 @@
 """Preguntarle algo a un programa aparte que escucha en loopback (decisiones 438 y 461).
 
-El hub apunta a programas que no son suyos —el Puente KVM, el estudio— y de
+El hub apunta a programas que no son suyos —el Puente KVM, el estudio, el
+laboratorio de arquitecturas (492)— y de
 cada uno sólo quiere saber si contesta y poco más. Este es el único cliente
 HTTP para eso: una pregunta GET, corta y sin sorpresas. Lo que cada programa
-deja pasar de su respuesta es de su módulo (`puente.py`, `estudio.py`), con su
-lista cerrada de claves.
+deja pasar de su respuesta es de su módulo (`puente.py`, `estudio.py`,
+`arquitecturas.py`), con su lista cerrada de claves. En qué puerto escucha
+cada uno también se decide aquí (`puerto`), igual para todos.
 
 Por un socket propio y no por `urllib` ni `http.client`: `urllib` obedece a
 `http_proxy` del entorno y sigue redirecciones, y los dos ponen el plazo a
@@ -21,6 +23,7 @@ la petición, y aquí no hay forma de mandar un cuerpo.
 from __future__ import annotations
 
 import json
+import os
 import re
 import socket
 import time
@@ -46,6 +49,17 @@ class _Demasiado(Exception):
 
 class _Rara(Exception):
     """Lo que contestó no es una respuesta HTTP que se entienda."""
+
+
+def puerto(variable: str, omision: int) -> int:
+    """El puerto de un programa aparte: el de su variable de entorno si es un
+    puerto; si no, `omision`. Un valor raro vale el de siempre, no un error:
+    la pantalla dice «no contesta» y no un 500."""
+    try:
+        n = int(os.environ.get(variable) or omision)
+    except ValueError:
+        return omision
+    return n if 0 < n < 65536 else omision
 
 
 def recortar(texto: object, maximo: int) -> str | None:

@@ -1,0 +1,108 @@
+{% extends "base.html" %}
+{% import "_ui.html" as ui %}
+{% import "_preparar.html" as prep %}
+{% block contenido %}
+{{ prep.estilos() }}
+
+<style>
+  /* Una columna: cómo está y, si no contesta, sus pasos para instalarlo y
+     arrancarlo. Sin `iframe`: el laboratorio se abre en su pestaña y sólo
+     desde la PC donde corre (decisión 492). */
+  .arq-v { display:grid; gap:14px; grid-template-columns:minmax(0, 1fr); max-width:880px; }
+  .arq-v > .tarjeta { margin:0; }
+  .arq-v > .tarjeta > h2 { margin:0 0 10px; font-size:var(--letra-4); }
+  .arq-cabeza { display:flex; gap:10px 14px; align-items:center; flex-wrap:wrap; margin:0; }
+  .arq-cabeza .motivo { color:var(--texto-3); font-size:var(--letra-3); overflow-wrap:anywhere; }
+  .arq-cabeza .boton.sutil { margin-left:auto; }
+  .arq-profesor { margin:10px 0 0; color:var(--texto-2); font-size:var(--letra-3); }
+  .arq-abrir { display:flex; gap:10px 14px; align-items:center; flex-wrap:wrap;
+               margin-top:16px; padding-top:14px; border-top:1px solid var(--borde); }
+  .arq-abrir p { margin:0; color:var(--texto-3); font-size:var(--letra-3); max-width:64ch; }
+</style>
+
+{{ ui.cabecera_vista('Laboratorio de arquitecturas', 'Un simulador para practicar arquitecturas serverless, misión a misión') }}
+
+{% if not a.encendida %}
+{# Tecleada a mano con la herramienta apagada: se dice dónde se enciende, y
+   al laboratorio no se le ha preguntado nada. #}
+<div class="tarjeta" id="apagado">
+  <div class="pila">
+    <strong>Apagado en esta instalación</strong>
+    <span class="tenue">Es una herramienta opcional y viene apagada: sólo tiene sentido si te han dado acceso a su
+      repositorio. Se enciende en <a href="/guia#opcionales">Ajustes → Guía</a>, en «Herramientas opcionales».</span>
+  </div>
+</div>
+{% else %}
+{% set s = a.estado %}
+<div class="arq-v">
+
+  <section class="tarjeta" id="estado" aria-labelledby="arq-estado">
+    <h2 class="solo-lector" id="arq-estado">Cómo está</h2>
+    <div class="arq-cabeza">
+      {% if s.vivo %}
+      <span class="insignia ok"><span class="glifo" aria-hidden="true">●</span><span>En marcha</span></span>
+      {% if s.version %}<span class="motivo">versión {{ s.version }}</span>{% endif %}
+      {% else %}
+      <span class="insignia riesgo"><span class="glifo" aria-hidden="true">✕</span><span>No contesta</span></span>
+      <span class="motivo">{{ s.motivo }}</span>
+      {% endif %}
+      <a class="boton sutil" href="/arquitecturas">Volver a mirar</a>
+    </div>
+    {% if s.vivo and a.profesor %}<p class="arq-profesor" id="profesor">{{ a.profesor }}.</p>{% endif %}
+
+    <div class="arq-abrir">
+      {% if a.direccion and s.vivo %}
+      <a class="boton cta" href="{{ a.direccion }}" target="_blank" rel="noopener">Abrir el laboratorio</a>
+      <p>En una pestaña aparte. Las misiones y el profesor están allí, no en el hub.</p>
+      {% elif a.direccion %}
+      <p>Cuando conteste, aquí tendrás «Abrir el laboratorio».</p>
+      {% else %}
+      <p>Se abre en la PC donde corre: su web escucha sólo en esa máquina y no pasa por la puerta del hub.
+        Desde este aparato ves cómo está.</p>
+      {% endif %}
+    </div>
+  </section>
+
+  {% if s.vivo and a.actualizar %}
+  {# Lo que corre se compara con la última versión de su repositorio, mirada
+     como mucho cada hora; lo pone al día la sesión de Claude. #}
+  <section class="tarjeta prep" id="actualizar" aria-labelledby="arq-actualizar">
+    <h2 id="arq-actualizar">Hay una versión nueva del laboratorio</h2>
+    {% if a.local %}
+    {{ prep.cabeza('Corre la ' ~ a.actualizar.corre ~ ' y hay publicada la ' ~ a.actualizar.publicada ~ '. «Preparar con Claude» abre una ventana con Claude y el encargo escrito: trae la versión nueva, la instala y reinicia el laboratorio, pidiéndote permiso para cada paso o sin pedirlo, como elijas abajo. Lo lanzas tú con Enter.',
+                   'arquitecturas', 'Ayúdame a actualizar el laboratorio de arquitecturas a su versión nueva.', rail.hay_asistente) }}
+    {% else %}
+    <p class="tenue">Corre la {{ a.actualizar.corre }} y hay publicada la {{ a.actualizar.publicada }}. Se actualiza en la PC donde corre: allí, esta pantalla tiene «Preparar con Claude».</p>
+    {% endif %}
+  </section>
+  {% endif %}
+
+  {% if not s.vivo %}
+  {# Sin un comando para la persona (C-0503): lo que falta lo hace la sesión
+     de «Preparar con Claude», que se abre sólo desde la PC donde corre. #}
+  {% set sig = prep.siguiente_de(a.pasos) | trim %}
+  <section class="tarjeta prep" id="instalar" aria-labelledby="arq-instalar">
+    <h2 id="arq-instalar">Instalarlo y arrancarlo</h2>
+    {% if a.local and a.se_puede_preparar %}
+    {{ prep.cabeza('Un programa aparte, del kit «lab-arquitecturas», cuyo código está en un repositorio privado. «Preparar con Claude» abre una ventana con Claude y el encargo escrito: la primera vez te pide la dirección del repositorio que te dieron y comprueba que tienes acceso; después lo trae, lo instala, lo arranca y comprueba que contesta, pidiéndote permiso para cada paso o sin pedirlo, como elijas abajo. Lo lanzas tú con Enter.',
+                   'arquitecturas', 'Ayúdame a instalar y arrancar el laboratorio de arquitecturas: qué me falta y cómo lo consigo.',
+                   rail.hay_asistente) }}
+    {% elif a.local %}
+    {{ prep.cabeza('Un programa aparte, del kit «lab-arquitecturas». No hay de dónde traerlo.',
+                   'arquitecturas', 'Ayúdame a instalar y arrancar el laboratorio de arquitecturas: qué me falta y cómo lo consigo.',
+                   rail.hay_asistente, false) }}
+    {% elif a.se_puede_preparar %}
+    <p class="tenue">Se instala y se arranca en la PC donde corre: allí, esta pantalla tiene «Preparar con Claude».</p>
+    {% else %}
+    <p class="tenue">Se instala y se arranca en la PC donde corre.</p>
+    {% endif %}
+    <ol class="prep-pasos">
+      {% for paso in a.pasos %}{{ prep.paso(paso, loop.index, paso.id == sig) }}{% endfor %}
+    </ol>
+  </section>
+  {% endif %}
+
+</div>
+<script src="/static/guia.js"></script>
+{% endif %}
+{% endblock %}

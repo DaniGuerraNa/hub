@@ -2,8 +2,9 @@
 
 Una herramienta opcional es algo que viaja con el hub pero que usará una sola
 de las personas que lo instalan: el Puente KVM, que sólo sirve a quien
-tiene un JetKVM, y el estudio (461), que sólo sirve a quien instaló su
-kit. Apagada no sale en ningún menú y las pantallas se pintan como
+tiene un JetKVM, el estudio (461), que sólo sirve a quien instaló su
+kit, y el laboratorio de arquitecturas (492), que sólo sirve a quien tiene
+acceso a su repositorio privado. Apagada no sale en ningún menú y las pantallas se pintan como
 si no existiera; se enciende y se apaga en Ajustes → Guía, con un formulario
 normal.
 
@@ -18,7 +19,7 @@ clave que no está en `OPCIONALES` vale lo mismo: apagada. Al escribirlo, uno
 ilegible no se pisa (`Ilegible`).
 
 Módulo hoja: sólo sabe qué hay y qué está encendido. Lo que cada herramienta
-hace es de su propio módulo (`puente.py`, `estudio.py`).
+hace es de su propio módulo (`puente.py`, `estudio.py`, `arquitecturas.py`).
 """
 
 from __future__ import annotations
@@ -35,13 +36,18 @@ from . import config, recordar
 @dataclass(frozen=True)
 class Opcional:
     """Una herramienta opcional: cómo se llama, dónde está su pantalla, su
-    icono (de `_ui.html`) y qué es, dicho en llano para la Guía."""
+    icono (de `_ui.html`) y qué es, dicho en llano para la Guía.
+
+    `experimental`: la Guía la marca como tal. Sigue siendo una herramienta,
+    con su pantalla y su interruptor de siempre; no es un permiso de
+    `EXPERIMENTALES` (492)."""
 
     nombre: str
     ruta: str
     icono: str
     que_es: str
     quien: str
+    experimental: bool = False
 
 
 #: La lista cerrada. Lo que no esté aquí no se guarda ni se obedece: una
@@ -65,6 +71,18 @@ OPCIONALES: dict[str, Opcional] = {
                "aplicación con maquetas y capturas. Es un programa aparte: el hub sólo dice si "
                "contesta, qué proyectos tiene y te lleva a él.",
         quien="Sólo tiene sentido si has instalado el kit «estudio».",
+    ),
+    # El laboratorio de arquitecturas (492): un kit de repositorio privado.
+    # El código público lo nombra y no más; ni su dirección ni su código.
+    "arquitecturas": Opcional(
+        nombre="Laboratorio de arquitecturas",
+        ruta="/arquitecturas",
+        icono="pilas",
+        que_es="Un simulador para practicar arquitecturas serverless, misión a misión, con un "
+               "profesor que te las explica usando tu cuenta de Claude. Es un programa aparte: el "
+               "hub sólo dice si contesta y te lleva a él.",
+        quien="Sólo tiene sentido si te han dado acceso a su repositorio.",
+        experimental=True,
     ),
 }
 

@@ -267,6 +267,7 @@ def _codigo(archivo: str) -> str:
 @pytest.mark.parametrize("modulo, puerto, caminos", [
     ("puente.py", r"\b8794\b|PUENTE_PUERTO", ['"/api/estado"', '"/api/novedades?desde={max(0, int(desde))}"']),
     ("estudio.py", r"\b8795\b|ESTUDIO_PUERTO", ['"/api/salud"', '"/api/proyectos"']),
+    ("arquitecturas.py", r"\b8799\b|ARQUITECTURAS_PUERTO", ['"/api/salud"']),
 ])
 def test_el_puerto_de_un_programa_aparte_solo_aparece_en_su_modulo_y_ahi_no_hay_post(modulo, puerto, caminos):
     """Al Puente KVM (438) y al estudio (461) sólo se les hace un GET a
@@ -299,7 +300,7 @@ def test_el_cliente_de_los_programas_aparte_solo_sabe_hacer_un_get_a_loopback():
                       r"body\s*=", r"open\("):
         assert not re.search(prohibido, codigo), f"consulta_local.py: {prohibido}"
     fuera = sorted(str(a.relative_to(SRC)) for a in SRC.rglob("*.py")
-                   if a.name not in ("consulta_local.py", "puente.py", "estudio.py")
+                   if a.name not in ("consulta_local.py", "puente.py", "estudio.py", "arquitecturas.py")
                    and re.search(r"\bconsulta_local\b", re.sub(r'""".*?"""|#[^\n]*', "",
                                                                 a.read_text(encoding="utf-8"), flags=re.S)))
     assert not fuera, f"usan el cliente de los programas aparte por su cuenta: {fuera}"

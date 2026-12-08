@@ -13,6 +13,25 @@ bash scripts/actualizar.sh
 Al terminar te enseña esta misma lista, sólo con las versiones que acabas de
 cruzar.
 
+## 0.22.0 — 2026-12-08
+
+### Qué tienes que hacer
+
+- Si usas el estudio: tras actualizar el hub, abre la pantalla Estudio y, en «Hay una versión nueva del estudio», pulsa «Preparar con Claude» para pasar a la 0.17.
+- Si te invitaron al laboratorio de arquitecturas: acepta la invitación de GitHub y sigue los pasos de «Nuevo».
+
+### Nuevo
+
+- **Estudio 0.17: «Subir cambios al repo».** Un botón tuyo, en el bloque «Tu repositorio», para subir tus cambios a GitHub cuando quieras. Antes de subir te enseña qué y adónde, y pide tu sí; si algo falla (no hay repositorio, tu cuenta no está conectada, el repositorio tiene cambios que aquí no están) te lo explica y te ofrece ayuda. Claude sigue sin subir nada por su cuenta: ahora, si se lo pides, te dice dónde está el botón.
+
+- **Laboratorio de arquitecturas (opcional, experimental y apagado).** Un simulador para practicar arquitecturas serverless, misión a misión, con un profesor que te las explica usando tu cuenta de Claude. Es para quien tenga acceso a su repositorio, que es privado: si te han invitado, enciéndelo en Ajustes → Guía, «Herramientas opcionales», ve a su pantalla y pulsa «Preparar con Claude». La primera vez te pide la dirección del repositorio que te dieron y comprueba que tu cuenta de git tiene acceso; el hub no guarda contraseñas ni tokens. Escucha en el puerto 8799 (`ARQUITECTURAS_PUERTO` lo cambia).
+
+### Qué cambia en lo que ya usabas
+
+- **Un kit que no se puede clonar falla al momento.** Instalar un kit de un repositorio al que no tienes acceso se quedaba esperando cinco minutos a una contraseña que nadie iba a escribir; ahora falla enseguida y dice que es por acceso.
+
+- **Enter guarda en los cuadros de diálogo.** Al renombrar una ventana (doble clic en el árbol de Trabajo o en una pestaña), escribir el nombre y pulsar Enter cerraba el cuadro como si hubieras pulsado «Cancelar», y la ventana seguía con el título de Claude Code. Ahora Enter guarda, igual que «Guardar». Pasa lo mismo en los demás cuadros que piden un dato o un formulario; si falta un campo obligatorio, el cuadro no se cierra.
+
 ## 0.21.6 — 2026-12-04
 
 ### Qué tienes que hacer

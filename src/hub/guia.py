@@ -106,6 +106,22 @@ PANTALLAS: list[dict[str, Any]] = [
                    "por qué no contestaba. Lo que falta se ve en los pasos de la pantalla, marcados "
                    "como hechos o por hacer. Si no sale el botón, el primer paso dice por qué: no hay "
                    "de dónde traer el kit"]},
+    {"grupo": "El día a día", "ruta": "/arquitecturas", "nombre": "Laboratorio de arquitecturas",
+     "opcional": "arquitecturas",
+     "para_que": "Un simulador para practicar arquitecturas serverless, misión a misión, con un profesor "
+                 "que las explica usando tu cuenta de Claude. Es un programa aparte, de un repositorio "
+                 "privado: aquí ves si contesta y lo abres.",
+     "que_haces": ["Ver si el laboratorio contesta, con qué versión y si su profesor tiene Claude Code",
+                   "Abrirlo en una pestaña aparte, desde la PC donde corre; las misiones se hacen allí",
+                   # 🔴 En llano y sin un comando: el secretario guía con esto.
+                   "Si no contesta, desde la PC donde corre: pulsar «Preparar con Claude», debajo de "
+                   "«Instalarlo y arrancarlo». Se abre una ventana en Trabajo con Claude y el encargo "
+                   "ya escrito; hay que pulsar Enter en ella para que empiece",
+                   "La primera vez, Claude pide la dirección del repositorio que te dio quien te invitó, "
+                   "comprueba que tu cuenta tiene acceso (si no, te dice cómo aceptar la invitación) y "
+                   "después lo trae, lo instala, lo arranca y comprueba que contesta",
+                   "Cuando Claude diga que contesta, volver aquí y pulsar «Volver a mirar»: sale "
+                   "«En marcha» y el botón «Abrir el laboratorio»"]},
     {"grupo": "El día a día", "ruta": "/intercambio", "nombre": "Intercambio",
      "para_que": "La carpeta por la que pasan archivos entre el teléfono y las sesiones.",
      "que_haces": ["Subir un archivo desde el teléfono", "Bajarte lo que dejó una sesión",

@@ -3037,7 +3037,8 @@ def opcionales() -> list[dict[str, Any]]:
     para el bloque de la Guía donde se encienden (decisión 438)."""
     encendidas = _opcionales.encendidas()
     return [{"clave": clave, "nombre": o.nombre, "ruta": o.ruta, "icono": o.icono,
-             "que_es": o.que_es, "quien": o.quien, "encendida": clave in encendidas}
+             "que_es": o.que_es, "quien": o.quien, "experimental": o.experimental,
+             "encendida": clave in encendidas}
             for clave, o in _opcionales.OPCIONALES.items()]
 
 
@@ -3223,20 +3224,23 @@ def navegante() -> dict[str, Any]:
 
 
 def componentes() -> dict[str, Any]:
-    """Qué les falta a Navegante, Reuniones, el Puente KVM y el estudio para
-    funcionar (decisiones 293, 438 y 463). Lo lee el asistente para guiar, con los mismos
-    pasos que pintan las pantallas. Del puente, sin preguntarle si contesta:
-    eso sólo al pintar /puente."""
+    """Qué les falta a Navegante, Reuniones, el Puente KVM, el estudio y el
+    laboratorio de arquitecturas para funcionar (decisiones 293, 438, 463 y
+    492). Lo lee el asistente para guiar, con los mismos pasos que pintan las
+    pantallas. Del puente y de los kits con servicio, sin preguntarles si
+    contestan: eso sólo al pintar su pantalla."""
     from . import componentes as _c
     from . import reuniones as _r
     pasos = _c.pasos_navegante()
     del_puente = _c.pasos_puente()
-    # El estudio, sólo encendido (461) y sin preguntarle si contesta, como el
-    # puente: eso es de su pantalla.
-    del_estudio: dict[str, Any] = {"encendida": False, "pantalla": _c.PANTALLA["estudio"]}
-    if _opcionales.encendida("estudio"):
-        pasos_e = _c.pasos_estudio()
-        del_estudio.update(encendida=True, pasos=pasos_e, listo=_c.listo(pasos_e))
+    # Los kits con servicio (el estudio, el laboratorio), sólo encendidos (461,
+    # 492) y sin preguntarles si contestan, como el puente: eso es de su pantalla.
+    de_kits: dict[str, dict[str, Any]] = {}
+    for nombre, k in _c.KITS_CON_SERVICIO.items():
+        de_kits[nombre] = {"encendida": False, "pantalla": _c.PANTALLA[nombre]}
+        if _opcionales.encendida(k.opcional):
+            pasos_k = _c.pasos_kit(nombre)
+            de_kits[nombre].update(encendida=True, pasos=pasos_k, listo=_c.listo(pasos_k))
     return {
         "navegante": {"carpeta": str(_c.carpeta("navegador-lab")), "pasos": pasos,
                       "listo": _c.listo(pasos), "pantalla": _c.PANTALLA["navegador-lab"]},
@@ -3244,7 +3248,7 @@ def componentes() -> dict[str, Any]:
         "puente": {"carpeta": str(_c.carpeta("puente-kvm")), "pasos": del_puente,
                    "listo": _c.listo(del_puente), "pantalla": _c.PANTALLA["puente-kvm"],
                    "encendida": _opcionales.encendida("puente-kvm")},
-        "estudio": del_estudio,
+        **de_kits,
     }
 
 
@@ -3339,8 +3343,42 @@ def estudio(local: bool) -> dict[str, Any]:
         # también desde fuera; el botón sólo se ofrece desde la PC donde corre.
         from . import componentes as _c
         pasos = _c.pasos_estudio(estado)
+        datos.update(pasos=pasos, listo=_c.listo(pasos), se_puede_preparar=_c.se_puede_preparar("estudio"))
+    return datos
+
+
+# ─────────────────────── el laboratorio de arquitecturas ───────────────────────
+
+
+def arquitecturas(local: bool) -> dict[str, Any]:
+    """Lo que pinta /arquitecturas (decisión 492): si está encendido, si
+    contesta, con qué versión y si su profesor tiene `claude`, y cómo se abre
+    o se instala.
+
+    Es el único sitio donde se le pregunta al laboratorio
+    (`arquitecturas.estado`, un GET a loopback con 0,8 s de plazo): ni el raíl
+    ni el muestreo lo hacen. Apagado no se le pregunta nada. Contestando, si
+    hay versión nueva se mira con `git ls-remote` como mucho cada hora
+    (`kits.ultima_etiqueta`). La dirección sólo va si `local` (regla dura 8).
+    Sin contestar van sus pasos, que preguntan a systemd si lo hay."""
+    from . import arquitecturas as _a
+    from . import componentes as _c
+    if not _opcionales.encendida("arquitecturas"):
+        return {"encendida": False}
+    estado = _a.estado()
+    datos: dict[str, Any] = {"encendida": True, "local": local, "estado": estado,
+                             "profesor": _a.PROFESOR.get(estado.get("profesor") or "")}
+    if local:
+        datos["direccion"] = _a.direccion()
+    if estado["vivo"]:
+        nueva = _a.version_nueva(estado.get("version"))
+        if nueva:
+            datos.update(actualizar={"corre": estado.get("version"), "publicada": nueva},
+                         se_puede_preparar=True)
+    else:
+        pasos = _c.pasos_kit("arquitecturas", estado)
         datos.update(pasos=pasos, listo=_c.listo(pasos),
-                     se_puede_preparar=_e.kit() is not None or _e.en_catalogo())
+                     se_puede_preparar=_c.se_puede_preparar("arquitecturas"))
     return datos
 
 

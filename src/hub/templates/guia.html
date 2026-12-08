@@ -143,6 +143,7 @@
   <div class="fila">
     <div class="pila">
       <strong>{{ h.nombre }}: {{ 'encendido' if h.encendida else 'apagado' }}</strong>
+      {% if h.experimental %}<span class="insignia espera"><span class="glifo" aria-hidden="true">●</span><span>Experimental: aún se está probando</span></span>{% endif %}
       <span class="tenue">{{ h.que_es }} {{ h.quien }}</span>
       {% if h.encendida %}<a href="{{ h.ruta }}">Ir a {{ h.nombre }}</a>{% endif %}
     </div>

@@ -30,9 +30,12 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import json
+import os
 import re
 import subprocess
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import yaml
@@ -404,7 +407,12 @@ def instalar(id_kit: str, version: str, origen: str) -> Path:
     # (`--upload-pack=…` ejecuta lo que diga), no un repositorio (C-0122).
     orden = ["git", "clone", "--depth", "1", "--branch", f"v{version}", "--", origen, str(destino)]
     try:
-        r = subprocess.run(orden, capture_output=True, text=True, timeout=300)
+        # `GIT_TERMINAL_PROMPT=0`: un repositorio privado sin acceso pedía
+        # usuario por la terminal y esperaba los 5 minutos enteros (C-0544).
+        # Así falla al momento y dice por qué; las credenciales son las de
+        # git de quien lo corre, nunca del hub (regla dura 5).
+        r = subprocess.run(orden, capture_output=True, text=True, timeout=300,
+                           env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
     except subprocess.TimeoutExpired:
         _informar_clonado(id_kit, None, "tiempo_agotado")
         raise KitInvalido(f"no se pudo obtener {id_kit} {version} de {origen}: tardó más de 5 minutos")
@@ -425,7 +433,8 @@ def causa_de_git(dijo: str) -> str | None:
         return "sin_red"
     if "remote branch" in texto and "not found" in texto:
         return "version_no_publicada"
-    if "authentication failed" in texto or "permission denied" in texto or "repository not found" in texto:
+    if ("authentication failed" in texto or "permission denied" in texto or "repository not found" in texto
+            or "could not read username" in texto):
         return "sin_acceso_repo"
     if "no space left" in texto:
         return "disco_lleno"
@@ -478,8 +487,11 @@ def estado_en_catalogo(id_kit: str, datos: dict, proyectos: list) -> dict:
         return {"estado": "con-el-hub", "instalada": version}
     if resolver_en_desarrollo(id_kit, proyectos):
         return {"estado": "en-desarrollo", "instalada": None}
-    ya = ruta_de(id_kit, version)
-    if not ya.is_dir():
+    if version == ULTIMA:
+        # Lo apuntado, sin red: esto lo pinta el inventario, que no espera a git.
+        version = ultima_etiqueta(str(datos.get("origen") or ""), red=False) or ""
+    ya = ruta_de(id_kit, version) if _VERSION.match(version) else None
+    if ya is None or not ya.is_dir():
         otras = instalados().get(id_kit) or []
         return {"estado": "otra-version" if otras else "sin-instalar",
                 "instalada": otras[-1] if otras else None}
@@ -502,7 +514,189 @@ def instalar_del_catalogo(id_kit: str) -> Path:
         raise KitInvalido(f"«{id_kit}» no está en el catálogo")
     if str(datos.get("origen") or "") == "interno":
         raise KitInvalido(f"«{id_kit}» viene con el hub: no hay nada que instalar")
-    return instalar(id_kit, str(datos.get("version") or ""), str(datos.get("origen") or ""))
+    version = version_publicada(id_kit, fresca=True)
+    if not version:
+        if str(datos.get("version") or "") == ULTIMA:
+            raise KitInvalido(f"no se pudo saber la última versión de «{id_kit}»: {_SIN_ETIQUETA}")
+        raise KitInvalido(f"«{id_kit}» no dice su versión en el catálogo")
+    return instalar(id_kit, version, str(datos.get("origen") or ""))
+
+
+# ───────────────────── las versiones de un kit del catálogo ─────────────────────
+#
+# El estudio (461) y el laboratorio de arquitecturas (492) preguntan lo mismo
+# —si está en el catálogo, qué versión hay publicada, si la que corre es más
+# vieja—: vive aquí, con el id como parámetro, y sus módulos lo envuelven.
+
+#: La versión de un kit cuyo catálogo no la fija: la etiqueta `vX.Y` más alta
+#: de su repositorio. Es la de un kit propio declarado por `declarar_propio`:
+#: su catálogo no se pone al día con el `git pull` del hub.
+ULTIMA = "ultima"
+
+#: Las etiquetas de un kit: `vX.Y`, como `_VERSION`.
+ETIQUETA_KIT = re.compile(r"refs/tags/v(\d+\.\d+)$")
+#: Cada cuánto se vuelve a preguntar al repositorio, como mucho.
+CADA_ETIQUETA = timedelta(hours=1)
+_SIN_ETIQUETA = ("su repositorio no contesta o no tiene ninguna etiqueta vX.Y; "
+                 "comprueba que tienes acceso con git ls-remote --tags <dirección>")
+
+
+def en_catalogo(id_kit: str) -> bool:
+    """Si el catálogo sabe de dónde traer ese kit."""
+    return id_kit in catalogo()
+
+
+def version_publicada(id_kit: str, fresca: bool = False) -> str | None:
+    """La versión del kit que da el catálogo, o None si no está o no se sabe.
+
+    Con `version: ultima`, la etiqueta más alta de su repositorio, mirada como
+    mucho cada hora (`ultima_etiqueta`); `fresca` pregunta ahora, para
+    instalar."""
+    datos = catalogo().get(id_kit) or {}
+    version = str(datos.get("version") or "")
+    if version == ULTIMA:
+        return ultima_etiqueta(str(datos.get("origen") or ""), forzar=fresca)
+    return version or None
+
+
+def _x_y(version: str | None) -> str | None:
+    """`0.1.0` → `0.1`: lo que corre puede decir su versión con tres números,
+    y los kits se publican con dos."""
+    m = re.match(r"(\d+)\.(\d+)", version or "")
+    return f"{m.group(1)}.{m.group(2)}" if m else None
+
+
+def version_nueva(id_kit: str, corre: str | None) -> str | None:
+    """La publicada si es más nueva que la que corre; si no, o si alguna no se
+    sabe, None. Inventarse un orden sería peor que callar (regla dura 13)."""
+    publicada = version_publicada(id_kit)
+    corre = _x_y(corre)
+    if not corre or not publicada or not _VERSION.match(publicada):
+        return None
+    return publicada if es_mas_nueva(publicada, corre) else None
+
+
+def _archivo_etiquetas() -> Path:
+    return config.HUB_HOME / "kits-etiquetas.json"
+
+
+def _clave_origen(origen: str) -> str:
+    """El origen, por su huella y no en claro: una dirección puede llevar un
+    usuario, y a este archivo no le hace falta saberlo (regla dura 5)."""
+    return hashlib.sha256(origen.encode("utf-8")).hexdigest()[:24]
+
+
+def _leer_etiquetas() -> dict:
+    try:
+        datos = json.loads(_archivo_etiquetas().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return datos if isinstance(datos, dict) else {}
+
+
+def ultima_etiqueta(origen: str, forzar: bool = False, red: bool = True,
+                    ahora: datetime | None = None) -> str | None:
+    """La etiqueta `vX.Y` más alta del repositorio de un kit, sin la `v`.
+
+    Como `version.buscar_remota`: `git ls-remote --tags --refs` con 20 s de
+    plazo y sin preguntar por la terminal, apuntado en `HUB_HOME` y mirado
+    como mucho cada hora; un fallo no borra lo que se sabía. Con
+    `HUB_BUSCAR_VERSIONES=0`, o con `red=False`, sólo lo apuntado. `forzar`
+    pregunta ya (para instalar). Nunca lanza: si no se sabe, None.
+
+    🔴 Usa las credenciales de git de quien corre el hub, nunca unas suyas: el
+    hub no guarda ninguna (regla dura 5)."""
+    if not origen or origen.startswith("-") or origen == "interno":
+        return None
+    clave = _clave_origen(origen)
+    previa = _leer_etiquetas().get(clave) or {}
+    ahora = ahora or datetime.now(timezone.utc)
+    sin_red = not red or (os.environ.get("HUB_BUSCAR_VERSIONES", "1") == "0" and not forzar)
+    if not forzar and not sin_red:
+        try:
+            if ahora - datetime.fromisoformat(previa["mirado_en"]) < CADA_ETIQUETA:
+                sin_red = True
+        except (KeyError, TypeError, ValueError):
+            pass
+    if sin_red:
+        return previa.get("ultima")
+    datos = {**previa, "mirado_en": ahora.isoformat(timespec="seconds")}
+    try:
+        r = subprocess.run(["git", "ls-remote", "--tags", "--refs", "--", origen],
+                           capture_output=True, text=True, timeout=20,
+                           env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+        if r.returncode != 0:
+            datos["error"] = causa_de_git(r.stderr) or "git ls-remote falló"
+        else:
+            from . import version as _version
+            vistas = _version.etiquetas(r.stdout, forma=ETIQUETA_KIT, orden=_orden_version)
+            datos["ultima"] = vistas[-1] if vistas else None
+            datos.pop("error", None)
+    except (OSError, subprocess.SubprocessError):
+        datos["error"] = "no se pudo ejecutar git"
+    try:
+        todos = _leer_etiquetas()
+        todos[clave] = datos
+        archivo = _archivo_etiquetas()
+        archivo.parent.mkdir(parents=True, exist_ok=True)
+        aparte = archivo.with_name(archivo.name + ".tmp")
+        aparte.write_text(json.dumps(todos, ensure_ascii=False) + "\n", encoding="utf-8")
+        aparte.replace(archivo)
+    except OSError:
+        pass  # sin apuntarlo se vuelve a preguntar la próxima vez; nada más
+    return datos.get("ultima")
+
+
+# Un origen admitido: `https://` sin usuario ni contraseña dentro, o `git@…:`
+# / `ssh://`. Nada con espacios ni que empiece por `-` (C-0122).
+_ORIGEN_HTTPS = re.compile(r"https://[A-Za-z0-9.-]+(:\d+)?/[A-Za-z0-9._~/-]+")
+_ORIGEN_SSH = re.compile(r"(git@[A-Za-z0-9.-]+:|ssh://git@[A-Za-z0-9.-]+(:\d+)?/)[A-Za-z0-9._~/-]+")
+
+
+def archivo_propio() -> Path:
+    """El catálogo propio de esta instalación (se fusiona sobre el del repo)."""
+    return config.HUB_HOME / "kits.yml"
+
+
+def declarar_propio(id_kit: str, origen: str, version: str = ULTIMA) -> Path:
+    """Apunta un kit en el catálogo propio de esta instalación, `HUB_HOME/kits.yml`.
+
+    Es el único que escribe ese archivo (también se edita a mano). Lo usa la
+    sesión de «Preparar con Claude» para un kit de repositorio privado (492):
+    su dirección no va nunca en el `kits.yml` del repo, que se publica. Las
+    demás entradas se conservan (sus comentarios no: el archivo se vuelve a
+    escribir entero); una con el mismo id se sustituye. Se escribe aparte y se
+    renombra. Lanza `KitInvalido` si el id, el origen o la versión no valen, o
+    si el archivo existe y no se entiende: entonces no se toca.
+
+    🔴 Una dirección con usuario o contraseña dentro (`https://yo:token@…`) no
+    se admite: sería guardar un secreto (regla dura 5)."""
+    if not _ID_KIT.match(id_kit or ""):
+        raise KitInvalido(f"«{id_kit}» no es un id de kit (minúsculas, números y guiones)")
+    origen = (origen or "").strip()
+    if not (_ORIGEN_HTTPS.fullmatch(origen) or _ORIGEN_SSH.fullmatch(origen)):
+        raise KitInvalido("la dirección tiene que ser https://servidor/usuario/repo (sin usuario ni "
+                          "contraseña dentro) o git@servidor:usuario/repo")
+    if version != ULTIMA and not _VERSION.match(version or ""):
+        raise KitInvalido(f"«{version}» no es una versión: X.Y, o «{ULTIMA}»")
+    ruta = archivo_propio()
+    datos: dict = {}
+    if ruta.exists():
+        try:
+            datos = yaml.safe_load(ruta.read_text(encoding="utf-8")) or {}
+        except (OSError, yaml.YAMLError) as exc:
+            raise KitInvalido(f"{ruta} no se entiende; arréglalo o bórralo: {exc}") from exc
+        if not isinstance(datos, dict) or not isinstance(datos.get("kits") or [], list):
+            raise KitInvalido(f"{ruta} no tiene la forma de siempre (kits: [...]); arréglalo o bórralo")
+    entradas = [e for e in (datos.get("kits") or []) if not (isinstance(e, dict) and e.get("id") == id_kit)]
+    entradas.append({"id": id_kit, "version": version, "origen": origen})
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    aparte = ruta.with_name(ruta.name + ".tmp")
+    aparte.write_text("# Kits propios de esta instalación: se fusionan sobre el kits.yml del hub.\n"
+                      + yaml.safe_dump({**datos, "kits": entradas}, allow_unicode=True, sort_keys=False),
+                      encoding="utf-8")
+    aparte.replace(ruta)
+    return ruta
 
 
 # ───────────────────────── el registro del consumidor ─────────────────────────

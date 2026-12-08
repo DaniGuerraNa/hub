@@ -1207,8 +1207,8 @@ dialog.paleta li .detalle {
   {{ entrada_rail('/trabajo', 'trabajo', 'Trabajo', 'terminal') }}
   {{ entrada_rail('/secretario', 'secretario', rail.secretario_nombre or 'Secretario', 'secretario') }}
   {{ entrada_rail('/tablero', 'tablero', 'Tablero', 'lapiz') }}
-  {% set ver_rail = rail.version %}{# El Puente KVM y el estudio son herramientas
-     opcionales (438, 461): apagado no sale, y el raíl se pinta como si no existiera.
+  {% set ver_rail = rail.version %}{# El Puente KVM, el estudio y el laboratorio son
+     herramientas opcionales (438, 461, 492): apagado no sale, y el raíl se pinta como si no existiera.
      El comentario pegado a la línea de arriba: en una suya dejaría un salto
      de más en cada página. #}
   {% set grupos_rail = [
@@ -1218,7 +1218,8 @@ dialog.paleta li .detalle {
         ('/navegante', 'navegante', 'Navegante', 'navegador'),
         ('/reuniones', 'reuniones', 'Reuniones', 'reunion')]
         + ([('/puente', 'puente', 'Puente KVM', 'teclado')] if 'puente-kvm' in (rail.opcionales or []) else [])
-        + ([('/estudio', 'estudio', 'Estudio', 'imagen')] if 'estudio' in (rail.opcionales or []) else [])),
+        + ([('/estudio', 'estudio', 'Estudio', 'imagen')] if 'estudio' in (rail.opcionales or []) else [])
+        + ([('/arquitecturas', 'arquitecturas', 'Arquitecturas', 'pilas')] if 'arquitecturas' in (rail.opcionales or []) else [])),
       ('Proyectos', 'rejilla', 0, [
         ('/inventario', 'inventario', 'Inventario', 'lineas'),
         ('/archivos', 'archivos', 'Archivos', 'carpeta'),

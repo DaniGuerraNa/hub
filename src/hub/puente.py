@@ -36,7 +36,6 @@ Nunca lo que dice el aviso.
 
 from __future__ import annotations
 
-import os
 import re
 from typing import Any
 
@@ -76,11 +75,7 @@ MOTIVO_MAX = 160
 
 def puerto() -> int:
     """`PUENTE_PUERTO` si es un puerto; si no, el de siempre."""
-    try:
-        n = int(os.environ.get("PUENTE_PUERTO") or PUERTO_POR_OMISION)
-    except ValueError:
-        return PUERTO_POR_OMISION
-    return n if 0 < n < 65536 else PUERTO_POR_OMISION
+    return consulta_local.puerto("PUENTE_PUERTO", PUERTO_POR_OMISION)
 
 
 def direccion() -> str:

@@ -76,7 +76,8 @@ PASOS: dict[str, tuple[str, ...]] = {
 
 #: Lo que se prepara con «Preparar con Claude» (`componentes.ENCARGOS` y el de
 #: Acceso). Lo compara con aquéllos `tests/test_informes_esquema.py`.
-PREPARABLES = ("navegador-lab", "reuniones", "puente-kvm", "puente-kvm-movil", "estudio", "acceso", "actualizacion")
+PREPARABLES = ("navegador-lab", "reuniones", "puente-kvm", "puente-kvm-movil", "estudio", "arquitecturas",
+               "acceso", "actualizacion")
 #: Los servicios del hub (`salud.SERVICIOS`, que los lee de `unidades.sh`).
 SERVICIOS = ("hub-web", "hub-snapshotter", "hub-canal", "hub-encargos", "hub-secretario")
 DE_WEB = ("pantalla", "api")
