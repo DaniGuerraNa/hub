@@ -79,6 +79,12 @@ NO_SE_VISITAN = {
     "/acceso/alta/{codigo}": "canjea un código de alta: abrirla ya es usarlo",
     "/terminal": "sólo redirige a /trabajo, que ya se visita",
     "/api/sesiones": "lee todos los transcripts de Claude Code: segundos de disco, y no es una pantalla",
+    # Las pide sólo el servicio del Puente KVM, nunca una página: con el puente
+    # apagado (como viene) dan 404, y con `Sec-Fetch-Site` —que un navegador
+    # siempre manda— 403, a propósito (494).
+    "/api/reuniones/puente": "la pide el Puente KVM, no una pantalla: un navegador recibe 403 a propósito (494)",
+    "/api/reuniones/puente/{id_}": "la pide el Puente KVM, no una pantalla: un navegador recibe 403 a propósito (494)",
+    "/api/reuniones/puente/{id_}/foto/{segundo}": "la pide el Puente KVM, no una pantalla (494)",
     # Lo que sirve es de quien las dibuja, no del hub: una antigua que pida algo
     # a un CDN lo tiene cortado por su CSP a propósito, y el recorrido lo
     # contaría como un fallo del hub. En el producto, además, no hay carpeta.

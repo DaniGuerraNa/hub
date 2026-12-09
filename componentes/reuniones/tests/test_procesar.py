@@ -71,9 +71,11 @@ def test_comprimir_deja_opus_que_dura_lo_mismo_borra_el_wav_y_se_sigue_transcrib
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", MUESTRAS / "sample_reminder.wav", "-ar", "48000",
                     "-ac", "2", c / "reunion.wav"], check=True)
     (c / "meta.json").write_text(json.dumps({"id": c.name, "inicio": 0, "fin": 8}))
+    (c / "compartida.json").write_text('{"partes": ["resumen"]}')
     dur = comprimir.duracion(c / "reunion.wav")
     r = comprimir.comprimir(c)
     assert not (c / "reunion.wav").exists() and (c / "reunion.opus").exists()
+    assert (c / "compartida.json").read_text() == '{"partes": ["resumen"]}', "lo deja el puente: no se toca"
     assert abs(comprimir.duracion(c / "reunion.opus") - dur) < 0.5
     assert r["despues"] < r["antes"] / 10
     assert comprimir.comprimida(c)
@@ -102,3 +104,20 @@ def test_no_se_comprime_mientras_se_procesa(tmp_path):
     with pytest.raises(RuntimeError, match="procesando"):
         comprimir.comprimir(c)
     assert (c / "reunion.wav").exists()
+
+
+def test_rehacer_borra_lo_procesado_pero_no_lo_que_la_persona_compartio(tmp_path, monkeypatch):
+    """`compartida.json` lo deja el Puente KVM (decisión 494 del hub): volver
+    a procesar no le quita a Claude lo que ella le dio."""
+    import sys
+    monkeypatch.setenv("REUNIONES_RAIZ", str(tmp_path))
+    c = tmp_path / "20261020-100000-kvm"
+    c.mkdir()
+    for n in ("transcripcion.json", "transcripcion.md", "resumen.json", "resumen.md", "procesado.json"):
+        (c / n).write_text("{}")
+    (c / "compartida.json").write_text('{"partes": ["transcripcion"]}')
+    vistos = []
+    monkeypatch.setattr(procesar, "procesar", lambda d, resumen=True: vistos.append(sorted(p.name for p in d.iterdir())) or {})
+    monkeypatch.setattr(sys, "argv", ["reuniones", "procesar", c.name, "--rehacer"])
+    procesar.main()
+    assert vistos == [["compartida.json"]]

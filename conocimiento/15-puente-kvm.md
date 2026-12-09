@@ -220,6 +220,26 @@ empiezan, porque graba a otras personas.
   se queda en los datos del puente (`PUENTE_HOME/reuniones`), y la
   transcripción va a Claude para el resumen, como la de cualquier reunión.
 
+### Darle una reunión al Claude del puente
+
+El Claude del puente no abre la carpeta de las grabaciones: son de otras
+personas. Si quieres que use lo que se explicó en una reunión, **se la das
+tú**: en la pantalla del puente, «Darle una reunión a Claude» (o se abre
+sola cuando él te la pide, diciendo para qué) enseña tus reuniones grabadas
+por el puente. Marcas una y qué puede leer de ella:
+
+- **Transcripción**: lo dicho, con la hora y el nombre de cada voz si se
+  los pusiste en Reuniones.
+- **Resumen**: el que hizo Reuniones del hub.
+- **Fotos**: las capturas de la pantalla compartida, una a una.
+
+El audio no está entre las opciones: no se le da nunca. Lo que marcas queda
+compartido para esa reunión hasta que lo desmarques, y Claude lo consulta las
+veces que necesite sin volver a preguntarte; lo que ya leyó no se borra de su
+conversación al quitarlo. Una reunión que aún se está procesando no le da
+texto: tiene que terminar. Por dentro, Claude se la pide al hub, que sólo
+contesta a programas de esta misma máquina y sólo con lo que marcaste.
+
 ## Al actualizar y al desinstalar el hub
 
 - **Al actualizar el hub, el puente se reinicia solo** si tiene su servicio

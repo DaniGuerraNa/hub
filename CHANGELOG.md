@@ -13,6 +13,20 @@ bash scripts/actualizar.sh
 Al terminar te enseña esta misma lista, sólo con las versiones que acabas de
 cruzar.
 
+## 0.24.0 — 2026-12-08
+
+### Qué tienes que hacer
+
+- Nada en el hub. Para usarlo hace falta el Puente KVM con «Reuniones para Claude»: al actualizar, ponlo al día y reabre la conversación de Claude del puente para que vea sus herramientas nuevas.
+
+### Nuevo
+
+- **El Claude del Puente KVM puede leer una reunión del Mac, si tú se la das.** En la pantalla del puente, «Darle una reunión a Claude» (o cuando él te la pida) abre la lista de tus reuniones grabadas por el puente: marcas una y qué puede leer —transcripción, resumen o fotos de la pantalla— y «Guardar». Queda compartida hasta que la desmarques, sin volver a preguntarte. El audio no se le da nunca, y Claude sigue sin poder abrir la carpeta de las grabaciones: se la pide al hub, que sólo le da lo que marcaste.
+
+### Qué cambia en lo que ya usabas
+
+- **El secretario lee las reuniones largas enteras**, por páginas: antes se quedaba con las primeras 1500 frases. Mientras una reunión se está procesando, ya no lee la transcripción a medias: te dice que espere a que termine.
+
 ## 0.23.0 — 2026-12-08
 
 ### Qué tienes que hacer

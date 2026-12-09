@@ -152,7 +152,9 @@ def test_grabar_lo_decide_la_persona_y_no_claude():
 def test_el_mcp_no_tiene_nada_para_grabar_reuniones():
     from puente_kvm import mcp_servidor
     nombres = {t.name for t in mcp_servidor.mcp._tool_manager.list_tools()}
-    assert nombres and not any("reunion" in n or "grabar" in n for n in nombres)
+    # Leer lo que ella comparte y pedírselo sí (decisión 494 del hub); empezar o parar una grabación, no.
+    de_reunion = {n for n in nombres if "reunion" in n or "grabar" in n}
+    assert nombres and de_reunion == {"pedir_reunion", "leer_reunion"}
 
 
 def test_con_una_tarea_de_claude_en_marcha_no_empieza():

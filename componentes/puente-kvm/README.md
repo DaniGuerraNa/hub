@@ -114,7 +114,13 @@ Todo se hace en **una sola pantalla: http://127.0.0.1:8794**.
      por el JetKVM). Al pararla, Reuniones del hub la transcribe y la resume
      sola. Lo pulsas tú: Claude no tiene herramienta para empezarla ni
      pararla, y sus permisos le niegan leer esa carpeta (una barrera contra
-     descuidos, como con la contraseña, no contra quien la salte). En
+     descuidos, como con la contraseña, no contra quien la salte).
+     **«Reuniones para Claude»**, en el panel, es donde eliges qué reunión
+     puede leer Claude y qué partes (la transcripción, el resumen, las fotos
+     de la pantalla; el audio, nunca), con «Darle una reunión a Claude» o
+     cuando él te la pide (se abre solo, con su motivo). Queda compartida
+     hasta que la desmarques; lo que ya leyó no se borra de su conversación.
+     Lo lee a través del hub, así que necesita el hub en marcha. En
      el Mac, una vez: Ajustes del Sistema → Sonido → Salida → el dispositivo
      USB del JetKVM (no «JetKVM v1», que es la pantalla); para oírla a la vez,
      un «dispositivo de salida múltiple» en Configuración de Audio MIDI (viene

@@ -101,7 +101,8 @@ un token de Hugging Face una vez: los pasos están en
 `componentes/reuniones/README.md`, «Separar las voces».
 
 🔴 Lo grabado es contenido de tu trabajo y de otras personas. Se queda en tu
-máquina; lo único que sale es el texto de la transcripción, para el resumen.
+máquina; lo único que sale es el texto de la transcripción, para el resumen,
+y lo que tú le des de una reunión del Mac al Claude del Puente KVM.
 
 ### Grabar una reunión del Mac
 
@@ -117,6 +118,11 @@ Al pararla sale aquí, como «Mac (JetKVM)», y **se procesa sola en unos
 minutos**, de una en una y nunca a la vez que otra; si no quieres esperar,
 «Procesar» en su página. Con el puente apagado, sus reuniones no se ven aquí.
 Más detalle: «Puente KVM», «Grabar una reunión del Mac».
+
+El Claude del puente puede leer una de estas reuniones sólo si se la das tú,
+desde la pantalla del puente y con las partes que elijas (transcripción,
+resumen, fotos; el audio nunca): «Puente KVM», «Darle una reunión al Claude
+del puente».
 
 ## Si algo no va
 

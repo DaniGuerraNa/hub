@@ -38,8 +38,8 @@ from fastapi.templating import Jinja2Templates
 from PIL import Image, ImageDraw, ImageFont
 from starlette.background import BackgroundTask
 
-from . import (cambios, comprobar, config, conversaciones, foco, hid, huellas, jiggler, lecturas, mediciones, movil,
-               navegar, ocr, pedidos, reinicio, repertorio, reunion, teclados, terminal, vigilancia)
+from . import (cambios, compartir, comprobar, config, conversaciones, foco, hid, huellas, jiggler, lecturas, mediciones,
+               movil, navegar, ocr, pedidos, reinicio, repertorio, reunion, teclados, terminal, vigilancia)
 from .control import PERMISOS, TOPE_CARACTERES, TOPE_LINEAS, Bitacora, Control, Permiso, SinControl
 from .dispositivo import AparatoNoDisponible, Dispositivo
 from .motor import RETARDO_VIDEO_MAX_MS, Motor, Ocupado, PantallaInesperada
@@ -224,6 +224,8 @@ class Puente:
         # «Ver el Mac desde el teléfono» (decisión 472 del hub y su enmienda):
         # guardado, así que un reinicio no la deja sin él estando fuera.
         self.movil = movil.Estado.cargar()
+        # Claude pidiendo una reunión (decisión 494 del hub): uno a la vez, en memoria.
+        self.reuniones_pedido = compartir.Pedidos()
 
     def usando_el_mac(self) -> bool:
         """Alguien mueve el Mac ahora (Claude con el control, una tarea o la persona
@@ -711,6 +713,14 @@ def crear_app(dispositivo: Dispositivo | None = None, hosts: set[str] | None = N
         if req.headers.get("origin") and not mismo_origen(req):
             raise HTTPException(403, "origen no admitido")
 
+    def solo_de_claude(req: Request) -> None:
+        """Lo que sólo pide el MCP, nunca una página: un navegador manda siempre
+        `Sec-Fetch-Site` (también un `<img>` sin `Origin`), un programa no. Así
+        ninguna web abierta en este equipo sabe siquiera si una foto existe (494)."""
+        de_claude(req)
+        if req.headers.get("sec-fetch-site"):
+            raise HTTPException(403, "esto lo pide Claude, no una página")
+
     async def cuerpo(req: Request) -> dict:
         try:
             return await req.json()
@@ -830,6 +840,9 @@ def crear_app(dispositivo: Dispositivo | None = None, hosts: set[str] | None = N
                 "claude": p.actividad.publico(), "error_conexion": p.error_conexion, "tarea": p.motor.tarea,
                 "conectando": p.conectando,
                 "reunion": p.grabadora.estado(),
+                # Claude pide una reunión (decisión 494 del hub): el panel se abre con
+                # su motivo. Fuera de `PARA_CLAUDE`: Claude lo sigue por su ruta.
+                "reuniones_pedido": p.reuniones_pedido.abierto(),
                 # El puerto del teléfono y si está encendido (decisión 472 del hub).
                 "movil": p.movil.publico(),
                 "jiggler_texto": jiggler.describir(disp.get("jiggler")),
@@ -1833,6 +1846,160 @@ def crear_app(dispositivo: Dispositivo | None = None, hosts: set[str] | None = N
         p.bitacora.apuntar("reunion", f"termina la reunión {r['id']}: {r['segundos'] // 60} min, {r['fotos']} "
                            "fotos" + ("" if r["con_sonido"] else ", sin que llegara sonido"), quien="persona")
         return r
+
+    # ── reuniones para Claude (decisión 494 del hub, `compartir.py`) ────────
+    # Ella elige qué reunión lee Claude y qué partes; el texto y las fotos los
+    # sirve el hub, que es quien comprueba lo compartido. Aquí ni se lee la
+    # carpeta ni se apunta contenido: la bitácora dice qué reunión y qué partes.
+    def de_la_pagina(req: Request) -> None:
+        """Un GET de la propia pantalla del puente: el navegador pone
+        `Sec-Fetch-Site: same-origin` (un GET de la misma web no lleva `Origin`),
+        y las herramientas de Claude no lo ponen. Como `de_la_persona`, es una
+        barrera contra descuidos, no contra quien quiera saltarla."""
+        if (req.headers.get("origin") and not mismo_origen(req)) or req.headers.get("sec-fetch-site") != "same-origin":
+            raise HTTPException(403, "esto lo pide la pantalla del puente")
+
+    async def del_hub(ruta: str, params: dict | None = None, espera: float = 10):
+        try:
+            return await movil.al_hub(ruta, params=params, espera=espera)
+        except movil.SinHub as e:
+            raise HTTPException(503, "El hub no contesta en esta máquina: las reuniones las da el hub, y tiene que "
+                                     "estar en marcha, con el Puente KVM encendido.") from e
+
+    def texto_del_hub(r) -> str:
+        try:
+            d = r.json()
+            return str(d.get("error") or d.get("detail") or "")[:200] if isinstance(d, dict) else ""
+        except ValueError:
+            return ""
+
+    def sin_reunion(r) -> HTTPException:
+        """Lo que contestó el hub a una reunión que no dio, dicho para Claude."""
+        if r.status_code == 403:
+            return HTTPException(403, "Esa reunión (o esa parte) no está compartida contigo: pídesela con "
+                                      "pedir_reunion y di para qué.")
+        if r.status_code == 404:
+            return HTTPException(404, "No existe esa reunión del puente.")
+        detalle = texto_del_hub(r)
+        return HTTPException(503, f"El hub no la dio (HTTP {r.status_code}{': ' + detalle if detalle else ''}): mira "
+                                  "que el Puente KVM y Reuniones estén encendidos en el hub.")
+
+    async def reuniones_del_hub() -> list:
+        r = await del_hub("/api/reuniones/puente")
+        if r.status_code != 200:
+            detalle = texto_del_hub(r)
+            raise HTTPException(503, f"El hub no da las reuniones del puente (HTTP {r.status_code}"
+                                     f"{': ' + detalle if detalle else ''}): mira que el Puente KVM y Reuniones "
+                                     "estén encendidos en el hub.")
+        try:
+            lista = r.json().get("reuniones")
+        except (ValueError, AttributeError):
+            lista = None
+        if not isinstance(lista, list):
+            raise HTTPException(503, "El hub contestó algo que no se entiende al pedirle las reuniones.")
+        return lista
+
+    @app.get("/api/reuniones")
+    async def api_reuniones(req: Request):
+        """Todas las reuniones del puente, para el panel «Reuniones para Claude»."""
+        de_la_pagina(req)
+        lista = []
+        for r in await reuniones_del_hub():
+            if isinstance(r, dict) and compartir.valido(r.get("id")):
+                lista.append({k: r.get(k) for k in ("id", "titulo", "fecha", "duracion_s", "estado")}
+                             | {"partes": compartir.filtrar(r.get("partes"))})
+        return {"reuniones": lista, "partes": compartir.PARTES}
+
+    @app.post("/api/reuniones/{id_}/compartir")
+    async def api_compartir(req: Request, id_: str):
+        """Lo que la persona comparte de una reunión: escribe `compartida.json`, o
+        lo borra con una lista vacía. Sólo ella, con su clic (`Origin`)."""
+        de_la_persona(req)
+        p, partes = puente(req), (await cuerpo(req)).get("partes")
+        if not isinstance(partes, list):
+            raise HTTPException(400, "«partes» va como una lista (vacía para dejar de compartirla)")
+        try:
+            quedan = compartir.poner(id_, partes)
+        except compartir.NoExiste as e:
+            raise HTTPException(404, str(e)) from e
+        p.bitacora.apuntar("reuniones", f"comparte con Claude la reunión {id_}: {', '.join(quedan)}" if quedan
+                           else f"deja de compartir con Claude la reunión {id_}", quien="persona")
+        return {"id": id_, "partes": quedan}
+
+    @app.get("/api/claude/reuniones")
+    async def api_claude_reuniones(req: Request):
+        """Para `leer_reunion` sin id: sólo las que ella compartió, y sólo sus datos."""
+        solo_de_claude(req)
+        lista = compartir.compartidas(await reuniones_del_hub())
+        puente(req).bitacora.apuntar("reuniones", f"Claude mira qué reuniones le compartiste ({len(lista)})")
+        return {"reuniones": lista}
+
+    @app.get("/api/claude/reuniones/{id_}")
+    async def api_claude_reunion(req: Request, id_: str, desde: int = 0):
+        """Una página de la reunión, tal cual la da el hub (él comprueba lo compartido)."""
+        solo_de_claude(req)
+        if not compartir.valido(id_):
+            raise HTTPException(404, "No existe esa reunión del puente (el id es AAAAMMDD-HHMMSS-kvm).")
+        desde = max(0, int(desde))
+        r = await del_hub(f"/api/reuniones/puente/{id_}", params={"desde": desde}, espera=30)
+        if r.status_code != 200:
+            raise sin_reunion(r)
+        try:
+            datos = r.json()
+        except ValueError:
+            datos = None
+        if not isinstance(datos, dict):
+            raise HTTPException(503, "El hub contestó algo que no se entiende al pedirle la reunión.")
+        puente(req).bitacora.apuntar("reuniones", f"Claude lee la reunión {id_}"
+                                     + (f" desde el segundo {desde}" if desde else ""))
+        return datos
+
+    @app.get("/api/claude/reuniones/{id_}/foto/{segundo}.jpg")
+    async def api_claude_foto(req: Request, id_: str, segundo: int):
+        solo_de_claude(req)
+        if not compartir.valido(id_) or segundo < 0:
+            raise HTTPException(404, "No existe esa foto (el id es AAAAMMDD-HHMMSS-kvm y el segundo, 0 o más).")
+        r = await del_hub(f"/api/reuniones/puente/{id_}/foto/{segundo}", espera=30)
+        if r.status_code != 200:
+            raise sin_reunion(r) if r.status_code != 404 else HTTPException(404, "No hay foto en ese segundo.")
+        if not r.headers.get("content-type", "").startswith("image/jpeg"):
+            raise HTTPException(503, "El hub no contestó con una imagen.")
+        puente(req).bitacora.apuntar("reuniones", f"Claude mira la foto del segundo {segundo} de la reunión {id_}")
+        return Response(r.content, media_type="image/jpeg")
+
+    @app.post("/api/reuniones/pedido")
+    async def api_pedir_reunion(req: Request):
+        """`pedir_reunion`: abre el panel en la pantalla con el motivo de Claude.
+        Uno a la vez; uno nuevo sustituye al anterior. No toca el control del Mac."""
+        de_claude(req)
+        p = puente(req)
+        try:
+            pedido = p.reuniones_pedido.abrir((await cuerpo(req)).get("motivo"))
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        p.bitacora.apuntar("reunion_pedida", "Claude pide que le compartas una reunión: elige en «Reuniones para "
+                                             "Claude»", pedido=pedido.id)
+        return pedido.publico()
+
+    @app.get("/api/reuniones/pedido/{id_}")
+    async def api_pedido_reunion(req: Request, id_: str):
+        de_claude(req)
+        return puente(req).reuniones_pedido.de(id_)
+
+    @app.post("/api/reuniones/pedido/{id_}/cerrar")
+    async def api_cerrar_pedido(req: Request, id_: str):
+        """Ella guardó lo que comparte («guardado») o no compartió nada («descartado»)."""
+        de_la_persona(req)
+        p = puente(req)
+        try:
+            pedido = p.reuniones_pedido.cerrar(id_, (await cuerpo(req)).get("como"))
+        except compartir.NoExiste as e:
+            raise HTTPException(409, str(e)) from e
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        p.bitacora.apuntar("reuniones", "guardó lo que comparte con Claude" if pedido.estado == "guardado"
+                           else "no le compartió ninguna reunión a Claude ahora", quien="persona")
+        return pedido.publico()
 
     @app.post("/api/simulador/guardar")
     async def api_sim_guardar(req: Request):

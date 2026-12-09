@@ -138,6 +138,7 @@ teléfono sólo ve que está apagado y el botón de encender.
 | `PUENTE_HOME` | dónde guarda lecturas, cambios, bitácora y reuniones grabadas (si la cambias, ponla igual al hub, que lee ahí las reuniones) | `~/.local/share/puente-kvm` |
 | `PUENTE_TRABAJO` | dónde trabaja Claude (y `trabajo/`), fuera del código | la carpeta del código |
 | `PUENTE_ENTORNO` | el archivo de la contraseña | `~/.config/puente-kvm/entorno` |
+| `PUENTE_HUB_PUERTO` | el puerto del hub de esta máquina, al que el puente pregunta (el aparato del teléfono, las reuniones para Claude) | el de `HUB_PORT`, o 8787 |
 
 Con systemd, ponlas al instalar (`PUENTE_PUERTO=8800 bash scripts/servicio.sh
 instalar`): quedan en la unidad.

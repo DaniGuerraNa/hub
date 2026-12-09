@@ -318,6 +318,8 @@
     pintarClaude(e.claude || {});
     pintarConversacion(e);
     if (window.PuenteReunion && e.reunion) window.PuenteReunion(e.reunion);
+    // Claude pide una reunión (decisión 494 del hub): el panel se abre con su motivo (reuniones.js).
+    if (window.PuenteReunionesClaude) window.PuenteReunionesClaude(e.reuniones_pedido || null);
     if (e.jiggler_texto) pintarJiggler(((e.dispositivo || {}).jiggler || {}).encendido, e.jiggler_texto);
   }
 
@@ -374,9 +376,19 @@
   }
   for (const h of $$('#claude-eventos [data-t]')) ultimoEventoClaude = Math.max(ultimoEventoClaude, Number(h.dataset.t));
 
+  // Varios sondeos pueden ir a la vez (el reloj y tras cada botón): una respuesta
+  // que llega después de otra más nueva no pinta, o devolvería un estado viejo
+  // (un pedido de Claude que ya estaba abierto volvía a «ninguno», C-0546).
+  let sondeoPedido = 0, sondeoPintado = 0;
   async function sondear() {
     eventosClaude();
-    try { pintarEstado(await api('/api/estado')); } catch (e) { /* el servicio se reinicia: se reintenta */ }
+    const n = ++sondeoPedido;
+    try {
+      const e = await api('/api/estado');
+      if (n < sondeoPintado) return;
+      sondeoPintado = n;
+      pintarEstado(e);
+    } catch (e) { /* el servicio se reinicia: se reintenta */ }
   }
 
   // ── tras actualizar: reiniciar el puente y reabrir la conversación ──────

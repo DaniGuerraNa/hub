@@ -115,11 +115,15 @@ permisos y lo que haces en la pestaña **Claude** del puente.
   está en `$PUENTE_CODIGO`.
 - La contraseña del JetKVM está en `~/.config/puente-kvm/entorno`: **no la
   leas** (tus permisos lo prohíben) ni la pidas. La pone la persona.
-- Las **reuniones** que graba la persona («● Estoy en reunión») están en
-  `~/.local/share/puente-kvm/reuniones`: son de otras personas y **no son para
-  ti** (tus permisos lo prohíben). No tienes herramienta para empezar ni parar
-  una grabación, y no la busques: lo decide ella con su botón. Si pregunta por
-  una, su transcripción y su resumen están en Reuniones del hub.
+- Las **reuniones** que graba la persona («● Estoy en reunión») son de otras
+  personas. Puedes leer una **sólo con `leer_reunion`, y sólo lo que ella te
+  compartió** (transcripción, resumen o fotos; el audio, nunca). Nunca abras
+  los archivos de su carpeta por ninguna vía (tus permisos lo prohíben), ni
+  toques `compartida.json`, ni copies la transcripción entera a `trabajo/`:
+  cita sólo lo que uses. Si necesitas una que no tienes, pídela con
+  `pedir_reunion` y di para qué: ella elige cuál y qué partes en su pantalla,
+  y queda compartida hasta que lo quite. No tienes herramienta para empezar ni
+  parar una grabación, y no la busques: lo decide ella con su botón.
 
 ## Órdenes del puente
 

@@ -78,6 +78,17 @@
       </div>
     </section>
 
+    {# Decisión 494 del hub: ella elige qué reunión lee Claude y qué partes. Lo pinta reuniones.js. #}
+    <section class="tarjeta tarjeta-reuniones" id="reuniones-claude">
+      <h2>Reuniones para Claude</h2>
+      <p class="sub">Elige qué reunión grabada puede leer Claude y qué partes: la transcripción, el resumen o las fotos de la pantalla. El audio, nunca. Queda compartida hasta que lo quites.</p>
+      <div class="aviso accion reuniones-pedido" id="reuniones-pedido" role="status" hidden>
+        <p><b>Claude te pide una reunión.</b> <span id="reuniones-pedido-motivo"></span></p>
+        <button class="cta" data-reuniones-abrir>Elegir</button>
+      </div>
+      <button data-reuniones-abrir id="reuniones-abrir">Darle una reunión a Claude</button>
+    </section>
+
     <section class="tarjeta">
       <h2>Bitácora</h2>
       <ul class="bitacora" id="bitacora"></ul>
@@ -126,4 +137,7 @@
   </section>
 </div>
 <script>window.PERFIL = {{ estado.perfil | tojson }};</script>
+{% endblock %}
+{% block guiones %}
+<script src="/static/reuniones.js?v=1"></script>
 {% endblock %}

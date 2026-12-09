@@ -116,14 +116,30 @@ class Estado:
                            for v in sorted(self.vistos.values(), key=lambda v: -v["t"])[:5]]}
 
 
+class SinHub(Exception):
+    """El hub de esta máquina no contesta: no está en marcha, o en otro puerto."""
+
+
+async def al_hub(ruta: str, params: dict | None = None, cabeceras: dict | None = None,
+                 espera: float = ESPERA_HUB_S) -> httpx.Response:
+    """El único cliente del puente hacia el hub: sus puertas de lectura, que sólo
+    contestan desde esta máquina y sin `Origin` (no las pide un navegador). Lo
+    usan la puerta del teléfono (el aparato) y las reuniones para Claude
+    (decisión 494 del hub). Sin proxies del entorno ni redirecciones: va a
+    127.0.0.1 y a nada más. Lanza `SinHub` si no contesta."""
+    try:
+        async with httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=espera) as c:
+            return await c.get(f"http://127.0.0.1:{PUERTO_HUB}{ruta}", params=params, headers=cabeceras or {})
+    except httpx.HTTPError as e:
+        raise SinHub(f"el hub no contesta en el puerto {PUERTO_HUB}: {type(e).__name__}") from None
+
+
 async def preguntar_al_hub(testigo: str, host: str) -> dict:
     """La puerta de lectura del hub: si `host` es un nombre suyo de fuera y el
     testigo, el de un aparato dado de alta. Lanza `Cerrada` si no contesta."""
     try:
-        async with httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=ESPERA_HUB_S) as c:
-            r = await c.get(f"http://127.0.0.1:{PUERTO_HUB}/api/acceso/aparato",
-                            headers={"X-Hub-Dispositivo": testigo, "X-Hub-Host": host})
-    except httpx.HTTPError:
+        r = await al_hub("/api/acceso/aparato", cabeceras={"X-Hub-Dispositivo": testigo, "X-Hub-Host": host})
+    except SinHub:
         raise Cerrada("No puedo preguntarle al hub si este aparato está dado de alta: ¿está en marcha?",
                       503) from None
     if r.status_code != 200:

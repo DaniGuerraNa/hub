@@ -461,6 +461,10 @@ LECTURAS_DE_API = {
     "lienzos": "api.lienzos / api.lienzo",
     "transcripts": "api.sesiones / api.sesion",
     "registry.cargar": "api (el registro lo lee la costura)",
+    # Lo que el Claude del puente puede leer de una reunión se decide en un
+    # solo sitio (494): una ruta que mirase `compartida` por su cuenta podría
+    # servir algo que `api.reunion_del_puente` no daría.
+    "reuniones.compartida": "api.reunion_del_puente / api.foto_del_puente",
 }
 
 #: Rutas que no se miran, con su porqué.

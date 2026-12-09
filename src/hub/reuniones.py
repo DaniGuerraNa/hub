@@ -14,10 +14,13 @@ Cuatro piezas, cada una donde puede hacer su trabajo:
 - **El Puente KVM** graba una reunión del Mac por el JetKVM, con su botón y en
   su carpeta (`<id>-kvm`, decisión 443). El hub no le pregunta (438): el ciclo
   lento del muestreo mira esa carpeta y lanza el procesado de lo terminado
-  (`procesar_pendientes`).
+  (`procesar_pendientes`). Su Claude no abre esa carpeta: le pide al hub
+  lo que la persona le compartió de una reunión en el panel del puente
+  (`compartida`, decisión 494), y el hub se lo da en texto (`api.reunion_del_puente`).
 
 🔴 Lo grabado es contenido laboral y de terceros. Nada de aquí sale de la
-máquina salvo el texto de la transcripción, que va a Claude para el resumen.
+máquina salvo el texto de la transcripción, que va a Claude para el resumen,
+y lo que la persona le compartió al Claude del puente (494). El audio, nunca.
 """
 from __future__ import annotations
 
@@ -785,7 +788,8 @@ def carpeta_de(id_: str) -> Path:
 
     El id dice de quién es (decisión 443): `-kvm`, del Puente KVM, y sólo con
     la herramienta encendida —apagada, sus reuniones no existen para el hub
-    (438)—; el resto, del agente de Windows."""
+    (438)—; el resto, del agente de Windows. También es la puerta de lo que
+    el Claude del puente lee de una reunión (`compartida`, 494)."""
     if not ID.match(id_ or ""):
         raise ValueError("reunión no válida")
     if id_.endswith(SUFIJO_PUENTE):
@@ -800,18 +804,27 @@ def carpeta_de(id_: str) -> Path:
     return d
 
 
-def lista(n: int = 50) -> list[dict]:
+def lista(n: int = 50, raiz: Path | None = None) -> list[dict]:
     """Las de todas las carpetas juntas, de la más nueva a la más vieja: el id
-    empieza por la fecha, y el sufijo del puente va detrás."""
+    empieza por la fecha, y el sufijo del puente va detrás.
+
+    Con `raiz`, sólo las de esa carpeta, y sólo si es una de `raices()`: la
+    del puente con la herramienta apagada no da nada (438). Así el puente
+    recibe sus últimas `n` aunque las del agente de Windows sean más nuevas
+    (494)."""
+    if raiz is None:
+        carpetas = _todas()
+    else:
+        carpetas = _en_su_raiz(raiz) if raiz in raices() else []
     out = []
-    for d in sorted(_todas(), key=lambda x: x.name, reverse=True)[:n]:
+    for d in sorted(carpetas, key=lambda x: x.name, reverse=True)[:n]:
         meta = _leer(d / "meta.json") or {}
         p = _leer(d / "procesado.json") or {}
         res = _leer(d / "resumen.json") or {}
         dur = int(meta["fin"] - meta["inicio"]) if meta.get("fin") is not None and meta.get("inicio") is not None else None
         out.append({"id": d.name, "titulo": res.get("titulo") or meta.get("titulo") or "",
                     "app": (meta.get("proceso") or {}).get("nombre"), "duracion": dur,
-                    "estado": _estado_procesado(d.name, p) or ("grabando" if not meta.get("fin") else "sin procesar"),
+                    "estado": _estado(d.name, meta, p),
                     "tareas": len(res.get("tareas") or []), "terminada": bool(meta.get("fin")),
                     "tamano": _tamano(d, terminada=bool(meta.get("fin"))), "comprimida": _comprimida(d),
                     "comprimiendo": _comprimiendo(d),
@@ -819,14 +832,20 @@ def lista(n: int = 50) -> list[dict]:
     return out
 
 
+def _estado(id_: str, meta: dict, p: dict) -> str:
+    """El de la lista y el de la página: lo que diga el procesado, y sin él,
+    grabando (sin `fin`) o sin procesar."""
+    return _estado_procesado(id_, p) or ("grabando" if not meta.get("fin") else "sin procesar")
+
+
 def detalle(id_: str) -> dict:
     d = carpeta_de(id_)
-    procesado = _leer(d / "procesado.json") or {}
-    if procesado:
-        procesado = {**procesado, "estado": _estado_procesado(id_, procesado)}
+    crudo = _leer(d / "procesado.json") or {}
+    procesado = {**crudo, "estado": _estado_procesado(id_, crudo)} if crudo else {}
     meta = _leer(d / "meta.json") or {}
     return {"id": id_, "carpeta": str(d), "guia_voces": f"{proyecto()}/README.md",
-            "meta": meta, "procesado": procesado, "se_procesa_sola": _espera_procesado(d),
+            "meta": meta, "procesado": procesado, "estado": _estado(id_, meta, crudo),
+            "se_procesa_sola": _espera_procesado(d),
             "tamano": _tamano(d, terminada=bool(meta.get("fin"))), "comprimida": _comprimida(d),
             "comprimiendo": _comprimiendo(d),
             "compresion": _leer(d / "comprimido.json"),
@@ -834,6 +853,32 @@ def detalle(id_: str) -> dict:
             "nombres": _leer(d / "nombres.json") or {},
             "fotos": sorted(int(f.stem) for f in (d / "fotos").glob("*.jpg") if f.stem.isdigit())
             if (d / "fotos").is_dir() else []}
+
+
+#: Lo que la persona puede darle al Claude del puente de una reunión suya
+#: (decisión 494). Lista cerrada: el audio no está, y nunca se lee aunque
+#: alguien lo escriba en `compartida.json`.
+PARTES = ("transcripcion", "resumen", "fotos")
+
+
+def compartida(id_: str) -> frozenset[str]:
+    """Qué partes de una reunión del puente compartió la persona con su Claude.
+
+    🔴 `compartida.json` lo escribe sólo el puente, desde su panel y con su
+    clic (`POST /api/reuniones/{id}/compartir`, que exige `Origin`); el hub
+    nunca lo escribe, y es el único que lo lee para decidir (494). Por eso,
+    ante la duda, nada: roto, ausente, de una reunión que no es `-kvm` o con
+    la herramienta apagada, vacío; y de lo que diga, sólo lo de `PARTES`."""
+    if not (id_ or "").endswith(SUFIJO_PUENTE):
+        return frozenset()
+    try:
+        datos = _leer(carpeta_de(id_) / "compartida.json")
+    except ValueError:
+        return frozenset()
+    partes = datos.get("partes") if isinstance(datos, dict) else None
+    if not isinstance(partes, list):
+        return frozenset()
+    return frozenset(p for p in partes if isinstance(p, str) and p in PARTES)
 
 
 def foto(id_: str, segundo: int) -> Path:

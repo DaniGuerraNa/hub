@@ -234,6 +234,26 @@ pre.consulta { background: var(--lienzo); padding: 10px; border-radius: var(--r-
 .dialogo .dialogo-casilla + .dialogo-casilla { margin-top: -6px; }
 /* «Trabajo delicado» marcada: las demás se ven apagadas, no sólo bloqueadas (C-0491). */
 .dialogo .dialogo-casilla:has(input:disabled) { opacity: .55; }
+/* Reuniones para Claude (decisión 494 del hub): la lista se desplaza dentro del
+   diálogo, que nunca pasa del alto de la ventana. */
+.dialogo-reuniones { width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 32px);
+  display: flex; flex-direction: column; }
+.dialogo-reuniones > h2 { flex: none; }
+.dialogo-reuniones > .dialogo-motivo { margin: 0 0 12px; overflow-wrap: anywhere; }
+.dialogo-reuniones > .sub { margin: 0 0 12px; }
+.dialogo-reuniones > .reuniones-estado { margin: 0 0 16px; color: var(--texto-2); }
+.reuniones-lista { list-style: none; margin: 0 0 12px; padding: 0; overflow: auto; min-height: 0; flex: 1 1 auto; }
+.reunion-item { padding: 10px 0; border-top: 1px solid var(--borde); display: grid; gap: 4px; }
+.reunion-cab { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.reunion-titulo { overflow-wrap: anywhere; }
+.reunion-item > .sub { margin: 0; font-size: 12.5px; }
+.dialogo-reuniones .reunion-partes { gap: 6px 14px; justify-content: flex-start; }
+.reunion-partes .casilla { color: var(--texto-2); }
+.dialogo-reuniones > .reuniones-quitar { margin: 0 0 12px; }
+.dialogo-reuniones > .fila { flex: none; }
+.reuniones-pedido { margin: 0 0 12px; }
+.reuniones-pedido p { margin: 0 0 8px; overflow-wrap: anywhere; }
+@media (max-width: 1100px) { .rejilla-panel > aside > .tarjeta-reuniones { grid-column: 1 / -1; } }
 .fugaz { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--elevado);
   color: var(--texto); padding: 10px 16px; border-radius: var(--r-input); z-index: 60; box-shadow: 0 10px 30px rgba(0,0,0,.4); }
 .fugaz.riesgo { background: #4a2219; }

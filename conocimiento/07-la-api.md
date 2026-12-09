@@ -110,3 +110,17 @@ Sólo los usa el agente de Windows, y los dos exigen su llave en la cabecera
 |---|---|
 | `POST /api/reuniones/latido` | Cada segundo: qué ve el agente (monitores, micros, apps con audio, si graba). Devuelve la orden vigente |
 | `POST /api/reuniones/miniatura/<n>` | Una captura pequeña del monitor `n`, para elegir cuál grabar |
+
+### Los que llama el Puente KVM
+
+Sólo contestan a otro programa de esta máquina (el nombre de casa, la
+conexión de loopback y **sin `Origin`**: con él, 403), sólo de reuniones del
+puente (`AAAAMMDD-HHMMSS-kvm`) y con la herramienta encendida (si no, 404).
+Lo que se lee lo eligió la persona en el panel del puente: sin nada
+compartido, 403.
+
+| Endpoint | Qué hace |
+|---|---|
+| `GET /api/reuniones/puente` | Las últimas 50 reuniones del puente: `id`, `titulo`, `fecha`, `duracion_s`, `estado` (grabando, sin-procesar, procesando, hecho o fallo) y `partes` compartidas |
+| `GET /api/reuniones/puente/<id>?desde=N` | Una página (unos 30.000 caracteres) desde el segundo `N`: `resumen` (sólo en la primera), `lineas` (`[hh:mm:ss] Quien: texto`), `fotos` (sus segundos), cada una sólo si está compartida; `siguiente` dice desde dónde sigue, o `null`; `aviso`, si aún no está procesada o falló |
+| `GET /api/reuniones/puente/<id>/foto/<segundo>` | Una foto en JPEG, sólo con las fotos compartidas |

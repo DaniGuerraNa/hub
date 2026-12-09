@@ -3434,6 +3434,15 @@ def reuniones() -> dict[str, Any]:
 
 
 def reunion(id_: str) -> dict[str, Any]:
+    d = _reunion_con_nombres(id_)
+    d["compromisos"] = compromisos_de_reunion(id_)
+    return d
+
+
+def _reunion_con_nombres(id_: str) -> dict[str, Any]:
+    """La reunión con los nombres de las voces puestos y las fotos
+    intercaladas (`linea`): lo mismo para la pantalla y para un modelo
+    (`reunion_texto`), sin la memoria del secretario."""
     from . import reuniones as r
     from . import base as _b  # noqa: F401
     d = r.detalle(id_)
@@ -3451,8 +3460,163 @@ def reunion(id_: str) -> dict[str, Any]:
     eventos = [(s["ini"], 1, {**s, "hora": hh(s["ini"])}) for s in d["transcripcion"]] + \
               [(f, 0, {"foto": f, "hora": hh(f)}) for f in d["fotos"]]
     d["linea"] = [e[2] for e in sorted(eventos, key=lambda e: (e[0], e[1]))]
-    d["compromisos"] = compromisos_de_reunion(id_)
     return d
+
+
+#: Lo que una página de `reunion_texto` lleva como mucho: cabe de sobra en una
+#: respuesta de herramienta de un modelo y deja sitio a la conversación (494).
+TOPE_REUNION_TEXTO = 30_000
+
+
+def _estado_para_modelo(estado: str | None) -> str:
+    """El estado de una reunión en las cinco palabras que entiende quien la lee
+    de fuera (494). «se cortó» es un procesado que no terminó: un fallo, que
+    se reintenta en Reuniones del hub."""
+    if estado in ("grabando", "procesando", "hecho", "fallo"):
+        return estado
+    return "fallo" if estado == "se cortó" else "sin-procesar"
+
+
+def reunion_texto(id_: str, desde: int = 0, tope: int = TOPE_REUNION_TEXTO, *,
+                  con_texto: bool = True, con_fotos: bool = True) -> dict[str, Any]:
+    """Una reunión en texto para un modelo, por páginas (decisión 494).
+
+    Cada línea es `[hh:mm:ss] Quien: texto`, con los nombres de las voces ya
+    puestos (`_reunion_con_nombres`, lo mismo que pinta la pantalla), y cada
+    foto, `[hh:mm:ss] (foto)` en su segundo. La página empieza en el segundo
+    `desde` y junta líneas enteras mientras quepan en `tope` caracteres; un
+    segundo no se parte entre dos páginas, para que `siguiente` (el segundo
+    desde el que se pide la siguiente, o None) no repita ni se salte nada.
+    Si lo de un solo segundo no cabe, va entero: la página avanza siempre.
+
+    El resumen, sólo en la primera página. Grabando, sin procesar o
+    procesando, ni líneas ni resumen —un texto a medias se tomaría por la
+    reunión entera—, y `aviso` dice por qué. `con_texto` y `con_fotos`
+    eligen qué entra en las líneas: el secretario no ve las fotos, y el puente
+    sólo lo que la persona compartió (`reunion_del_puente`)."""
+    d = _reunion_con_nombres(id_)
+    estado = _estado_para_modelo(d["estado"])
+    meta = d["meta"]
+    total = (int(meta["fin"] - meta["inicio"]) if meta.get("fin") is not None and meta.get("inicio") is not None
+             else None)
+    resumen = d.get("resumen") if isinstance(d.get("resumen"), dict) else None
+    out: dict[str, Any] = {"id": id_, "titulo": (resumen or {}).get("titulo") or None, "estado": estado,
+                           "lineas": [], "fotos": [], "siguiente": None, "total_s": total}
+    if estado in ("grabando", "sin-procesar", "procesando"):
+        cuando = ("cuando acabe, se procesa sola en unos minutos" if estado == "grabando"
+                  else "termina en unos minutos" if estado == "procesando"
+                  else "se procesa sola en unos minutos" if d["se_procesa_sola"]
+                  else "se procesa con «Procesar» en su página de Reuniones")
+        out["aviso"] = f"Está {estado.replace('-', ' ')}: {cuando}. Hasta entonces no hay transcripción ni resumen."
+        return out
+    if desde <= 0 and resumen is not None:
+        out["resumen"] = resumen
+    if estado == "fallo":
+        out["aviso"] = ("El procesado falló" + (" y falta el resumen" if resumen is None else "")
+                        + ": se reintenta en Reuniones del hub.")
+
+    eventos = [(int(e["foto"]), e["hora"], "(foto)", e["foto"]) if "foto" in e
+               else (int(e["ini"]), e["hora"], f"{e.get('nombre') or e.get('quien')}: {e.get('texto', '')}", None)
+               for e in d["linea"] if ("foto" in e and con_fotos) or ("texto" in e and con_texto)]
+    eventos = [e for e in eventos if e[0] >= max(0, int(desde))]
+    usados, corte = 0, len(eventos)
+    for i, (_, hora, texto, _) in enumerate(eventos):
+        usados += len(f"[{hora}] {texto}") + 1
+        if usados > tope:
+            corte = i
+            break
+    if corte < len(eventos):
+        # Lo de ese segundo, entero a la página siguiente; si es lo primero
+        # de ésta, entero aquí.
+        segundo = eventos[corte][0]
+        while corte > 0 and eventos[corte - 1][0] == segundo:
+            corte -= 1
+        if corte == 0:
+            while corte < len(eventos) and eventos[corte][0] == segundo:
+                corte += 1
+    pagina = eventos[:corte]
+    out["lineas"] = [f"[{hora}] {texto}" for _, hora, texto, _ in pagina]
+    out["fotos"] = [foto for *_, foto in pagina if foto is not None]
+    out["siguiente"] = eventos[corte][0] if corte < len(eventos) else None
+    return out
+
+
+def _partes_para_el_puente(id_: str) -> frozenset[str]:
+    """Lo que el Claude del puente puede leer de una reunión: sólo una `-kvm`
+    que exista (con la herramienta encendida: `carpeta_de`) —si no,
+    `LookupError`, un 404— y sólo con algo compartido —si no,
+    `PermissionError`, un 403— (494)."""
+    from . import reuniones as r
+    if not r.ID.match(id_ or "") or not id_.endswith(r.SUFIJO_PUENTE):
+        raise LookupError("esa reunión no existe")
+    try:
+        r.carpeta_de(id_)
+    except ValueError as exc:
+        raise LookupError(str(exc)) from None
+    partes = r.compartida(id_)
+    if not partes:
+        raise PermissionError("no compartida")
+    return partes
+
+
+def reuniones_del_puente(n: int = 50) -> dict[str, Any]:
+    """Las últimas reuniones del Puente KVM, para su panel «Reuniones para
+    Claude» (494): de la más nueva a la más vieja, con su estado y lo que ya
+    está compartido. Sólo las `-kvm`, aunque las del agente de Windows sean
+    más nuevas. Apagada la herramienta, `LookupError`."""
+    from . import opcionales
+    from . import reuniones as r
+    if not opcionales.encendida("puente-kvm"):
+        raise LookupError("el Puente KVM está apagado en el hub")
+    def una(x: dict) -> dict:
+        compartida = r.compartida(x["id"])
+        return {"id": x["id"], "titulo": x["titulo"] or None, "fecha": _fecha_de_reunion(x["id"]),
+                "duracion_s": x["duracion"], "estado": _estado_para_modelo(x["estado"]),
+                "partes": [p for p in r.PARTES if p in compartida]}
+    return {"reuniones": [una(x) for x in r.lista(n, raiz=r.raiz_puente())]}
+
+
+def _fecha_de_reunion(id_: str) -> str:
+    """`AAAAMMDD-HHMMSS…` → `AAAA-MM-DDTHH:MM:SS`, la hora local en que empezó."""
+    return f"{id_[0:4]}-{id_[4:6]}-{id_[6:8]}T{id_[9:11]}:{id_[11:13]}:{id_[13:15]}"
+
+
+def reunion_del_puente(id_: str, desde: int = 0) -> dict[str, Any]:
+    """Una reunión del Puente KVM para su Claude, con sólo lo que la persona
+    compartió en el panel del puente (decisión 494): el resumen, las líneas
+    de la transcripción y las fotos, cada cosa sólo si está en `compartida`.
+    El audio no está en ninguna parte. `LookupError` si no es una `-kvm` que
+    exista; `PermissionError` si no hay nada compartido."""
+    from . import reuniones as r
+    partes = _partes_para_el_puente(id_)
+    t = reunion_texto(id_, desde, con_texto="transcripcion" in partes, con_fotos="fotos" in partes)
+    out: dict[str, Any] = {"id": id_, "titulo": t["titulo"], "estado": t["estado"],
+                           "partes": [p for p in r.PARTES if p in partes]}
+    if "aviso" in t:
+        out["aviso"] = t["aviso"]
+    if "resumen" in partes and "resumen" in t:
+        out["resumen"] = t["resumen"]
+    listo = t["estado"] not in ("grabando", "sin-procesar", "procesando")
+    if "transcripcion" in partes and listo:
+        out["lineas"] = t["lineas"]
+    if "fotos" in partes:
+        out["fotos"] = t["fotos"]
+    out["siguiente"], out["total_s"] = t["siguiente"], t["total_s"]
+    return out
+
+
+def foto_del_puente(id_: str, segundo: int):
+    """La foto de una reunión del puente por su segundo, sólo si la persona
+    compartió las fotos (494). El puente ya las guarda a 1600 de ancho como
+    mucho (`ANCHO_FOTO` de su `reunion.py`), así que se sirve el archivo tal
+    cual. `LookupError` si no existe; `PermissionError` si no se compartió."""
+    from . import reuniones as r
+    if "fotos" not in _partes_para_el_puente(id_):
+        raise PermissionError("las fotos no están compartidas")
+    try:
+        return r.foto(id_, segundo)
+    except ValueError as exc:
+        raise LookupError(str(exc)) from None
 
 
 def compromisos_de_reunion(id_: str) -> list[dict]:

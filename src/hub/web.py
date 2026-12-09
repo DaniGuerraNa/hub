@@ -1040,6 +1040,21 @@ def canjear_alta(request: Request, codigo: str):
     return respuesta
 
 
+def _solo_esta_maquina(request: Request) -> JSONResponse | None:
+    """La puerta de lo que sólo pregunta otro programa de esta máquina (el
+    Puente KVM, los programas aparte): el nombre de casa y la conexión de
+    loopback (`_es_de_casa`), y **sin `Origin`**, porque no lo pide un
+    navegador. Una página abierta en el navegador de casa sí pasaría
+    `_es_de_casa`, pero no puede quitar su `Origin` (decisiones 472 y 494).
+    Un GET de navegador sin `Origin` —un `<img>` de cualquier web— sí lleva
+    `Sec-Fetch-Site`, que un programa no manda: también fuera, para que esa
+    página no pueda ni saber si una foto existe. None si pasa; si no, el 403."""
+    if (not _es_de_casa(request.headers.get("host"), _ip(request)) or request.headers.get("origin")
+            or request.headers.get("sec-fetch-site")):
+        return JSONResponse({"detail": "esto sólo se pregunta desde esta máquina"}, status_code=403)
+    return None
+
+
 @app.get("/api/acceso/aparato")
 def api_acceso_aparato(request: Request):
     """La puerta de lectura del hub para el Puente KVM (C-0512, decisión 472).
@@ -1054,8 +1069,8 @@ def api_acceso_aparato(request: Request):
     🔴 **Sólo desde esta máquina**, con el criterio de la terminal: el nombre
     de casa y la conexión de loopback, y sin `Origin` (no la pide un
     navegador). Desde fuera serviría para probar testigos."""
-    if not _es_de_casa(request.headers.get("host"), _ip(request)) or request.headers.get("origin"):
-        return JSONResponse({"detail": "esto sólo se pregunta desde esta máquina"}, status_code=403)
+    if (rechazo := _solo_esta_maquina(request)) is not None:
+        return rechazo
     de_fuera = acceso.nombre_de_fuera(request.headers.get("x-hub-host")) is not None
     dispositivo = acceso.reconocer(request.headers.get("x-hub-dispositivo")) if de_fuera else None
     if dispositivo:
@@ -2424,6 +2439,45 @@ async def reuniones_latido(request: Request):
     except ValueError:
         return JSONResponse({"error": "json"}, status_code=400)
     return JSONResponse(reuniones.latido(datos if isinstance(datos, dict) else {}))
+
+
+# ── Lo que el Claude del puente lee de una reunión (C-0546, decisión 494) ──
+#
+# Sólo lo pregunta el servicio del Puente KVM, desde esta máquina y sin
+# `Origin` (`_solo_esta_maquina`, la puerta de la 472). Qué reunión y qué
+# partes, lo eligió la persona en el panel del puente (`compartida.json`);
+# aquí sólo se comprueba y se sirve, todo por `api` (una sola costura).
+
+
+def _respuesta_del_puente(hacer):
+    try:
+        return hacer()
+    except LookupError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=404)
+    except PermissionError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=403)
+
+
+@app.get("/api/reuniones/puente")
+def api_reuniones_del_puente(request: Request):
+    if (rechazo := _solo_esta_maquina(request)) is not None:
+        return rechazo
+    return _respuesta_del_puente(api.reuniones_del_puente)
+
+
+@app.get("/api/reuniones/puente/{id_}")
+def api_reunion_del_puente(request: Request, id_: str, desde: int = 0):
+    if (rechazo := _solo_esta_maquina(request)) is not None:
+        return rechazo
+    return _respuesta_del_puente(lambda: api.reunion_del_puente(id_, desde))
+
+
+@app.get("/api/reuniones/puente/{id_}/foto/{segundo}")
+def api_foto_del_puente(request: Request, id_: str, segundo: int):
+    if (rechazo := _solo_esta_maquina(request)) is not None:
+        return rechazo
+    return _respuesta_del_puente(
+        lambda: FileResponse(api.foto_del_puente(id_, segundo), media_type="image/jpeg"))
 
 
 @app.post("/api/reuniones/miniatura/{n}")

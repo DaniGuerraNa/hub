@@ -29,6 +29,10 @@ Hay dos escritores, y cada uno deja sus carpetas en su sitio:
       resumen.json / .md
       procesado.json     estado por etapas y errores
       nombres.json       {"Persona 1": "Ana"}: el nombre de cada voz, si se pusieron (voces.py)
+      ── lo que deja el puente cuando la persona la comparte (sólo en las -kvm) ──
+      compartida.json    {"partes": [...], "cuando": …}: qué puede leer de ella el Claude del
+                         puente (decisión 494 del hub). Lo escribe sólo el puente y lo lee el
+                         hub; aquí nadie lo escribe ni lo borra: --rehacer y comprimir no lo tocan
       ── lo que deja comprimir (a demanda) ──
       comprimiendo       marca vacía mientras se comprime (el hub no ofrece otra vez el botón)
       comprimido.json    antes/después en bytes y fecha, o {error}: si hay error, el WAV sigue ahí

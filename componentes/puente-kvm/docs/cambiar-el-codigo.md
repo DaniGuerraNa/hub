@@ -38,6 +38,14 @@ puente, y casi ninguna cambia el código.
   ni recortes a disco. El lector de nombres (`ocr.py`) recibe el recorte por
   la entrada estándar y sólo devuelve un nombre de la lista de la persona.
 
+- 🔴 **Las reuniones grabadas no se leen desde el puente** (decisión 494 del
+  hub, `compartir.py`). Lo que Claude puede leer de una lo elige la persona en
+  el panel «Reuniones para Claude», que escribe `compartida.json` (sólo desde
+  su petición, con `Origin`); el texto y las fotos los sirve el hub, que es
+  quien comprueba lo compartido, por `movil.al_hub` —el único cliente hacia el
+  hub—. Ninguna ruta ni herramienta nueva abre la carpeta de una reunión, ni da
+  el audio, ni apunta en la bitácora lo que se dijo: sólo qué reunión y qué partes.
+
 - **Las mediciones de uso (`mediciones.py`) son una lista cerrada.** Nunca
   añadas a `mediciones.ESQUEMA` una clave de texto libre (un nombre, una ruta,
   un motivo escrito, lo tecleado, una coordenada): si hace falta distinguir

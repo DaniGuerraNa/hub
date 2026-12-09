@@ -23,7 +23,7 @@ import httpx
 from mcp.server.fastmcp import FastMCP, Image
 from PIL import Image as PILImage
 
-from . import config
+from . import compartir, config
 from .motor import filas_distintas
 
 URL = os.environ.get("PUENTE_URL", f"http://127.0.0.1:{os.environ.get('PUENTE_PUERTO', '8794')}")
@@ -519,16 +519,34 @@ async def comprobar_teclado(medida: str, huellas: str) -> dict:
 ESPERA_MAX_S = 10 * 60
 
 
+async def _esperar(listo, tope: float = ESPERA_MAX_S):
+    """Mira `listo()` cada segundo hasta que devuelva algo que no sea None, y lo
+    devuelve; None si antes llega el tope, que nunca pasa de `ESPERA_MAX_S` (lo
+    que se espere más lo cortaría Claude Code). Lo usan la tarea del Mac y el
+    pedido de una reunión: quien espera dice qué contestar en el tope (`_sigue`)."""
+    bucle = asyncio.get_running_loop()
+    fin = bucle.time() + min(tope, ESPERA_MAX_S)
+    while True:
+        r = await listo()
+        if r is not None:
+            return r
+        if bucle.time() >= fin:
+            return None
+        await asyncio.sleep(1)
+
+
 async def _esperar_tarea(tope: float = ESPERA_MAX_S) -> dict | None:
     """None si la tarea acabó; si no, en el tope, qué hace y su progreso."""
-    fin = asyncio.get_event_loop().time() + min(tope, ESPERA_MAX_S)
-    while True:
+    ultimo: dict = {}
+
+    async def acabo():
         e = await _llamar("GET", "/api/estado")
         if not e.get("tarea"):
-            return None
-        if asyncio.get_event_loop().time() >= fin:
-            return {"tarea": e.get("tarea"), "progreso": e.get("progreso") or ""}
-        await asyncio.sleep(1)
+            return True
+        ultimo.update(tarea=e.get("tarea"), progreso=e.get("progreso") or "")
+        return None
+
+    return None if await _esperar(acabo, tope) else ultimo
 
 
 def _sigue(en_marcha: dict, consultar: str) -> str:
@@ -744,6 +762,108 @@ async def ver_tramo(cambio: str, i: int, entera: bool = False) -> list:
             "lo que cambió y dos filas de margen. Fuera de ellas, la pantalla está igual, por debajo del "
             "umbral de ruido, que justo antes de teclearlo. Para verla entera, entera=True.",
             await _imagen("", img=img, caja=(0, desde, img.width, hasta - desde))]
+
+
+# ── las reuniones que ella te comparte (decisión 494 del hub) ───────────────
+# Las elige ella en la pantalla del puente; el texto lo sirve el hub, que
+# comprueba lo compartido. Ni la carpeta ni el audio pasan por aquí.
+def _reloj(s: int) -> str:
+    return f"{s // 3600:02d}:{s // 60 % 60:02d}:{s % 60:02d}"
+
+
+def _id_de_reunion(id_: str) -> str:
+    if not compartir.valido(id_):
+        raise ErrorPuente("ese id no es el de una reunión del puente (AAAAMMDD-HHMMSS-kvm): "
+                          "mira los de leer_reunion()")
+    return id_
+
+
+async def _compartidas() -> list:
+    return (await _llamar("GET", "/api/claude/reuniones")).get("reuniones") or []
+
+
+@herramienta
+async def pedir_reunion(motivo: str) -> dict:
+    """Pide a la persona que te comparta una reunión grabada. En su pantalla se abre
+    «Reuniones para Claude» con tu `motivo` (para qué la quieres, en una frase; se corta
+    a 300 caracteres) y ella elige cuál y qué partes: transcripción, resumen, fotos.
+
+    Espera hasta que guarde o lo descarte (10 min como mucho). Devuelve sólo qué
+    reuniones y partes tienes compartidas, nunca su contenido: léelas con leer_reunion.
+    Lo que ya compartió sigue compartido: antes de pedir, mira leer_reunion(). No toma
+    el control del Mac.
+    """
+    pedido = await _llamar("POST", "/api/reuniones/pedido", {"motivo": motivo})
+
+    async def decidido():
+        r = await _llamar("GET", f"/api/reuniones/pedido/{pedido['id']}")
+        return r if r.get("estado") != "abierto" else None
+
+    r = await _esperar(decidido)
+    if r is None:
+        return {"estado": "abierto",
+                "siguiente": "Sigue abierto en la pantalla del puente: ella aún no ha elegido. Díselo y termina "
+                             "tu turno, o mira más tarde con leer_reunion() lo que compartió; no lo vuelvas a "
+                             "pedir mientras tanto."}
+    salida: dict = {"estado": r["estado"]}
+    try:
+        salida["compartidas"] = await _compartidas()
+    except ErrorPuente as e:
+        salida["aviso"] = f"no pude ver qué tienes compartido: {e}"
+    if r["estado"] == "guardado":
+        salida["siguiente"] = ("Léelas con leer_reunion(id) y cita sólo lo que uses." if salida.get("compartidas")
+                               else "Guardó sin compartir ninguna: pregúntale qué prefiere.")
+    elif r["estado"] == "descartado":
+        salida["siguiente"] = "No te compartió ninguna ahora: no insistas; si la necesitas, pregúntale."
+    else:
+        salida["siguiente"] = "Otro pedido tuyo sustituyó a éste: es el que ella ve ahora."
+    return salida
+
+
+@herramienta
+async def leer_reunion(id: str = "", desde: int = 0, foto: int | None = None) -> dict | list:  # noqa: A002
+    """Lee una reunión grabada que la persona te compartió: sólo eso, y sólo las partes que eligió.
+
+    Sin id: la lista de las que tienes compartidas, con qué partes de cada una. Con id: su
+    texto por páginas de unos 30.000 caracteres, una línea por intervención («[hh:mm:ss]
+    Quién: texto»), desde el segundo `desde`; el resumen va en la primera página y
+    `siguiente` dice cómo pedir la otra. Con `foto` (uno de los segundos de `fotos`): la
+    pantalla compartida en ese momento, como imagen.
+
+    Si no está compartida, pídela con pedir_reunion. Cita sólo lo que uses: no copies la
+    transcripción entera a trabajo/.
+    """
+    if not id:
+        if foto is not None or desde:
+            raise ErrorPuente("para leer una página o ver una foto, di de qué reunión (id): mira leer_reunion()")
+        lista = await _compartidas()
+        return {"reuniones": lista,
+                "siguiente": "Lee una con leer_reunion(id)." if lista
+                else "No tienes ninguna compartida: pídela con pedir_reunion(motivo) y di para qué."}
+    _id_de_reunion(id)
+    if foto is not None:
+        if foto < 0:
+            raise ErrorPuente("foto es un segundo de la reunión: 0 o más (los de `fotos`)")
+        img = await _imagen(f"/api/claude/reuniones/{id}/foto/{foto}.jpg", ancho=ANCHO_IMAGEN)
+        return [f"La pantalla compartida en {_reloj(foto)} (segundo {foto}) de la reunión {id}.", img]
+    r = await _llamar("GET", f"/api/claude/reuniones/{id}?desde={max(0, desde)}", timeout=60)
+    salida = {k: r[k] for k in ("id", "titulo", "estado", "partes", "aviso", "total_s") if r.get(k) is not None}
+    if r.get("resumen") is not None:
+        salida["resumen"] = r["resumen"]
+    if r.get("lineas"):
+        salida["texto"] = "\n".join(str(x) for x in r["lineas"])
+    if r.get("fotos"):
+        salida["fotos"] = r["fotos"]
+    pasos = []
+    if r.get("siguiente") is not None:
+        pasos.append(f"Hay más: leer_reunion('{id}', desde={r['siguiente']}).")
+    elif "lineas" in r:
+        pasos.append("Es la última página.")
+    if r.get("fotos"):
+        pasos.append(f"Para ver una foto: leer_reunion('{id}', foto=<segundo>).")
+    if pasos:
+        salida["siguiente"] = " ".join(pasos)
+    return salida
 
 
 def main() -> None:

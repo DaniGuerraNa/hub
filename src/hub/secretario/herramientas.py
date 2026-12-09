@@ -1075,13 +1075,19 @@ def _contestar_orquestador(con, p):
 
 def _reunion(con, p):
     from .. import api
+    # Por páginas (decisión 494): antes se cortaba a 1500 líneas y lo de
+    # después no se podía pedir. Las fotos no van: no las ve.
     try:
-        d = api.reunion(p["id"])
+        d = api.reunion_texto(p["id"], int(p.get("desde") or 0), con_fotos=False)
     except ValueError as exc:
         return {"error": str(exc)}
-    return {"id": d["id"], "resumen": d.get("resumen"),
-            "transcripcion": [f"[{s.get('hora', '')}] {s.get('nombre') or s.get('quien')}: {s.get('texto')}"
-                              for s in d.get("linea", []) if "texto" in s][:1500]}
+    out = {"id": d["id"], "resumen": d.get("resumen"), "transcripcion": d["lineas"]}
+    if d.get("aviso"):
+        out["aviso"] = d["aviso"]
+    if d["siguiente"] is not None:
+        out["sigue"] = (f"Hay más: pide `reunion` con id {d['id']} y desde {d['siguiente']} "
+                        "para la página siguiente.")
+    return out
 
 
 def _acciones(con, p):
@@ -1540,8 +1546,9 @@ LECTURAS: list[Herramienta] = [
                 # Lee el trabajo de cualquier sesión: sólo cuando él pregunta,
                 # nunca en un `pide` con el mensaje de un tercero delante (404).
                 solo_con_el_dueno=True),
-    Herramienta("reunion", "Una reunión grabada entera (resumen y transcripción) por su id (AAAAMMDD-HHMMSS)." + DE_TERCEROS,
-                _obj({"id": _S}, ["id"]), _reunion, gesto="leer", rotulo="Leyendo una reunión"),
+    Herramienta("reunion", "Una reunión grabada (resumen y transcripción) por su id (AAAAMMDD-HHMMSS), por "
+                "páginas: si `sigue` dice que hay más, vuelve a pedirla con `desde`." + DE_TERCEROS,
+                _obj({"id": _S, "desde": _N}, ["id"]), _reunion, gesto="leer", rotulo="Leyendo una reunión"),
     Herramienta("acciones", "Las acciones que sabes hacer, con su nivel: auto (la haces), ask (pides "
                 "permiso al dueño), never (no puedes).", _obj(), _acciones,
                 gesto="hacer", rotulo="Repasando lo que sabe hacer"),

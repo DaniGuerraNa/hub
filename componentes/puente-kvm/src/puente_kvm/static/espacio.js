@@ -388,6 +388,9 @@
     aviso.append(t, ir, cerrar);
     document.body.appendChild(aviso);
   }
+  function enElPanel() {
+    try { return marco.contentWindow.location.pathname === '/panel'; } catch (e) { return false; }
+  }
   async function vigilar() {
     try {
       const nuevas = await UI.api('/api/bitacora?desde=' + (ultima || 0));
@@ -400,6 +403,8 @@
         if (e.tipo === 'propuesta' && e.cambio) avisar('Claude propone un cambio: ' + e.detalle, '/cambios/' + e.cambio, 'Revisar');
         else if (e.tipo === 'lectura' && e.lectura && /páginas$/.test(e.detalle)) avisar('Lectura capturada: ' + e.detalle, '/lecturas/' + e.lectura, 'Ver');
         else if (e.tipo === 'tramo' && e.cambio && /escrito/.test(e.detalle)) { /* el aviso llega al terminar */ }
+        // Claude pide una reunión (decisión 494 del hub): en el panel se abre sola; desde otra página, el aviso.
+        else if (e.tipo === 'reunion_pedida' && !enElPanel()) avisar('Claude te pide una reunión', '/panel', 'Elegir');
       }
     } catch (e) { /* el servicio se reinicia: se reintenta */ }
   }

@@ -18,8 +18,12 @@ puente como segundo escritor:
 No hay `micro.wav`: la voz de la persona entra al Mac por su micrófono y no
 pasa por el JetKVM, que sólo recibe lo que el Mac reproduce.
 
-🔴 Es contenido de otras personas: no sale de la máquina, el MCP no lo lee y la
-sesión de Claude del puente tiene negada esta carpeta (`.claude/settings.json`).
+🔴 Es contenido de otras personas: no sale de la máquina y la sesión de Claude
+del puente tiene negada esta carpeta (`.claude/settings.json`). Claude sólo lee
+lo que la persona le comparte de una reunión ya procesada, y no de aquí: la
+persona lo elige en el panel (`compartir.py`, que escribe `compartida.json`),
+y la herramienta `leer_reunion` se lo pide al hub, que comprueba lo compartido
+y sirve el texto y las fotos (decisión 494 del hub). El audio, nunca.
 """
 
 from __future__ import annotations
