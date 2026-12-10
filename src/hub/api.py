@@ -15,6 +15,7 @@ from __future__ import annotations
 import contextlib
 import re
 import sqlite3
+import sys
 from collections import Counter
 from collections.abc import Sequence
 from datetime import datetime, timezone
@@ -2967,22 +2968,37 @@ def encargo(con: sqlite3.Connection, encargo_id: str) -> dict[str, Any] | None:
 
 
 def informes_fallos() -> dict[str, Any]:
-    """Lo que enseña la Guía en «Informes de fallos» (C-0510, decisión 476):
-    si está dada de alta (y a qué servidor, sólo su nombre), el envío
-    automático, los pendientes con el texto exacto que se mandaría y los
-    enlaces de lo especial. Nunca la llave."""
+    """Lo que enseña la Guía en «Informes de fallos» (C-0510, decisiones 476 y
+    495): si el envío está activado y a qué servidor van (sólo su nombre), un
+    informe de ejemplo para antes de activarlo, los pendientes con el texto
+    exacto que se mandaría y los enlaces de lo especial. Nunca la llave."""
     from urllib.parse import urlsplit
 
     from . import extensiones, informes
 
     alta = informes.alta()
+    activo = informes.activo()
     return {
-        "alta": {"servidor": urlsplit(alta["url"]).hostname, "desde": alta["desde"]} if alta else None,
-        "automatico": informes.automatico(),
+        "activo": activo,
+        "servidor": urlsplit(alta["url"] if alta else informes.RECEPTOR).hostname,
+        "ejemplo": None if activo else _ejemplo_de_informe(),
         "pendientes": informes.pendientes(),
         "enviados": len(informes.enviados()),
         "enlaces": list(extensiones.cargar().enlaces),
     }
+
+
+def _ejemplo_de_informe() -> str | None:
+    """El ejemplo de la Guía. Si no se puede armar, la Guía se pinta sin él:
+    un fallo al enseñarlo no puede tumbar la pantalla (lo vio el revisor de
+    C-0548)."""
+    from . import informes
+
+    try:
+        return informes.ejemplo()
+    except Exception as exc:  # noqa: BLE001 — se dice, no se traga
+        print(f"[informes] no se pudo armar el ejemplo de la Guía: {exc}", file=sys.stderr, flush=True)
+        return None
 
 
 def permisos_ventana(componente: str | None = None) -> dict[str, Any]:

@@ -3575,32 +3575,32 @@ def guia_vista(request: Request):
         con.close()
 
 
-# ── Informes de fallos (C-0510, decisión 476) ────────────────────────────────
+# ── Informes de fallos (C-0510, decisiones 476 y 495) ────────────────────────
 #
-# Todo desde la Guía y con un botón: pegar el código de alta, mandar uno
-# (exactamente el que se ve), descartarlo, y el envío automático, que viene
-# apagado. El `Origin` lo mira el middleware, como en todo POST.
+# Todo desde la Guía y con un botón: activar el envío (pide el alta y lo
+# enciende, C-0548), mandar uno (exactamente el que se ve), descartarlo y
+# desactivar. El `Origin` lo mira el middleware, como en todo POST.
 
 _VOLVER_INFORMES = "/guia#informes-fallos"
 
 
-@app.post("/informes-fallos/alta")
-def informes_fallos_alta(codigo: str = Form("")):
+@app.post("/informes-fallos/activar")
+def informes_fallos_activar():
     try:
-        datos = informes.dar_de_alta(codigo)
-    except informes.AltaInvalida as exc:
-        return _volver(_VOLVER_INFORMES, f"No se dio de alta: {exc}.")
+        datos = informes.activar()
+    except informes.EnvioFallido as exc:
+        return _volver(_VOLVER_INFORMES, f"No se activó: {exc}.")
     except OSError as exc:
         return _volver(_VOLVER_INFORMES, f"No se pudo guardar el alta: {exc}")
     servidor = urlsplit(datos["url"]).hostname
-    return _volver(_VOLVER_INFORMES, f"Dada de alta: los informes que mandes van a {servidor}.", fugaz=True)
+    return _volver(_VOLVER_INFORMES, f"Activado: los fallos se mandan solos a {servidor}. Gracias.", fugaz=True)
 
 
 @app.post("/informes-fallos/baja")
 def informes_fallos_baja():
-    informes.dar_de_baja()
-    return _volver(_VOLVER_INFORMES, "Dada de baja: ya no se manda nada, y el envío automático se apagó.",
-                   fugaz=True)
+    revocada = informes.dar_de_baja()
+    detalle = "" if revocada else " (el servidor no contestó; aquí ya está borrada)"
+    return _volver(_VOLVER_INFORMES, f"Desactivado: ya no se manda nada{detalle}.", fugaz=True)
 
 
 @app.post("/informes-fallos/enviar")
@@ -3619,20 +3619,6 @@ def informes_fallos_descartar(id: str = Form("")):
     except ValueError as exc:
         return _volver(_VOLVER_INFORMES, f"No se descartó: {exc}.")
     return _volver(_VOLVER_INFORMES, "Descartado: no se manda.", fugaz=True)
-
-
-@app.post("/informes-fallos/automatico")
-def informes_fallos_automatico(encendido: str = Form("")):
-    if encendido not in ("si", "no"):
-        return _volver(_VOLVER_INFORMES, "No se entiende si encenderlo o apagarlo: no se ha cambiado nada.")
-    try:
-        informes.poner_automatico(encendido == "si")
-    except informes.EnvioFallido as exc:
-        return _volver(_VOLVER_INFORMES, f"No se encendió: {exc}.")
-    if encendido == "si":
-        return _volver(_VOLVER_INFORMES, "Envío automático encendido: cada diez minutos se mandan los que "
-                                         "haya, sin preguntar.", fugaz=True)
-    return _volver(_VOLVER_INFORMES, "Envío automático apagado: sólo se manda lo que tú mandes.", fugaz=True)
 
 
 @app.get("/api/guia")

@@ -13,6 +13,27 @@ bash scripts/actualizar.sh
 Al terminar te enseña esta misma lista, sólo con las versiones que acabas de
 cruzar.
 
+## 0.25.0 — 2026-12-09
+
+### Qué tienes que hacer
+
+- Si usas el estudio: después de actualizar, en **Estudio**, acepta su actualización (la 0.19). Si tenías una tarjeta de «confirmar» sin contestar (restaurar una copia, pasar tu app vieja), Claude te la volverá a poner.
+- Si ya tienes una app del estudio publicada: la próxima vez que la publiques, el servidor la revisa con reglas nuevas y puede pedir algo (lo más habitual, un `.dockerignore` que deje fuera `.env` y `datos`). Tu app sigue funcionando mientras tanto, y Claude lo arregla en el mismo chat. Si tenías abierto el permiso de tu servidor, vuelve a pulsar «Publicar».
+- Para los informes de fallos, nada. Si quieres ayudar a que se arreglen antes: **Ajustes → Guía → Informes de fallos → «Activar el envío de fallos»**.
+
+### Nuevo
+
+- **Los informes de fallos se activan con un botón.** En la Guía, «Activar el envío de fallos» deja que el hub mande solo, cada diez minutos, los fallos que apunta (también los que ya tenía apuntados) a quien mantiene el hub. Antes de pulsarlo, «Un informe de ejemplo» te enseña todo lo que sale: qué falló y en qué paso, la versión y el sistema; nunca tus carpetas, tus proyectos ni el nombre de tu equipo. Viene apagado, y «Desactivar» lo apaga y borra la llave de tu máquina.
+- **El hub ya admite los fallos del estudio** (al arrancar, en un turno, o cuando se queda callado), con la misma lista cerrada y sin texto tuyo: los apunta el estudio 0.19, y salen sólo si activaste el envío.
+
+### Qué cambia en lo que ya usabas
+
+- **El estudio ya no dice «No se pudo arrancar Claude (No such file or directory)» cada pocos mensajes.** Pasaba cuando Claude Code se actualizaba solo justo al empezar un turno. Ahora los turnos del estudio no actualizan Claude por su cuenta y, si no lo encuentran un momento, lo esperan («Esperando a Claude, que se está actualizando») en vez de cortar.
+- **Ya no hace falta un código de alta para los informes de fallos.** El campo «Código de alta» y «Mandarlos solos» desaparecen: activar es un solo botón, que además los manda solos. «Darse de baja» pasa a llamarse «Desactivar».
+- **Un informe que el servidor no admite ya no frena a los demás**: se aparta y el resto sigue saliendo.
+- **Estudio 0.19: una puerta pública para un servicio, sólo con tu sí.** Si tu app necesita un servicio que contesta él mismo en internet con su propio cifrado (por ejemplo, el receptor de datos de un coche), Claude te lo pide con una tarjeta del estudio que dice qué puerto y para qué servicio. Ese servicio corre con condiciones estrictas (sin escribir en disco, sin permisos de administrador, poca memoria) y la puerta se cierra cuando quieras (pulsa «Publicar» o «Quitar del servidor» y pídele a Claude que la cierre) o al quitar la app. Los certificados que ese servicio necesite se generan en tu servidor y la llave privada no sale de allí.
+- **Estudio 0.19, más seguro al publicar:** lo que tu app monta del servidor tiene que estar dentro de su código (lo de `./datos` sigue igual); un `.env` que sea un enlace, un `env_file` de fuera, `build.ssh`, un volumen con el nombre de otra app, darle a la app el control de Docker o montar en escritura la carpeta entera de la app ya no se aceptan, y el servidor dice por qué. Y lo que se levanta es exactamente lo que se revisó.
+
 ## 0.24.0 — 2026-12-08
 
 ### Qué tienes que hacer

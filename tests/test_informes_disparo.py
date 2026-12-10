@@ -319,3 +319,44 @@ def test_la_causa_de_git_sale_de_la_lista_cerrada():
     assert kits.causa_de_git("warning: Remote branch v9.9 not found in upstream origin") == "version_no_publicada"
     assert kits.causa_de_git("algo raro") is None
     assert all(c in esquema.CAUSAS for c in ("sin_red", "version_no_publicada", "sin_acceso_repo", "disco_lleno"))
+
+
+# ── el estudio (C-0548, 495) ─────────────────────────────────────────────────
+#
+# El estudio vive en otro repo y apunta los suyos con la orden del hub, sin
+# texto: la clase `estudio`, su versión como `de` y un paso de su lista.
+
+def _orden_apuntar(casa: Path, *argumentos: str) -> subprocess.CompletedProcess:
+    import sys
+    return subprocess.run([sys.executable, "-m", "hub.informes", "apuntar", *argumentos],
+                          capture_output=True, text=True, timeout=60, cwd=RAIZ,
+                          env={**os.environ, "HUB_HOME": str(casa)})
+
+
+def test_la_orden_del_estudio_deja_un_pendiente_limpio(tmp_path):
+    casa = tmp_path / "casa"
+    r = _orden_apuntar(casa, "--clase", "estudio", "--de", "0.18", "--paso", "arrancar",
+                       "--causa", "falta_programa")
+    assert r.returncode == 0 and r.stdout.startswith("apuntado"), r.stderr
+    [informe] = _pendientes(casa)
+    assert (informe["clase"], informe["de"], informe["paso"], informe["causa"]) == \
+        ("estudio", "0.18", "arrancar", "falta_programa")
+    assert esquema.limpiar(dict(informe)) == informe
+    assert esquema.limpiar(dict(informe), receptor=True) == informe
+    assert esquema.resumen(informe).startswith("En el estudio · 0.18 · paso «arrancar»")
+    _sin_rutas(informe, tmp_path, RAIZ)
+
+
+def test_la_orden_lleva_un_plazo_y_una_excepcion_que_existe_y_nada_mas(tmp_path):
+    casa = tmp_path / "casa"
+    r = _orden_apuntar(casa, "--clase", "estudio", "--de", "0.18", "--paso", "turno",
+                       "--segundos", "30", "--excepcion", "FileNotFoundError")
+    assert r.returncode == 0, r.stderr
+    [informe] = _pendientes(casa)
+    assert informe["error"] == {"plantilla": "plazo", "segundos": 30}
+    assert informe["excepcion"] == "FileNotFoundError"
+    otra = tmp_path / "otra"
+    _orden_apuntar(otra, "--clase", "estudio", "--de", "/home/alguien/estudio", "--paso", "inventado",
+                   "--excepcion", "estudio.ErrorPropio")
+    [sucio] = _pendientes(otra)
+    assert not {"de", "paso", "excepcion"} & set(sucio), sucio

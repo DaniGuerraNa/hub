@@ -50,7 +50,8 @@ de la pantalla **Actualizaciones** (`/actualizaciones`), que hace lo mismo que
 - **Si el encargo acaba con «cierra este encargo con una sola orden»**
   (`scripts/informe.sh cerrar …`), córrela al terminar, haya salido bien o
   no, con valores de las listas que da. Apunta un informe de fallo sin datos
-  de la persona. **No mandes informes tú**: eso lo decide ella desde la Guía.
+  de la persona. **No mandes informes ni actives el envío tú**: eso lo decide
+  ella desde la Guía.
 
 ## Si te piden usarlo
 

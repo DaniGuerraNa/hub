@@ -159,14 +159,18 @@ contar en cuántas pasa un fallo; no sale de nada tuyo). **Nunca** rutas, tu usu
 proyectos ni lo que dijo la orden que falló: el hub lo arma desde una lista
 cerrada de campos, sin texto libre.
 
-- **Nada sale sin alta.** Pega el código que te dé quien mantiene el hub y
-  pulsa «Darse de alta». La llave del código se guarda fuera de los datos del
+- **Nada sale sin que lo actives.** Viene apagado. **«Activar el envío de
+  fallos»** es un botón: el hub se da de alta solo en el servidor de quien lo
+  mantiene y, desde ahí, cada diez minutos manda los que haya, también los
+  que ya estaban apuntados. Antes de pulsarlo, «Un informe de ejemplo»
+  enseña todo lo que sale. La llave del alta se guarda fuera de los datos del
   hub (`~/.secretos/hub-informes.env`, sólo legible por ti).
-- **«Reportar»** manda ese informe, exactamente como lo ves. **«Descartar»**
-  lo borra sin mandarlo.
-- **«Mandarlos solos»** enciende el envío automático: cada diez minutos se
-  mandan los que haya. Viene apagado, y se apaga en el mismo sitio.
-- **«Darse de baja»** borra el código de esta máquina; lo apuntado se queda.
+- **«Reportar»** (con el envío activado) manda ese informe ya, exactamente
+  como lo ves. **«Descartar»** lo borra sin mandarlo.
+- **«Desactivar»** deja de mandar y borra la llave de esta máquina (y la da
+  de baja en el servidor, si llega); lo apuntado se queda.
+- Si el servidor dice que ahora no admite más altas, prueba en un rato. Un
+  informe que el servidor no admite se aparta y no frena a los demás.
 
 Si prefieres contarlo con tus palabras, lo de abajo.
 

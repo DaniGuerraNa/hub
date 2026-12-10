@@ -14,7 +14,8 @@ identificador al azar). Lo que no casa no sale, sin avisar. No hay ningún
 campo de texto libre: ni el mensaje de una excepción, ni lo que contestó una
 orden, ni una ruta.
 
-- `clase`, `de`, `paso`, `resultado`, `causa` y `esquivo`: listas cerradas.
+- `clase`, `de`, `paso`, `resultado`, `causa` y `esquivo`: listas cerradas
+  (el `de` de `migracion` y de `estudio`, una versión por su forma).
 - `error`: una plantilla (`orden`, `plazo` o `senal`) con sus huecos; la orden
   y sus opciones, de `ORDENES`.
 - `excepcion`: el nombre de la clase, y sólo si existe de verdad.
@@ -59,6 +60,9 @@ CLASES: dict[str, str] = {
     "web": "Una pantalla o una llamada del hub falló",
     "servicio": "Un servicio del hub caído",
     "kit": "Al instalar un kit",
+    # El estudio los apunta por la orden del hub (`python -m hub.informes
+    # apuntar`), sin texto: su `de` es la versión del kit (C-0548, 495).
+    "estudio": "En el estudio",
 }
 
 #: Los pasos de los guiones, por su nombre (no el número: cambia al añadir uno).
@@ -72,6 +76,7 @@ PASOS: dict[str, tuple[str, ...]] = {
     "web": (),
     "servicio": ("parado", "no_arranca", "sin_senal"),
     "kit": ("clonar",),
+    "estudio": ("arrancar", "turno", "silencio"),
 }
 
 #: Lo que se prepara con «Preparar con Claude» (`componentes.ENCARGOS` y el de
@@ -215,6 +220,9 @@ def _entero(valor: object, minimo: int, maximo: int) -> int | None:
 def _de(clase: str, valor: object, kits: frozenset[str] | None, receptor: bool) -> str | None:
     if clase == "migracion":
         return valor if isinstance(valor, str) and _VERSION.fullmatch(valor) else None
+    if clase == "estudio":
+        # La versión del kit, por su forma: las del estudio son `0.18`.
+        return valor if isinstance(valor, str) and _NUMERO_VERSION.fullmatch(valor) else None
     if clase == "preparar":
         return _de_lista(valor, PREPARABLES)
     if clase == "servicio":

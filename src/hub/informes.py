@@ -14,11 +14,18 @@ texto libre. Lo que se guarda en `pendientes/` es exactamente lo que se manda,
 byte a byte, y la pantalla enseña ese mismo texto: el botón «Reportar» manda
 lo que se ve (decisión 476).
 
-🔴 **Nada sale sin alta.** Mandar exige un código de alta que da quien mantiene
-el hub y que la persona pega en Ajustes (Guía → Informes de fallos). El envío
-automático viene apagado y lo enciende ella. La llave del código vive fuera de
-la base y de `HUB_HOME`, en `~/.secretos/hub-informes.env` con permisos 600
-(regla dura 5); en `alta.json` sólo va el puntero.
+🔴 **Nada sale sin que la persona lo active** (decisión 495, que enmienda la
+476). Un botón en Ajustes (Guía → Informes de fallos), «Activar el envío de
+fallos» (`activar`): pide un alta al receptor (`RECEPTOR`, la única dirección
+escrita en todo el repo), guarda su llave y enciende el envío automático; a
+partir de ahí salen solos, también los ya apuntados. Viene apagado.
+«Desactivar» (`dar_de_baja`) revoca el alta en el receptor si llega y la borra
+aquí siempre. La llave vive fuera de la base y de `HUB_HOME`, en
+`~/.secretos/hub-informes.env` con permisos 600 (regla dura 5), y sólo la
+escribe `_guardar_alta`; en `alta.json` sólo va el puntero.
+
+Un informe que el receptor no admite (400 o 413) es cosa de ese informe, no de
+la red: se aparta a `rechazados/` y los demás siguen saliendo.
 
 Un fallo repetido no se apunta otra vez hasta pasadas seis horas
 (`REPETIDO_SEGUNDOS`): `salud` se mira en cada pantalla, y una cifra que
@@ -28,6 +35,7 @@ Sólo biblioteca estándar, como el esquema: `scripts/informe.sh` lo corre con
 el `python3` del sistema cuando `uv` todavía no está (al instalar).
 
     python -m hub.informes apuntar --clase actualizar --paso bajar --orden "git pull --ff-only" --codigo 1
+    python -m hub.informes apuntar --clase estudio --de 0.18 --paso turno --segundos 30 [--excepcion E]
     python -m hub.informes cerrar <id> --resultado bien|mal|a_medias [--causa C] [--esquivo E]
     python -m hub.informes pendientes
 """
@@ -35,7 +43,6 @@ el `python3` del sistema cuando `uv` todavía no está (al instalar).
 from __future__ import annotations
 
 import argparse
-import base64
 import json
 import os
 import platform
@@ -66,7 +73,10 @@ PLAZO_CIERRE = 2 * 3600
 ESPERA_ENVIO = 10
 #: Lo que se deja al envío automático en una vuelta del ciclo lento.
 TOPE_ENVIO_SEGUNDOS = 60
-PREFIJO_CODIGO = "hubinf1."
+#: A dónde se mandan. 🔴 La única vez que se escribe esta dirección en el repo
+#: (`tests/test_informes_envio.py` lo exige): cambiarla es cambiar esta línea,
+#: o `HUB_INFORMES_RECEPTOR` para probar contra otro (decisión 495).
+RECEPTOR = os.environ.get("HUB_INFORMES_RECEPTOR", "https://informes.flustack.com")
 CLAVE_LLAVE = "HUB_INFORMES_TOKEN"
 
 _TOKEN = re.compile(r"[A-Za-z0-9_-]{24,128}")
@@ -78,8 +88,13 @@ class EnvioFallido(Exception):
     """No se pudo mandar: el texto es para la persona."""
 
 
-class AltaInvalida(ValueError):
-    """El código pegado no es un código de alta."""
+class Rechazado(EnvioFallido):
+    """El receptor no admite ese informe: se apartó y no se vuelve a mandar."""
+
+
+class Aplazado(EnvioFallido):
+    """El receptor aún no conoce su clase (va por detrás del hub): se queda
+    pendiente y se vuelve a mandar en otra vuelta, sin frenar a los demás."""
 
 
 # ── dónde vive ───────────────────────────────────────────────────────────────
@@ -230,28 +245,53 @@ def _vistos() -> dict:
     return _leer_json(carpeta() / "vistos.json") or {}
 
 
+def _armar(clase: str, t: float, *, de: str | None = None, paso: str | None = None,
+           resultado: str | None = None, error: dict | None = None, causa: str | None = None,
+           esquivo: str | None = None, exc: BaseException | None = None,
+           excepcion: str | None = None) -> dict:
+    """El informe limpio, con lo que se mide de este equipo. No lo guarda."""
+    crudo = {
+        "clase": clase, "id": uuid.uuid4().hex, "instalacion": instalacion(),
+        "fecha": _ahora_iso(t), "de": de, "paso": paso, "resultado": resultado, "error": error,
+        "causa": causa, "esquivo": esquivo, "version": version(),
+        "python": platform.python_version(), "sistema": sistema(), "shell": shell(),
+        "systemd": hay_systemd(), "excepcion": excepcion,
+    }
+    if exc is not None:
+        crudo["excepcion"] = _nombre_excepcion(exc)
+        crudo["marcos"] = _marcos_de(exc)
+    return esquema.limpiar(crudo, kits=kits_publicos())
+
+
+def ejemplo() -> str:
+    """Un informe de muestra para enseñar antes de activar: armado igual que
+    uno de verdad, con lo que saldría de este equipo, y sin apuntarlo.
+
+    El `id` es fijo: uno al azar cambiaría la Guía en cada petición, y una
+    pantalla que no sale igual dos veces seguidas no se puede comparar
+    (`test_clasica_identica.py`)."""
+    informe = _armar("actualizar", time.time(), paso="bajar", causa="sin_red",
+                     error=error_de_orden("git pull --ff-only", 1))
+    informe["id"] = "0" * 32
+    return como_texto(informe)
+
+
 def apuntar(clase: str, *, de: str | None = None, paso: str | None = None,
             resultado: str | None = None, error: dict | None = None, causa: str | None = None,
             esquivo: str | None = None, exc: BaseException | None = None,
-            ahora: float | None = None) -> dict | None:
+            excepcion: str | None = None, ahora: float | None = None) -> dict | None:
     """Apunta un fallo en `pendientes/`. Devuelve el informe, o None si es uno
     repetido o si no se pudo apuntar.
+
+    `excepcion` es el nombre de una clase cuando no se tiene la excepción
+    misma (desde un guion, `--excepcion`): sale sólo si existe, como la de `exc`.
 
     🔴 **Nunca lanza.** Lo llaman los sitios donde algo ya ha fallado; que
     apuntarlo falle también no puede tapar el primer fallo."""
     try:
         t = time.time() if ahora is None else ahora
-        crudo = {
-            "clase": clase, "id": uuid.uuid4().hex, "instalacion": instalacion(),
-            "fecha": _ahora_iso(t), "de": de, "paso": paso, "resultado": resultado, "error": error,
-            "causa": causa, "esquivo": esquivo, "version": version(),
-            "python": platform.python_version(), "sistema": sistema(), "shell": shell(),
-            "systemd": hay_systemd(),
-        }
-        if exc is not None:
-            crudo["excepcion"] = _nombre_excepcion(exc)
-            crudo["marcos"] = _marcos_de(exc)
-        informe = esquema.limpiar(crudo, kits=kits_publicos())
+        informe = _armar(clase, t, de=de, paso=paso, resultado=resultado, error=error, causa=causa,
+                         esquivo=esquivo, exc=exc, excepcion=excepcion)
         vistos = _vistos()
         antes = vistos.get(informe["huella"])
         if isinstance(antes, (int, float)) and t - antes < REPETIDO_SEGUNDOS:
@@ -370,28 +410,6 @@ def descartar(id_: str) -> None:
 
 # ── el alta ──────────────────────────────────────────────────────────────────
 
-def leer_codigo(codigo: str) -> dict:
-    """`{"url", "token"}` de un código de alta, o `AltaInvalida`."""
-    codigo = "".join((codigo or "").split())
-    if not codigo.startswith(PREFIJO_CODIGO):
-        raise AltaInvalida("eso no es un código de alta: empieza por «hubinf1.»")
-    try:
-        cuerpo = codigo[len(PREFIJO_CODIGO):]
-        datos = json.loads(base64.urlsafe_b64decode(cuerpo + "=" * (-len(cuerpo) % 4)))
-    except (ValueError, TypeError) as exc:
-        raise AltaInvalida("el código está cortado o mal copiado: cópialo entero otra vez") from exc
-    url, token = (datos.get("u"), datos.get("t")) if isinstance(datos, dict) else (None, None)
-    if not (isinstance(url, str) and _URL.fullmatch(url)) or not (isinstance(token, str) and _TOKEN.fullmatch(token)):
-        raise AltaInvalida("el código está cortado o mal copiado: cópialo entero otra vez")
-    return {"url": url.rstrip("/"), "token": token}
-
-
-def hacer_codigo(url: str, token: str) -> str:
-    """Lo inverso de `leer_codigo`: lo usa quien da el alta (y las pruebas)."""
-    cuerpo = json.dumps({"u": url, "t": token}, separators=(",", ":")).encode("utf-8")
-    return PREFIJO_CODIGO + base64.urlsafe_b64encode(cuerpo).decode("ascii").rstrip("=")
-
-
 def alta() -> dict | None:
     """`{"url", "token_ref", "desde"}` si está dada de alta; nunca la llave."""
     datos = _leer_json(carpeta() / "alta.json")
@@ -400,9 +418,16 @@ def alta() -> dict | None:
     return {"url": datos["url"], "token_ref": datos["token_ref"], "desde": datos.get("desde")}
 
 
-def dar_de_alta(codigo: str) -> dict:
-    """Guarda la llave en su archivo (600) y el puntero en `alta.json`."""
-    datos = leer_codigo(codigo)
+def activo() -> bool:
+    """Lo que dice la Guía: con alta y mandándolos solos."""
+    return alta() is not None and automatico()
+
+
+def _guardar_alta(url: str, token: str) -> dict:
+    """🔴 El único que escribe la llave: en su archivo (600), fuera de
+    `HUB_HOME`, y su puntero en `alta.json` (regla dura 5)."""
+    if not _URL.fullmatch(url or "") or not _TOKEN.fullmatch(token or ""):
+        raise EnvioFallido("el servidor de informes contestó algo que no se entiende: no se activó")
     ruta = llave()
     ruta.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -411,37 +436,86 @@ def dar_de_alta(codigo: str) -> dict:
         pass
     fd = os.open(ruta, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(f"{CLAVE_LLAVE}={datos['token']}\n")
+        f.write(f"{CLAVE_LLAVE}={token}\n")
     os.chmod(ruta, 0o600)
-    registro = {"url": datos["url"], "token_ref": f"{ruta}#{CLAVE_LLAVE}", "desde": _ahora_iso(time.time())}
+    registro = {"url": url.rstrip("/"), "token_ref": f"{ruta}#{CLAVE_LLAVE}", "desde": _ahora_iso(time.time())}
     _escribir(carpeta() / "alta.json", json.dumps(registro, indent=2) + "\n")
     return alta() or registro
 
 
-def dar_de_baja() -> None:
+def activar() -> dict:
+    """El botón «Activar el envío de fallos»: pide un alta al receptor, guarda
+    su llave y enciende el envío automático. Sin cuerpo: el receptor no sabe
+    nada de quien la pide. Si ya había alta, sólo vuelve a encender el envío."""
     datos = alta()
+    if datos:
+        poner_automatico(True)
+        return datos
+    url = RECEPTOR.rstrip("/")
+    peticion = urllib.request.Request(url + "/alta", data=b"", method="POST",
+                                      headers={"User-Agent": "hub-informes"})
+    try:
+        with _abrir(peticion) as r:
+            respuesta = json.loads(r.read(4096).decode("utf-8") or "{}")
+    except urllib.error.HTTPError as exc:
+        if exc.code == 429:
+            raise EnvioFallido("el servidor de informes ahora no admite más altas, prueba en un rato") from exc
+        raise EnvioFallido(f"el servidor de informes contestó {exc.code}") from exc
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise EnvioFallido("no se llega al servidor de informes: sin red, o el servidor no está") from exc
+    except ValueError as exc:
+        raise EnvioFallido("el servidor de informes contestó algo que no se entiende: no se activó") from exc
+    token = respuesta.get("token") if isinstance(respuesta, dict) else None
+    datos = _guardar_alta(url, token if isinstance(token, str) else "")
+    poner_automatico(True)
+    return datos
+
+
+def dar_de_baja() -> bool:
+    """«Desactivar»: intenta revocar el alta en el receptor y la borra aquí
+    siempre. Devuelve si el receptor la revocó; sin red se desactiva igual."""
+    datos = alta()
+    revocada = False
+    if datos:
+        try:
+            peticion = urllib.request.Request(
+                datos["url"] + "/baja", data=b"", method="POST",
+                headers={"Authorization": f"Bearer {_token()}", "User-Agent": "hub-informes"})
+            with _abrir(peticion) as r:
+                r.read(2048)
+            revocada = True
+        except urllib.error.HTTPError as exc:
+            # 401/403: el receptor ya no la reconoce, que es lo que se quería.
+            revocada = exc.code in (401, 403)
+            if not revocada:
+                print(f"[informes] el receptor no revocó el alta ({exc.code}); se desactiva igual",
+                      file=sys.stderr, flush=True)
+        except (EnvioFallido, urllib.error.URLError, TimeoutError, OSError) as exc:
+            print(f"[informes] el receptor no revocó el alta; se desactiva igual: {exc}",
+                  file=sys.stderr, flush=True)
     (carpeta() / "alta.json").unlink(missing_ok=True)
     # Sólo el archivo que escribió el alta: un `alta.json` tocado a mano no
     # puede llevar a borrar otro.
     if datos and Path(datos["token_ref"].split("#", 1)[0]) == llave():
         llave().unlink(missing_ok=True)
     poner_automatico(False)
+    return revocada
 
 
 def _token() -> str:
     datos = alta()
     if not datos:
-        raise EnvioFallido("esta instalación no está dada de alta: pega antes el código que te dio quien mantiene el hub")
+        raise EnvioFallido("el envío de fallos no está activado: actívalo antes en la Guía")
     ruta_txt, _, clave = datos["token_ref"].partition("#")
     try:
         lineas = Path(ruta_txt).read_text(encoding="utf-8").splitlines()
     except OSError as exc:
-        raise EnvioFallido("no encuentro la llave del alta: vuelve a pegar el código") from exc
+        raise EnvioFallido("no encuentro la llave del alta: desactívalo y vuelve a activarlo") from exc
     for linea in lineas:
         nombre, _, valor = linea.strip().partition("=")
         if nombre == clave and _TOKEN.fullmatch(valor.strip()):
             return valor.strip()
-    raise EnvioFallido("la llave del alta está vacía o rota: vuelve a pegar el código")
+    raise EnvioFallido("la llave del alta está vacía o rota: desactívalo y vuelve a activarlo")
 
 
 def automatico() -> bool:
@@ -450,7 +524,7 @@ def automatico() -> bool:
 
 def poner_automatico(encendido: bool) -> None:
     if encendido and not alta():
-        raise EnvioFallido("sin alta no hay a dónde mandarlos: pega antes el código")
+        raise EnvioFallido("sin activar no hay a dónde mandarlos")
     _escribir(carpeta() / "automatico.json", json.dumps({"encendido": bool(encendido)}) + "\n")
 
 
@@ -489,7 +563,14 @@ def enviar(id_: str, visto: str | None = None) -> None:
         if exc.code == 409:   # ya lo tenía: cuenta como mandado
             pass
         elif exc.code in (401, 403):
-            raise EnvioFallido("el servidor no reconoce el alta: pide otro código a quien mantiene el hub") from exc
+            raise EnvioFallido("el servidor ya no reconoce esta instalación: desactívalo y vuelve a activarlo") from exc
+        elif exc.code in (400, 413):
+            # Es de este informe, no de la red: apartado, no atasca a los demás.
+            ruta.replace(_sub("rechazados") / ruta.name)
+            _podar(_sub("rechazados"), MAX_ENVIADOS)
+            raise Rechazado("el servidor no lo admite: se apartó y no se volverá a mandar") from exc
+        elif exc.code == 422:
+            raise Aplazado("el servidor aún no conoce este tipo de fallo: se queda aquí y se manda cuando lo conozca") from exc
         elif exc.code == 429:
             raise EnvioFallido("el servidor ha recibido muchos seguidos: se puede volver a intentar dentro de un rato") from exc
         else:
@@ -502,8 +583,9 @@ def enviar(id_: str, visto: str | None = None) -> None:
 
 
 def enviar_pendientes() -> int:
-    """El envío automático (C-0510 f): sólo si la persona lo encendió. Para al
-    primer fallo: sin red, los demás fallarían igual."""
+    """El envío automático (C-0510 f): sólo si la persona lo activó. Para al
+    primer fallo —sin red, los demás fallarían igual—, salvo un informe que el
+    receptor rechaza: ése se aparta y se sigue (C-0548)."""
     if not automatico() or not alta():
         return 0
     mandados = 0
@@ -513,6 +595,9 @@ def enviar_pendientes() -> int:
             break   # el resto, en la vuelta siguiente: el ciclo lento no espera a un servidor lento
         try:
             enviar(p["id"])
+        except (Rechazado, Aplazado) as exc:
+            print(f"[informes] {p['id']}: {exc}", file=sys.stderr, flush=True)
+            continue
         except (EnvioFallido, ValueError) as exc:
             print(f"[informes] el envío automático para: {exc}", file=sys.stderr, flush=True)
             break
@@ -628,7 +713,9 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--de")
     a.add_argument("--orden", default="", help="la línea que falló; sólo sale su nombre y opciones conocidas")
     a.add_argument("--codigo", type=int)
+    a.add_argument("--segundos", type=int, help="lo que se dejó esperar, si el fallo es un plazo agotado")
     a.add_argument("--causa")
+    a.add_argument("--excepcion", help="el nombre de la clase; sólo sale si existe")
     c = ordenes.add_parser("cerrar", help="cierra un encargo de «Preparar con Claude»")
     c.add_argument("id")
     c.add_argument("--resultado", required=True)
@@ -638,8 +725,11 @@ def main(argv: list[str] | None = None) -> int:
     args = lector.parse_args(argv)
     if args.accion == "apuntar":
         codigo = args.codigo if args.codigo is None or 0 <= args.codigo <= 255 else None
+        error = error_de_orden(args.orden, codigo)
+        if error is None and args.segundos is not None:
+            error = {"plantilla": "plazo", "segundos": args.segundos}
         informe = apuntar(args.clase, de=args.de, paso=args.paso, causa=args.causa,
-                          error=error_de_orden(args.orden, codigo))
+                          error=error, excepcion=args.excepcion)
         print(f"apuntado {informe['id']}" if informe else "repetido")
         return 0
     if args.accion == "cerrar":
