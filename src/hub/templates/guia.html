@@ -214,6 +214,22 @@
 <p class="tenue inf-intro">Cuando algo falla —al actualizar, al preparar algo con Claude, en una pantalla— el hub
   apunta qué falló y en qué paso, sin nada tuyo: ni tus carpetas, ni tus proyectos, ni el nombre de tu equipo.
   Si lo activas, se manda solo a quien mantiene el hub, que así lo puede arreglar sin preguntarte.</p>
+{# Lo que llega de los demás: sólo existe en el hub de quien lo mantiene (sus
+   `enlaces`, 477). Arriba y como tarjeta propia: en la línea gris del final
+   no se veía (C-0559). #}
+{% if inf.enlaces %}
+<div class="tarjeta" id="informes-recibidos">
+  <div class="fila">
+    <div class="pila">
+      <strong>Los que llegan de los demás hubs</strong>
+      <span class="tenue">Sólo en tu hub: lo que mandan quienes activaron el envío, agrupado por fallo.</span>
+    </div>
+    <div class="inf-acciones">
+      {% for texto, ruta in inf.enlaces %}<a class="boton" href="{{ ruta }}">{{ texto }}</a>{% endfor %}
+    </div>
+  </div>
+</div>
+{% endif %}
 <div class="tarjeta" id="informes-alta">
   {% if inf.activo %}
   <div class="fila">
@@ -261,8 +277,7 @@
 {% else %}
 <p class="tenue inf-intro">No hay ninguno apuntado{% if inf.enviados %}; mandados, {{ inf.enviados }}{% endif %}.</p>
 {% endfor %}
-<p class="tenue inf-intro">¿Algo que contar con tus palabras? <a href="/incidencia">Contar un fallo o una idea</a>.
-  {% for texto, ruta in inf.enlaces %}<a href="{{ ruta }}">{{ texto }}</a>.{% endfor %}</p>
+<p class="tenue inf-intro">¿Algo que contar con tus palabras? <a href="/incidencia">Contar un fallo o una idea</a>.</p>
 </section>
 {% endif %}
 

@@ -328,3 +328,21 @@ def test_si_el_ejemplo_no_se_puede_armar_la_guia_se_pinta_igual(monkeypatch):
         raise OSError("sin disco")
     monkeypatch.setattr(informes, "ejemplo", revienta)
     assert api.informes_fallos()["ejemplo"] is None
+
+
+def test_en_el_hub_que_los_recibe_la_guia_los_ensena_arriba_y_en_su_propia_tarjeta(monkeypatch):
+    """En la línea gris del final no se veía (C-0559)."""
+    from hub import extensiones, web
+    monkeypatch.setattr(extensiones, "cargar", lambda: extensiones.Extensiones(
+        enlaces=(("Ver los informes que han llegado", "/informes"),)))
+    html = TestClient(web.app).get("/guia").text
+    tarjeta = html.index('id="informes-recibidos"')
+    assert tarjeta < html.index('id="informes-alta"')
+    assert 'class="boton" href="/informes"' in html[tarjeta:html.index('id="informes-alta"')]
+
+
+def test_en_el_hub_de_los_demas_no_hay_tarjeta_de_recibidos(monkeypatch):
+    from hub import extensiones, web
+    monkeypatch.setattr(extensiones, "cargar", lambda: extensiones.VACIAS)
+    html = TestClient(web.app).get("/guia").text
+    assert 'id="informes-recibidos"' not in html and 'href="/informes"' not in html

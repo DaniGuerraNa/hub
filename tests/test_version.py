@@ -333,6 +333,32 @@ def test_el_resultado_se_lee_aunque_el_hub_se_haya_reiniciado():
     assert "7/7 · Comprobación" in e["registro"] and "\x1b" not in e["registro"]
 
 
+def test_un_fallo_superado_por_una_instalacion_posterior_ya_no_se_ensena():
+    """«Resolver con Claude» actualiza desde una ventana aparte, que no escribe
+    el resultado del botón: el «falló» de antes se quedaba para siempre,
+    aunque la versión ya se hubiera instalado (C-0557)."""
+    import time
+    from hub import actualizacion, version
+    t = int(time.time()) - 600
+    (actualizacion.carpeta() / "inicio.json").write_text(json.dumps({"t": t}))
+    (actualizacion.carpeta() / "registro.log").write_text("  ✗ hay cambios sin guardar\n")
+    (actualizacion.carpeta() / "resultado.json").write_text(json.dumps({"rc": 1, "t": t + 5}))
+    assert actualizacion.estado()["rc"] == 1
+    version.registrar(version.del_codigo())
+    e = actualizacion.estado()
+    assert e["rc"] is None and e["lanzada"] is None and e["registro"] == ""
+
+
+def test_un_fallo_posterior_a_la_ultima_instalacion_se_sigue_ensenando():
+    import time
+    from hub import actualizacion, version
+    version.registrar(version.del_codigo())
+    t = int(time.time()) + 60
+    (actualizacion.carpeta() / "inicio.json").write_text(json.dumps({"t": t}))
+    (actualizacion.carpeta() / "resultado.json").write_text(json.dumps({"rc": 1, "t": t + 5}))
+    assert actualizacion.estado()["rc"] == 1
+
+
 # ── los scripts ──────────────────────────────────────────────────────────────
 
 def _correr(guion: Path, entorno: dict, *args: str, cwd: Path | None = None, timeout=300):

@@ -28,7 +28,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import config, procesos
+from . import config, procesos, version
 
 
 def carpeta() -> Path:
@@ -152,6 +152,13 @@ def estado() -> dict:
     resultado = _leer(_resultado())
     if resultado and inicio and resultado.get("t", 0) < inicio.get("t", 0):
         resultado = None
+    # Un fallo que superó una instalación posterior ya no es la última
+    # actualización (C-0557): «Resolver con Claude» la termina desde una
+    # ventana aparte, que no escribe este resultado, y el «falló» de antes se
+    # quedaba para siempre aunque la versión ya estuviera instalada.
+    if resultado and resultado.get("rc") != 0 and not en_marcha() \
+            and version.instalada_en() > resultado.get("t", 0):
+        return {"en_marcha": False, "lanzada": None, "rc": None, "registro": "", "puente": None}
     try:
         texto = _registro().read_text(errors="replace")
     except OSError:

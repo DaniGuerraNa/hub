@@ -78,6 +78,14 @@ def instalada() -> str | None:
         return None
 
 
+def instalada_en() -> float:
+    """Cuándo se apuntó la versión instalada, en segundos; 0 si no se sabe."""
+    try:
+        return datetime.fromisoformat(json.loads(_archivo_instalada().read_text())["en"]).timestamp()
+    except (OSError, ValueError, KeyError, TypeError):
+        return 0
+
+
 def registrar(version: str) -> None:
     """La apunta `actualizar.sh` (e `instalar.sh`) al terminar, y sólo entonces."""
     clave(version)

@@ -13,6 +13,24 @@ bash scripts/actualizar.sh
 Al terminar te enseña esta misma lista, sólo con las versiones que acabas de
 cruzar.
 
+## 0.25.2 — 2026-12-10
+
+### Qué tienes que hacer
+
+- Si usas el estudio con un servidor: en **Estudio**, acepta su
+  actualización (la 0.20).
+
+### Qué cambia en lo que ya usabas
+
+- **«Última actualización: falló» ya no se queda después de arreglarlo.**
+  Si la actualización la terminaba «Resolver con Claude» desde su ventana,
+  la pantalla seguía enseñando el fallo de antes aunque la versión ya
+  estuviera instalada. Ahora un fallo que superó una instalación posterior
+  deja de enseñarse.
+- **Estudio 0.20:** en un servidor con el Docker de Ubuntu, publicar fallaba
+  con «no pude crear su constructor». `instalar docker` ahora pone también
+  `buildx`, que es con lo que se construye cada app.
+
 ## 0.25.1 — 2026-12-09
 
 ### Qué tienes que hacer
