@@ -13,8 +13,10 @@ aparato.** Lo que hace, en orden:
    vídeo sólo de recepción y los canales de datos, y recibe la respuesta y los
    candidatos ICE (que pueden llegar antes que la respuesta).
 3. Teclado y ratón por el canal binario `hidrpc` (tras el saludo `01 01`);
-   la rueda, por JSON-RPC (`wheelReport`), que es lo único que el binario
-   ignora.
+   la rueda, por JSON-RPC (`wheelReport`) hasta el firmware 0.5.10, que el
+   binario no la atiende; la 0.5.11 la quitó de JSON-RPC y sólo la atiende
+   por el binario (0x04), y la 0.5.12 por los dos. Cuál vale se prueba con un
+   giro de cero la primera vez de cada conexión (`_rueda_por_binario`).
 4. El vídeo llega en H.264 y se decodifica continuamente; `captura()` devuelve
    el último fotograma. No hay ninguna URL de captura en el aparato. Antes de
    decodificarlas, las tramas se derivan tal cual para el directo del
@@ -149,6 +151,7 @@ class JetKVM(Dispositivo):
         sonido.setCodecPreferences([c for c in RTCRtpReceiver.getCapabilities("audio").codecs
                                     if c.mimeType == "audio/G722"])
         self._rpc = pc.createDataChannel("rpc")
+        self._rueda_binaria = None  # otra conexión puede ser otro firmware: se vuelve a probar
         self._hid = pc.createDataChannel("hidrpc")
         self._hid_suelto = pc.createDataChannel("hidrpc-unreliable-ordered", ordered=True, maxRetransmits=0)
         pista: asyncio.Future = asyncio.get_running_loop().create_future()
@@ -432,20 +435,49 @@ class JetKVM(Dispositivo):
         canal.send(datos)
         self._botones = botones
 
+    async def _rueda_por_binario(self) -> bool:
+        """Si este aparato quiere la rueda por el canal binario (0x04).
+
+        La 0.5.11 del firmware quitó `wheelReport` de JSON-RPC y la rueda dejó
+        de girar sin decir nada (10-dic). Se pregunta con un giro de cero, que
+        no mueve nada: si JSON-RPC lo rechaza, va por el binario, como su web.
+        Un aparato que no contesta no decide: se vuelve a probar la próxima."""
+        if self._rueda_binaria is None:
+            try:
+                r = await self._llamar("wheelReport", tope=2, wheelY=0, wheelX=0)
+            except asyncio.TimeoutError:
+                return False
+            self._rueda_binaria = "error" in r
+        return self._rueda_binaria
+
+    def _rueda_binaria_enviar(self, delta_y: int) -> None:
+        self._hid.send(struct.pack(">Bbb", 0x04, max(-127, min(delta_y, 127)), 0))
+
     async def rueda(self, pasos: int) -> None:
         self._listo()
         paso = -1 if pasos > 0 else 1  # en el aparato, positivo sube
+        binaria = await self._rueda_por_binario()
         for _ in range(abs(pasos)):
-            await self._llamar("wheelReport", wheelY=paso, wheelX=0)
+            if binaria:
+                # Sin respuesta que esperar: el canal fiable va en orden, y la
+                # pausa deja al Mac pintar cada paso como al esperar la de JSON-RPC.
+                self._rueda_binaria_enviar(paso)
+                await asyncio.sleep(0.02)
+            else:
+                await self._llamar("wheelReport", wheelY=paso, wheelX=0)
 
     async def girar(self, pasos: int) -> None:
         self._listo()
         # Un informe de hasta ±127 y sin esperar respuesta, como su web: esperar
         # cada paso (lo que hace `rueda`, que Claude necesita medido) dejaba la
         # rueda de la persona lentísima (20-nov). La respuesta se ignora.
+        delta_y = -max(-127, min(pasos, 127))
+        if await self._rueda_por_binario():
+            self._rueda_binaria_enviar(delta_y)
+            return
         self._n += 1
         self._rpc.send(json.dumps({"jsonrpc": "2.0", "method": "wheelReport", "id": self._n,
-                                   "params": {"wheelY": -max(-127, min(pasos, 127)), "wheelX": 0}}))
+                                   "params": {"wheelY": delta_y, "wheelX": 0}}))
 
     # ── sonido ──────────────────────────────────────────────────────────────
     @property

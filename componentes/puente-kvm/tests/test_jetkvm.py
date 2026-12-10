@@ -433,3 +433,61 @@ def test_un_firmware_que_empuja_el_usb_pero_no_contesta_a_preguntarlo_no_lo_pier
             await falso.parar()
 
     correr(prueba())
+
+
+def _sim_que_cuenta_la_rueda():
+    sim = Simulador(lineas=["x"] * 200)
+    girado = []
+    original = sim.rueda
+
+    async def rueda(pasos):
+        girado.append(pasos)
+        await original(pasos)
+    sim.rueda = rueda
+    return sim, girado
+
+
+def test_con_el_firmware_0_5_11_la_rueda_va_por_el_canal_binario():
+    """La 0.5.11 del JetKVM (4-dic) quitó `wheelReport` de JSON-RPC y la
+    atiende sólo por el canal binario: la rueda dejó de funcionar sin error
+    (10-dic, una usuaria). La primera vez se prueba con un giro de cero."""
+    async def prueba():
+        sim, girado = _sim_que_cuenta_la_rueda()
+        falso = JetKVMFalso(sim)
+        falso.rueda_rpc, falso.rueda_binaria = False, True
+        url = await falso.arrancar()
+        kvm = JetKVM(url, "secreta")
+        try:
+            await kvm.conectar()
+            await kvm.girar(5)
+            await kvm.rueda(2)
+            await asyncio.sleep(0.3)
+            assert [p for p in girado if p] == [5, 1, 1]
+            assert [m for m in falso.mensajes_hid if m[0] == 0x04][:1] == [bytes([0x04, 0xFB, 0x00])]
+            # La prueba de cero se hace una vez por conexión, no en cada giro.
+            assert sum(1 for r in falso.rpc if r["method"] == "wheelReport") == 1
+        finally:
+            await kvm.cerrar()
+            await falso.parar()
+
+    correr(prueba())
+
+
+def test_con_un_firmware_que_acepta_las_dos_no_gira_dos_veces():
+    async def prueba():
+        sim, girado = _sim_que_cuenta_la_rueda()
+        falso = JetKVMFalso(sim)
+        falso.rueda_rpc, falso.rueda_binaria = True, True
+        url = await falso.arrancar()
+        kvm = JetKVM(url, "secreta")
+        try:
+            await kvm.conectar()
+            await kvm.girar(3)
+            await asyncio.sleep(0.3)
+            assert [p for p in girado if p] == [3]
+            assert not [m for m in falso.mensajes_hid if m[0] == 0x04]
+        finally:
+            await kvm.cerrar()
+            await falso.parar()
+
+    correr(prueba())

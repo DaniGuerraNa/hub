@@ -172,6 +172,10 @@ class JetKVMFalso:
         self.audio = False
         self.audio_usb = True
         self.sabe_audio = True  # False: un firmware anterior a 0.5.9
+        # La rueda: hasta 0.5.10 sólo por JSON-RPC; la 0.5.11 la quitó de ahí y
+        # la atiende sólo por el canal binario (0x04); la 0.5.12, por los dos.
+        self.rueda_rpc = True
+        self.rueda_binaria = False
         self.pausas: dict[int, float] = {}
         # El jiggler como viene (apagado, «Estándar») y el USB hacia el Mac (su usb.go).
         self.jiggler = False
@@ -314,6 +318,9 @@ class JetKVMFalso:
         elif m[0] == 0x03:
             x, y, b = struct.unpack(">iiB", m[1:10])
             await self.sim.raton(round(x * 1920 / 32767), round(y * 1080 / 32767), b)
+        elif m[0] == 0x04 and self.rueda_binaria:
+            dy, _dx = struct.unpack(">bb", m[1:3])
+            await self.sim.rueda(-dy)  # en el aparato, positivo sube
 
     async def _rpc(self, canal, m):
         j = json.loads(m)
@@ -321,6 +328,10 @@ class JetKVMFalso:
         resultado = None
         if j["method"] == "getVideoState":
             resultado = self._estado_video()
+        elif j["method"] == "wheelReport" and not self.rueda_rpc:
+            canal.send(json.dumps({"jsonrpc": "2.0", "id": j["id"],
+                                   "error": {"code": -32601, "message": "Method not found"}}))
+            return
         elif j["method"] == "wheelReport":
             await self.sim.rueda(-int(j["params"]["wheelY"]))  # en el aparato, positivo sube
         elif j["method"] in ("getAudioConfig", "setAudioConfig") and not self.sabe_audio:

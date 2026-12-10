@@ -13,6 +13,15 @@ bash scripts/actualizar.sh
 Al terminar te enseña esta misma lista, sólo con las versiones que acabas de
 cruzar.
 
+## 0.25.3 — 2026-12-10
+
+### Qué cambia en lo que ya usabas
+
+- **Puente KVM: la rueda del ratón vuelve a girar.** La versión 0.5.11 del
+  JetKVM (4 de diciembre) cambió cómo recibe la rueda, y desde el puente
+  dejó de desplazar sin dar ningún error. Ahora el puente prueba al conectar
+  cuál acepta tu JetKVM y usa ésa, con cualquier versión de su firmware.
+
 ## 0.25.2 — 2026-12-10
 
 ### Qué tienes que hacer
