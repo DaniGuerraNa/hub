@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from hub import db, interfaz, navegacion, web
+from hub import colores, db, interfaz, navegacion, web
 from hub.secretario import memoria
 
 pytestmark = pytest.mark.skipif(not interfaz.disponible(),
@@ -475,14 +475,13 @@ def test_el_marco_no_declara_display_sobre_el_rail():
 
 
 def _cuerpos_de_los_juegos() -> dict[str, str]:
-    tokens = _sin_comentarios_css(NUEVA.read_text(encoding="utf-8").split("{% block tokens %}")[1].split("{% endblock %}")[0])
-    return dict(re.findall(r'\[data-colores="([\w-]+)"\]\s*\{(.*?)\n\}', tokens, re.S))
+    """Los bloques tal como los pinta el catálogo (`colores.css`, decisión 498)."""
+    return dict(re.findall(r'\[data-colores="([\w-]+)"\]\s*\{(.*?)\n\}', colores.css(), re.S))
 
 
 def _juegos() -> dict[str, dict[str, str]]:
-    """Los tokens de cada juego de colores, tal como están escritos en la base nueva."""
-    return {clave: dict(re.findall(r"(--[\w-]+)\s*:\s*([^;]+);", cuerpo))
-            for clave, cuerpo in _cuerpos_de_los_juegos().items()}
+    """Los tokens de cada juego de colores, tal como están en el catálogo."""
+    return {clave: dict(juego.tokens) for clave, juego in colores.JUEGOS.items()}
 
 
 def _lab(color: str) -> tuple[float, float, float]:
@@ -507,10 +506,12 @@ def test_los_colores_usan_los_nombres_de_token_de_siempre_y_no_hay_data_paleta()
     base = (NUEVA.parent.parent / "base.html").read_text(encoding="utf-8")
     assert "data-paleta" not in fuente      # «paleta» es la de órdenes
     de_siempre = set(re.findall(r"^\s*(--[\w-]+):", base.split("{% block tokens %}")[1].split("{% endblock %}")[0], re.M))
-    nuevos = set(_juegos()[interfaz.DE_FABRICA]) - de_siempre
-    # Sólo lo que el marco usa: lo hondo, el tinte de «dónde estás» y sus medidas.
-    assert nuevos == {"--lienzo-hondo", "--acento-suave", "--marco-rail", "--marco-barra",
-                      "--marco-rail-plegado"}, nuevos
+    nuevos = set(_juegos()[colores.DE_FABRICA]) - de_siempre
+    # Sólo lo que el marco usa: lo hondo y el tinte de «dónde estás». Sus
+    # medidas no son colores y viven en la base nueva, no en el catálogo.
+    assert nuevos == {"--lienzo-hondo", "--acento-suave"}, nuevos
+    for medida in ("--marco-rail", "--marco-barra", "--marco-rail-plegado"):
+        assert re.search(rf"^\s*{medida}\s*:", fuente, re.M), medida
     for token in nuevos:
         assert f"var({token})" in fuente or f"var({token})" in (
             NUEVA.parent.parent.parent / "static" / "chat-secretario.css").read_text(encoding="utf-8"), token
@@ -523,8 +524,8 @@ def test_los_colores_usan_los_nombres_de_token_de_siempre_y_no_hay_data_paleta()
 # ── el catálogo de colores (fase 1b) ─────────────────────────────────────────
 
 def test_cada_juego_del_catalogo_tiene_su_bloque_y_cada_bloque_su_entrada():
-    assert set(_juegos()) == set(interfaz.COLORES)
-    assert interfaz.DE_FABRICA in interfaz.COLORES
+    assert set(_juegos()) == set(colores.JUEGOS)
+    assert colores.DE_FABRICA in colores.JUEGOS
 
 
 def test_un_juego_solo_cambia_colores_y_los_cambia_todos():
@@ -532,15 +533,20 @@ def test_un_juego_solo_cambia_colores_y_los_cambia_todos():
     y saldría una pantalla cálida con rayas frías; uno que tocara las medidas
     del marco dejaría de ser sólo colores."""
     juegos = _juegos()
-    de_color = {t for t in juegos[interfaz.DE_FABRICA] if not t.startswith("--marco-")}
+    de_color = set(juegos[colores.DE_FABRICA])
+    assert not [t for t in de_color if t.startswith("--marco-")]
     for clave, tokens in juegos.items():
-        if clave != interfaz.DE_FABRICA:
+        if clave != colores.DE_FABRICA:
             assert set(tokens) == de_color, (clave, set(tokens) ^ de_color)
 
 
-def test_el_color_del_navegador_es_el_lienzo_de_su_juego():
+def test_el_color_del_navegador_es_el_lienzo_de_su_juego(cliente):
+    http, _ = cliente
+    _con_la_nueva(http)
     for clave, tokens in _juegos().items():
-        assert interfaz.COLORES[clave].lienzo == tokens["--lienzo"].strip(), clave
+        assert colores.JUEGOS[clave].lienzo == tokens["--lienzo"].strip(), clave
+        http.cookies.set(interfaz.COOKIE_COLORES, clave)
+        assert f'name="theme-color" content="{tokens["--lienzo"]}"' in http.get("/").text, clave
 
 
 def test_en_ningun_juego_el_acento_coincide_con_un_tono_de_atencion():
@@ -559,11 +565,13 @@ def test_en_ningun_juego_el_acento_coincide_con_un_tono_de_atencion():
 def test_un_bloque_de_juego_solo_declara_tokens_y_va_en_varias_lineas():
     """Lo que `test_css_componentes` da por bueno es el bloque entero: una
     declaración suelta (`color: #fff`) dentro de él pasaría sin que nadie la
-    viera, y un juego en una sola línea le descuadra la cuenta de bloques."""
+    viera, y un juego en una sola línea le descuadra la cuenta de bloques.
+    Lo único que no es un token es `color-scheme`: que son oscuros también
+    dentro de un módulo, donde la hoja del hub no está."""
     cuerpos = _cuerpos_de_los_juegos()
-    assert set(cuerpos) == set(interfaz.COLORES)
+    assert set(cuerpos) == set(colores.JUEGOS)
     for clave, cuerpo in cuerpos.items():
-        resto = re.sub(r"--[\w-]+\s*:\s*[^;{}]+;", "", cuerpo).strip()
+        resto = re.sub(r"--[\w-]+\s*:\s*[^;{}]+;|color-scheme:\s*dark;", "", cuerpo).strip()
         assert not resto, (clave, resto)
         assert cuerpo.count("\n") >= 3, clave
 
@@ -572,14 +580,14 @@ def test_sin_interfaz_en_el_contexto_la_base_nueva_cae_en_los_de_fabrica():
     """La reserva escrita en la plantilla (quien pinta la base sin `_vista`)
     tiene que ser el juego de fábrica: si éste cambia, ella no se entera sola."""
     html = web._PLANTILLAS[interfaz.NUEVA].get_template("base.html").render(titulo="x")
-    assert f'data-colores="{interfaz.DE_FABRICA}"' in html
-    assert f'name="theme-color" content="{interfaz.COLORES[interfaz.DE_FABRICA].lienzo}"' in html
+    assert f'data-colores="{colores.DE_FABRICA}"' in html
+    assert f'name="theme-color" content="{colores.JUEGOS[colores.DE_FABRICA].lienzo}"' in html
 
 
 def test_sin_su_cookie_o_con_una_desconocida_tocan_los_colores_de_fabrica():
-    assert interfaz.colores_elegidos(None) == interfaz.DE_FABRICA
-    assert interfaz.colores_elegidos({}) == interfaz.DE_FABRICA
-    assert interfaz.colores_elegidos({interfaz.COOKIE_COLORES: "fosforito"}) == interfaz.DE_FABRICA
+    assert interfaz.colores_elegidos(None) == colores.DE_FABRICA
+    assert interfaz.colores_elegidos({}) == colores.DE_FABRICA
+    assert interfaz.colores_elegidos({interfaz.COOKIE_COLORES: "fosforito"}) == colores.DE_FABRICA
     assert interfaz.colores_elegidos({interfaz.COOKIE_COLORES: "brasa"}) == "brasa"
 
 
@@ -596,7 +604,7 @@ def test_elegir_colores_deja_su_cookie_y_la_pagina_sale_con_ellos(cliente):
     assert "Max-Age=" in galleta and "Secure" not in galleta
     html = http.get("/").text
     assert 'data-colores="brasa"' in html
-    assert f'name="theme-color" content="{interfaz.COLORES["brasa"].lienzo}"' in html
+    assert f'name="theme-color" content="{colores.JUEGOS["brasa"].lienzo}"' in html
 
 
 def test_por_https_la_cookie_de_los_colores_va_marcada_como_segura(cliente):
@@ -614,12 +622,104 @@ def test_con_la_de_siempre_no_se_guardan_colores_ni_se_dice_que_cambiaron(client
     assert "interfaz%20nueva" in r.headers["location"] and "fugaz" not in r.headers["location"]
 
 
-def test_volver_a_los_de_fabrica_borra_la_cookie(cliente):
+def test_volver_a_seguir_a_los_de_todo_borra_la_cookie(cliente):
+    """Antes, elegir el de fábrica borraba la cookie: sin ella se veía el de
+    fábrica. Ahora sin ella se ve el «para todo», así que elegir Pizarra en un
+    aparato la guarda, y lo que la borra es «Seguir a los de todo» (C-0561)."""
     http, _ = cliente
     _con_la_nueva(http)
-    r = http.post("/interfaz/colores", data={"colores": interfaz.DE_FABRICA}, follow_redirects=False)
-    assert r.status_code == 303
+    colores.poner_global("brasa")
+    r = http.post("/interfaz/colores", data={"colores": colores.DE_FABRICA}, follow_redirects=False)
+    assert r.headers["set-cookie"].startswith(f"{interfaz.COOKIE_COLORES}=pizarra;")
+    assert 'data-colores="pizarra"' in http.get("/").text
+    r = http.post("/interfaz/colores", data={"colores": "hub", "alcance": "aparato"}, follow_redirects=False)
+    assert r.status_code == 303 and "Brasa" in r.headers["location"]
     assert f'{interfaz.COOKIE_COLORES}="";' in r.headers["set-cookie"] and "Max-Age=0" in r.headers["set-cookie"]
+    http.cookies.delete(interfaz.COOKIE_COLORES)
+    assert 'data-colores="brasa"' in http.get("/").text
+
+
+# ── para todo: el de la instalación (C-0561, decisión 498) ───────────────────
+
+def test_sin_cookie_el_aparato_ve_el_de_todo_y_con_ella_el_suyo(cliente):
+    assert interfaz.colores_elegidos(None) == colores.DE_FABRICA
+    colores.poner_global("brasa")
+    assert interfaz.colores_elegidos(None) == "brasa"
+    assert interfaz.colores_elegidos({interfaz.COOKIE_COLORES: "fosforito"}) == "brasa"
+    assert interfaz.colores_elegidos({interfaz.COOKIE_COLORES: "pizarra"}) == "pizarra"
+    assert interfaz.colores_del_aparato({}) is None
+    assert interfaz.colores_del_aparato({interfaz.COOKIE_COLORES: "pizarra"}) == "pizarra"
+
+
+def test_elegir_para_todo_lo_guarda_para_la_instalacion_y_quita_lo_del_aparato(cliente):
+    http, _ = cliente
+    _con_la_nueva(http)
+    http.cookies.set(interfaz.COOKIE_COLORES, "pizarra")
+    r = http.post("/interfaz/colores", data={"colores": "brasa", "alcance": "todo", "destino": "/guia#colores"},
+                  follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"].endswith("#colores")
+    assert f'{interfaz.COOKIE_COLORES}="";' in r.headers["set-cookie"]
+    assert colores.elegido_global() == "brasa"
+    assert 'data-colores="brasa"' in (colores.carpeta() / "juegos.css").read_text(encoding="utf-8")
+    http.cookies.delete(interfaz.COOKIE_COLORES)
+    assert 'data-colores="brasa"' in http.get("/").text
+    # Otro aparato, sin cookie de colores, también lo ve.
+    otro = _con_la_nueva(TestClient(web.app))
+    assert 'data-colores="brasa"' in otro.get("/").text
+
+
+@pytest.mark.parametrize("datos", [{"colores": "fosforito", "alcance": "todo"},
+                                   {"colores": "hub", "alcance": "todo"},
+                                   {"colores": "brasa", "alcance": "todos"}])
+def test_para_todo_no_se_guarda_un_juego_o_un_alcance_que_no_se_conoce(cliente, datos):
+    http, _ = cliente
+    _con_la_nueva(http)
+    r = http.post("/interfaz/colores", data=datos, follow_redirects=False)
+    assert r.status_code == 303 and "set-cookie" not in r.headers and "aviso=" in r.headers["location"]
+    assert not (colores.carpeta() / "elegido.json").exists()
+
+
+def test_con_la_de_siempre_tampoco_se_elige_para_todo(cliente):
+    http, _ = cliente
+    r = http.post("/interfaz/colores", data={"colores": "brasa", "alcance": "todo"}, follow_redirects=False)
+    assert r.status_code == 303 and "fugaz" not in r.headers["location"]
+    assert colores.elegido_global() == colores.DE_FABRICA
+
+
+def test_la_guia_ofrece_para_todo_y_solo_aqui_y_dice_cual_es_cual(cliente):
+    http, _ = cliente
+    _con_la_nueva(http)
+    html = http.get("/guia").text
+    assert 'id="colores"' in html
+    # Pizarra es el de todo y el que se ve: no ofrece nada; Brasa, las dos cosas.
+    tarjeta = html.split('id="colores"')[1].split("</section>")[0]
+    pizarra = tarjeta.split('data-colores="pizarra"')[1].split('data-colores="brasa"')[0]
+    brasa = tarjeta.split('data-colores="brasa"')[1]
+    assert "En uso" in pizarra and "Para todo" in pizarra and "<button" not in pizarra
+    assert "Usar para todo" in brasa and "Sólo en este aparato" in brasa
+    assert "Seguir a los de todo" not in tarjeta
+    http.cookies.set(interfaz.COOKIE_COLORES, "brasa")
+    tarjeta = http.get("/guia").text.split('id="colores"')[1].split("</section>")[0]
+    assert "Este aparato usa Brasa por su cuenta" in tarjeta
+    # En la tarjeta del de todo, volver a lo normal es seguirlo, no fijarlo en
+    # este aparato: fijado, ya no cambiaría cuando cambie el de todo.
+    pizarra = tarjeta.split('data-colores="pizarra"')[1].split('data-colores="brasa"')[0]
+    assert "Seguir a los de todo" in pizarra and "Sólo en este aparato" not in pizarra
+    assert 'name="colores" value="hub"' in pizarra
+    assert tarjeta.count("<button>Seguir a los de todo</button>") == 1
+    # Las marcas son etiquetas del sistema visual, no texto suelto.
+    assert re.search(r'<span class="chip">En uso</span>', tarjeta)
+    assert re.search(r'<span class="chip">Para todo</span>', tarjeta)
+    # Fijado en el mismo que el de todo, también se puede volver a seguirlo.
+    http.cookies.set(interfaz.COOKIE_COLORES, "pizarra")
+    tarjeta = http.get("/guia").text.split('id="colores"')[1].split("</section>")[0]
+    pizarra = tarjeta.split('data-colores="pizarra"')[1].split('data-colores="brasa"')[0]
+    assert "Seguir a los de todo" in pizarra and "Sólo en este aparato" not in pizarra
+
+
+def test_con_la_de_siempre_la_guia_no_ofrece_colores(cliente):
+    http, _ = cliente
+    assert 'id="colores"' not in http.get("/guia").text
 
 
 @pytest.mark.parametrize("valor", ["", "fosforito", "brasa; Path=/x", "../brasa", "Brasa"])
@@ -658,11 +758,25 @@ def test_el_catalogo_solo_sale_con_la_nueva_y_se_elige_sin_javascript(cliente):
     assert "/interfaz/colores" not in http.get("/guia").text
     html = _con_la_nueva(http).get("/guia").text
     catalogo = html.split('id="colores"')[1].split("</section>")[0]
-    for clave, juego in interfaz.COLORES.items():
-        assert f'class="colores-juego" data-colores="{clave}"' in catalogo
-        assert f'name="colores" value="{clave}"' in catalogo and juego.nombre in catalogo
-    assert catalogo.count('method="post" action="/interfaz/colores"') == len(interfaz.COLORES)
+    for clave, juego in colores.JUEGOS.items():
+        assert f'class="colores-juego" data-colores="{clave}"' in catalogo and juego.nombre in catalogo
+        if clave != colores.DE_FABRICA:
+            assert f'name="colores" value="{clave}"' in catalogo
+    # Cada juego que no es el de todo ni el que se ve ofrece sus dos botones.
+    assert catalogo.count('method="post" action="/interfaz/colores"') == 2 * (len(colores.JUEGOS) - 1)
     assert "data-sin-recarga" not in catalogo     # cambia `<html>`: hace falta la recarga entera
     # El que está en uso no ofrece su botón; los demás, sí.
-    assert catalogo.count("En uso") == 1 and "Usar Brasa" in catalogo and "Usar Pizarra" not in catalogo
+    assert catalogo.count("En uso") == 1 and f'name="colores" value="{colores.DE_FABRICA}"' not in catalogo
     assert not re.search(r"#[0-9a-fA-F]{3,8}\b|rgba?\(", catalogo)   # la muestra se pinta con tokens
+
+
+@pytest.mark.parametrize("cual, lecturas", [(interfaz.NUEVA, 1), (interfaz.CLASICA, 0)])
+def test_el_de_todo_se_lee_una_vez_por_pantalla_y_nunca_con_la_de_siempre(cliente, monkeypatch, cual, lecturas):
+    """Se lee del disco en cada pantalla: dos veces sobra, y la de siempre no lo usa."""
+    http, _ = cliente
+    http.cookies.set(interfaz.COOKIE, cual)
+    leidas = []
+    original = colores.elegido_global
+    monkeypatch.setattr(colores, "elegido_global", lambda: leidas.append(1) or original())
+    assert http.get("/guia").status_code == 200
+    assert len(leidas) == lecturas

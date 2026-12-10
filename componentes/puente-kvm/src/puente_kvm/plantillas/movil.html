@@ -1,11 +1,14 @@
 <!doctype html>
-<html lang="es">
+{% set _colores = colores() %}
+<html lang="es" data-colores="{{ _colores.hub }}" data-colores-hub="{{ _colores.hub }}" data-juegos="{{ _colores.claves }}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>Mac del trabajo · Puente KVM</title>
-<link rel="stylesheet" href="/movil/app.css?v=18">
+<script src="/movil/colores.js?v=1"></script>
+<link rel="stylesheet" href="/movil/colores.css">
+<link rel="stylesheet" href="/movil/app.css?v=19">
 <style>
   /* El teléfono (decisión 472 del hub): sólo mirar. Una columna, la imagen
      del Mac a lo ancho y lo nuevo de Teams debajo. Con los tokens de app.css. */
@@ -29,6 +32,7 @@
   .movil-respuestas > li { border-top: 1px solid var(--borde); padding-top: 8px; }
   .movil-respuestas .pregunta { color: var(--texto-3); margin: 0 0 4px; }
   .movil-respuestas .respuesta { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .movil-colores > label { color: var(--texto-3); margin: 0; }
 </style>
 </head>
 <body>
@@ -83,6 +87,10 @@
   <div class="fila">
     <button type="button" id="movil-apagar">Apagar «Ver el Mac desde el teléfono»</button>
     <span class="movil-nota" id="movil-interruptor-estado" role="status"></span>
+  </div>
+  <div class="fila movil-colores">
+    <label for="movil-colores">Colores en este teléfono</label>
+    {% set id_colores = "movil-colores" %}{% include "_colores_elegir.html" %}
   </div>
 {% endif %}
 </main>

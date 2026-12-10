@@ -267,7 +267,9 @@ def _codigo(archivo: str) -> str:
 @pytest.mark.parametrize("modulo, puerto, caminos", [
     ("puente.py", r"\b8794\b|PUENTE_PUERTO", ['"/api/estado"', '"/api/novedades?desde={max(0, int(desde))}"']),
     ("estudio.py", r"\b8795\b|ESTUDIO_PUERTO", ['"/api/salud"', '"/api/proyectos"']),
-    ("arquitecturas.py", r"\b8799\b|ARQUITECTURAS_PUERTO", ['"/api/salud"']),
+    # Los kits con servicio preguntan por `kit_servicio` (500): su GET está allí.
+    ("arquitecturas.py", r"\b8799\b|ARQUITECTURAS_PUERTO", []),
+    ("gimnasio.py", r"\b8790\b|REGISTRO_GYM_PUERTO", []),
 ])
 def test_el_puerto_de_un_programa_aparte_solo_aparece_en_su_modulo_y_ahi_no_hay_post(modulo, puerto, caminos):
     """Al Puente KVM (438) y al estudio (461) sólo se les hace un GET a
@@ -282,6 +284,8 @@ def test_el_puerto_de_un_programa_aparte_solo_aparece_en_su_modulo_y_ahi_no_hay_
     codigo = _codigo(modulo)
     assert re.findall(r'consulta_local\.pedir_json\(puerto\(\), f?("/[^"]*")', codigo) == caminos, \
         "el vigía ya no ve sus preguntas"
+    if not caminos:
+        assert re.search(r"kit_servicio\.estado\(PROGRAMA, puerto\(\)", codigo), "el vigía ya no ve su pregunta"
     for prohibido in (r"\bPOST\b", r"\bPUT\b", r"\bDELETE\b", r"\bPATCH\b", r"urlopen", r"http\.client",
                       r"\bsocket\b", r"\.send", r"body\s*=", r"\.config", r"entorno", r"open\("):
         assert not re.search(prohibido, codigo), f"{modulo}: {prohibido}"
@@ -300,7 +304,8 @@ def test_el_cliente_de_los_programas_aparte_solo_sabe_hacer_un_get_a_loopback():
                       r"body\s*=", r"open\("):
         assert not re.search(prohibido, codigo), f"consulta_local.py: {prohibido}"
     fuera = sorted(str(a.relative_to(SRC)) for a in SRC.rglob("*.py")
-                   if a.name not in ("consulta_local.py", "puente.py", "estudio.py", "arquitecturas.py")
+                   if a.name not in ("consulta_local.py", "puente.py", "estudio.py", "arquitecturas.py",
+                                     "gimnasio.py", "kit_servicio.py")
                    and re.search(r"\bconsulta_local\b", re.sub(r'""".*?"""|#[^\n]*', "",
                                                                 a.read_text(encoding="utf-8"), flags=re.S)))
     assert not fuera, f"usan el cliente de los programas aparte por su cuenta: {fuera}"
@@ -538,3 +543,14 @@ def test_ninguna_ruta_get_busca_pregunta_ni_mira_tmux_por_su_cuenta():
                             and isinstance(m.func.value, ast.Name) and m.func.value.id == "tmux"):
                         intrusos.append(f"{rutas[0]} → {n.func.id} → tmux.{m.func.attr}")
     assert not intrusos, "lecturas que se saltan api.py:\n" + "\n".join(intrusos)
+
+
+def test_la_salud_de_los_kits_con_servicio_es_un_solo_get_a_su_salud():
+    """`kit_servicio` (500) es la pregunta de los kits con servicio: un GET a
+    `/api/salud` por `consulta_local`, y nada más. Un POST ahí sería hablarles
+    a todos a la vez."""
+    codigo = _codigo("kit_servicio.py")
+    assert re.findall(r'consulta_local\.pedir_json\(puerto, f?("/[^"]*")', codigo) == ['"/api/salud"']
+    for prohibido in (r"\bPOST\b", r"\bPUT\b", r"\bDELETE\b", r"\bPATCH\b", r"urlopen", r"http\.client",
+                      r"\bsocket\b", r"\.send", r"body\s*=", r"\.config", r"entorno", r"open\("):
+        assert not re.search(prohibido, codigo), f"kit_servicio.py: {prohibido}"

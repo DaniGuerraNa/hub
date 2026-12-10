@@ -13,6 +13,42 @@ bash scripts/actualizar.sh
 Al terminar te enseña esta misma lista, sólo con las versiones que acabas de
 cruzar.
 
+## 0.26.0 — 2026-12-10
+
+### Qué tienes que hacer
+
+- Si usas el estudio: actualízalo desde el hub (pantalla Estudio,
+  «Preparar con Claude»). El Puente KVM se actualiza con el hub.
+
+### Nuevo
+
+- **Gimnasio, herramienta opcional y experimental.** Una app para el teléfono
+  que registra tus series en el gimnasio y lo que comes, también sin
+  cobertura, con un catálogo de máquinas y ejercicios con imagen, la foto de
+  la comida que estima calorías, y el seguimiento del plan de alimentación de
+  tu nutriólogo (lo subes en PDF, foto o texto; nunca lo cambia). Es un
+  programa aparte, del kit público `registro-gym`: se enciende en Ajustes →
+  Guía, «Herramientas opcionales», y su pantalla Gimnasio la instala con
+  «Preparar con Claude» y la publica para el teléfono. Lo que registras se
+  queda en la app, no en el hub.
+- **Los módulos siguen tus colores.** El Puente KVM, el estudio y el
+  gimnasio se pintan con el mismo juego de colores que el hub, en vez del
+  azul de antes. Dentro de cada uno, en sus ajustes o en su cabecera, puedes
+  elegir otros sólo para ese módulo y ese aparato; de fábrica, «Los del hub».
+- **«Usar para todo», en la Guía.** Con la interfaz nueva encendida, al pie
+  de la Guía eliges los colores para todo el hub y sus módulos, o sólo para
+  ese aparato.
+
+### Qué cambia en lo que ya usabas
+
+- El Puente KVM y el estudio pasan a oscuro, con los colores del hub. El
+  claro del estudio sigue ahí: elige «Claro» en su cabecera.
+- En la Guía, elegir Pizarra en un aparato ya no lo devuelve a lo de
+  fábrica: lo fija en ese aparato. Para que vuelva a seguir a los de todo,
+  «Seguir a los de todo».
+- La pantalla del laboratorio de arquitecturas se pinta con la misma pieza
+  que la del gimnasio: dice lo mismo que antes.
+
 ## 0.25.3 — 2026-12-10
 
 ### Qué cambia en lo que ya usabas

@@ -152,7 +152,7 @@ explicar**:
 
 ```
 hub componentes                             # qué falta en cada una, en esta máquina
-hub preparar <navegante|reuniones|puente|estudio|arquitecturas>   # la ventana con Claude y el encargo, sin Enter
+hub preparar <navegante|reuniones|puente|estudio|arquitecturas|gimnasio>   # la ventana con Claude y el encargo, sin Enter
 ```
 
 Cuenta sólo los pasos que faltan, en orden y con el comando exacto (del
@@ -186,6 +186,14 @@ el estudio (`hub preparar arquitecturas` o «Preparar con Claude»): esa sesión
 le pide la dirección del repositorio, comprueba el acceso con su cuenta de git
 y lo instala. Tú no le pides contraseñas ni tokens. El resto:
 `@HUB@/conocimiento/17-laboratorio-de-arquitecturas.md`.
+
+La app de gimnasio (`/gimnasio`, del kit público `registro-gym`) es otra
+herramienta opcional, experimental y apagada: registra series y comidas desde
+el teléfono, también sin cobertura, y sigue el plan de su nutriólogo. Se
+prepara igual (`hub preparar gimnasio` o «Preparar con Claude»); para el
+teléfono, «Preparar con Claude» bajo «Abrirlo desde otro aparato» en esa
+pantalla. Lo que registra vive en la app, no en el hub: no se lo busques aquí.
+El resto: `@HUB@/conocimiento/18-gimnasio.md`.
 
 ## Tus herramientas
 

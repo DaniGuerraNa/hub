@@ -1,0 +1,8 @@
+{# El selector de colores de este aparato (decisión 498 del hub). Lo lleva
+   `static/colores.js`: guarda en el navegador, no en el puente. Necesita
+   `_colores` (lo pone la base) y `id_colores`. #}
+<select id="{{ id_colores }}" data-colores-elegir>
+  {% set _del_hub = (_colores.juegos | selectattr('clave', 'equalto', _colores.hub) | first) %}
+  <option value="hub">Los del hub ({{ _del_hub.nombre if _del_hub else 'Pizarra' }})</option>
+  {% for j in _colores.juegos %}<option value="{{ j.clave }}">{{ j.nombre }}</option>{% endfor %}
+</select>

@@ -22,6 +22,7 @@ haga falta.
 | [`15-puente-kvm.md`](15-puente-kvm.md) | El Puente KVM (Claude en un Mac ajeno, por un JetKVM): encenderlo, prepararlo, abrirlo, grabar una reunión del Mac, dónde va la contraseña, qué hacer al actualizar o desinstalar el hub, y que aún no se ha probado con el aparato |
 | [`16-estudio.md`](16-estudio.md) | El estudio (donde alguien que no programa habla con Claude Code y revisa su aplicación): encenderlo, qué enseña, abrirlo, instalarlo y arrancarlo, y qué hacer si no contesta |
 | [`17-laboratorio-de-arquitecturas.md`](17-laboratorio-de-arquitecturas.md) | El laboratorio de arquitecturas (experimental, de repositorio privado): encenderlo, instalarlo la primera vez con la dirección que te dieron, el profesor y su puerto |
+| [`18-gimnasio.md`](18-gimnasio.md) | La app de gimnasio y comida (experimental): encenderla, instalarla, ponerla en el teléfono, Claude en la app y sus puertos |
 
 🔴 **Si la pregunta es «¿puedo abrir el puerto a la red?», la respuesta es no**, y
 no hace falta abrir ningún documento para decirlo: la pantalla `/terminal` da

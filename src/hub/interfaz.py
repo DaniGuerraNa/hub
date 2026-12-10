@@ -12,16 +12,17 @@ ningún módulo, y lo que elige un aparato no tiene por qué valer para otro.
 🔴 **Módulo hoja, con fecha de salida.** Cuando el dueño dé por buena la
 interfaz nueva pantalla a pantalla, la de siempre se retira y con ella este
 módulo, el entorno doble de `web.py`, `POST /interfaz` y el bloque del pie de
-la guía. Nada más debería importar de aquí. El catálogo de colores (`COLORES`,
-`POST /interfaz/colores`) no se retira con ella: pasa a ser de la interfaz que
-quede.
+la guía. Nada más debería importar de aquí. El catálogo de colores vive en
+`colores.py` (C-0561): aquí sólo queda la cookie con que un aparato elige el
+suyo, y `POST /interfaz/colores` no se retira con la de siempre.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
 from pathlib import Path
+
+from . import colores
 
 COOKIE = "hub_interfaz"
 CLASICA = "clasica"
@@ -34,30 +35,12 @@ INTERFACES = (CLASICA, NUEVA)
 DIAS_DE_COOKIE = 365
 
 
-@dataclass(frozen=True)
-class Juego:
-    """Un juego de colores de la interfaz nueva.
-
-    Los colores viven en su bloque `[data-colores="<clave>"]` de
-    `templates/nueva/base.html`, no aquí. `lienzo` es lo único que hace falta
-    fuera del CSS: el `theme-color`, que el navegador lee antes que la hoja.
-    """
-
-    nombre: str
-    lienzo: str
-
-
 COOKIE_COLORES = "hub_colores"
-#: El catálogo, cerrado (C-0169, fase 1b). Un juego nuevo es su bloque de
-#: tokens y su entrada aquí: nunca reglas propias. Todos oscuros (decisión 39).
-#: Se llama «colores» porque «estilo» ya es el catálogo de `estilos.py` (285),
-#: «paleta» la de órdenes y «tema» el de las notas.
-COLORES: dict[str, Juego] = {
-    "pizarra": Juego("Pizarra", "#11161d"),
-    "brasa": Juego("Brasa", "#141318"),
-}
-#: Con el que se pinta quien no ha elegido: el que eligió el dueño.
-DE_FABRICA = "pizarra"
+#: El catálogo es el de todo el hub y sus módulos (`colores.JUEGOS`, decisión
+#: 498): estos nombres quedan para quien ya los usaba.
+Juego = colores.Juego
+COLORES = colores.JUEGOS
+DE_FABRICA = colores.DE_FABRICA
 
 _PLANTILLAS = Path(__file__).parent / "templates"
 
@@ -88,13 +71,20 @@ def elegida(cookies: Mapping[str, str] | None) -> str:
 
 
 def colores_validos(valor: object) -> bool:
-    return isinstance(valor, str) and valor in COLORES
+    return colores.valido(valor)
+
+
+def colores_del_aparato(cookies: Mapping[str, str] | None) -> str | None:
+    """Lo que eligió este aparato por su cuenta, o `None` si sigue al de todo."""
+    valor = (cookies or {}).get(COOKIE_COLORES)
+    return valor if colores_validos(valor) else None
 
 
 def colores_elegidos(cookies: Mapping[str, str] | None) -> str:
-    """El juego de colores de este aparato. Ausente o desconocido → el de fábrica.
+    """El juego de colores de este aparato: el suyo, y sin él (o con uno que
+    no se conoce) el «para todo» de la instalación (C-0561).
 
-    Sólo lo mira la interfaz nueva: con la de siempre la cookie no pinta nada.
+    Sólo lo mira la interfaz nueva: con la de siempre ni la cookie ni el de
+    todo pintan nada.
     """
-    valor = (cookies or {}).get(COOKIE_COLORES)
-    return valor if colores_validos(valor) else DE_FABRICA
+    return colores_del_aparato(cookies) or colores.elegido_global()

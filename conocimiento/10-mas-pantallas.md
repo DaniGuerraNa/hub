@@ -438,6 +438,14 @@ flecha de arriba), una barra abajo en el teléfono y sus propios colores (Pizarr
 o Brasa, ahí mismo). Las pantallas por dentro son las de siempre y los demás
 aparatos no cambian. «Volver a la de siempre», en el mismo sitio, la apaga.
 
+Los colores se eligen de dos formas, en la tarjeta **Colores** de la Guía:
+**«Usar para todo»** los pone en el hub de cada aparato que no haya elegido
+otros y en sus módulos (el Puente KVM, el estudio, el gimnasio);
+**«Sólo en este aparato»** los cambia aquí y nada más, y «Seguir a los de
+todo» lo deshace. Cada módulo deja además elegir los suyos dentro (en sus
+ajustes o su cabecera, «Colores»), sólo para ese módulo y ese aparato; de
+fábrica, «Los del hub». El estudio tiene también «Claro».
+
 Viene apagada porque aún se está puliendo: si la pruebas y algo no se ve bien o
 echas algo en falta, cuéntaselo a quien te instaló el hub o abre una incidencia
 en el repositorio de donde lo instalaste (desde la Guía, el enlace te lleva a

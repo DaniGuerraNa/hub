@@ -3378,47 +3378,69 @@ def _preparar_aqui(local: bool) -> dict[str, bool]:
     return {"preparar_aqui": _acceso.terminal_a_mano(local)}
 
 
-def arquitecturas(local: bool, nombre_de_fuera: str | None = None) -> dict[str, Any]:
-    """Lo que pinta /arquitecturas (decisión 492): si está encendido, si
-    contesta, con qué versión y si su profesor tiene `claude`, y cómo se abre
-    o se instala.
+def _kit_con_servicio(nombre: str, local: bool, nombre_de_fuera: str | None) -> dict[str, Any]:
+    """Lo común de la pantalla de un kit con servicio publicable (decisión
+    500): si está encendido, si contesta y con qué versión, y cómo se abre o
+    se instala. `nombre` es su clave en `componentes.KITS_CON_SERVICIO`; su
+    módulo (`estado`, `direccion`, `kit`, `version_nueva`) es el único que le
+    pregunta, y sólo desde aquí.
 
-    Es el único sitio donde se le pregunta al laboratorio
-    (`arquitecturas.estado`, un GET a loopback con 0,8 s de plazo): ni el raíl
-    ni el muestreo lo hacen. Apagado no se le pregunta nada. Contestando, si
-    hay versión nueva se mira con `git ls-remote` como mucho cada hora
-    (`kits.ultima_etiqueta`). La dirección de casa sólo va si `local` (regla
-    dura 8). Desde otro aparato, `abrir_fuera` (493): su segundo puerto, el
-    que dice su salud, por el mismo nombre de fuera por el que se entró aquí
-    (`nombre_de_fuera`, que valida quien llama), armado como «Ver el Mac»
-    (472). Que ese puerto esté publicado no lo sabe el hub —`hub-web` no
-    ejecuta `tailscale`—: por eso al lado va cómo publicarlo
-    (`se_puede_publicar`). Sin contestar van sus pasos, que preguntan a
-    systemd si lo hay."""
-    from . import arquitecturas as _a
+    Apagado no se le pregunta nada. Contestando, si hay versión nueva se mira
+    con `git ls-remote` como mucho cada hora (`kits.ultima_etiqueta`). La
+    dirección de casa sólo va si `local` (regla dura 8). Desde otro aparato,
+    `abrir_fuera` (493): su segundo puerto, el que dice su salud, por el mismo
+    nombre de fuera por el que se entró aquí (`nombre_de_fuera`, que valida
+    quien llama), armado como «Ver el Mac» (472). Que ese puerto esté
+    publicado no lo sabe el hub —`hub-web` no ejecuta `tailscale`—: por eso al
+    lado va cómo publicarlo (`se_puede_publicar`). Sin contestar van sus
+    pasos, que preguntan a systemd si lo hay."""
     from . import componentes as _c
-    if not _opcionales.encendida("arquitecturas"):
+    k = _c.KITS_CON_SERVICIO[nombre]
+    if not _opcionales.encendida(k.opcional):
         return {"encendida": False}
-    estado = _a.estado()
-    datos: dict[str, Any] = {"encendida": True, "local": local, "estado": estado,
-                             "profesor": _a.PROFESOR.get(estado.get("profesor") or ""),
-                             **_preparar_aqui(local)}
+    m = _c.modulo_kit(nombre)
+    estado = m.estado()
+    datos: dict[str, Any] = {"encendida": True, "local": local, "estado": estado, **_preparar_aqui(local)}
     if local:
-        datos["direccion"] = _a.direccion()
+        datos["direccion"] = m.direccion()
     fuera = estado.get("fuera")
     if not local and nombre_de_fuera and fuera:
         datos["abrir_fuera"] = f"https://{nombre_de_fuera}:{fuera}/"
     # Publicarlo pide el kit en disco: la ventana se abre en su carpeta.
-    datos["se_puede_publicar"] = bool(estado["vivo"] and fuera and _a.kit() is not None)
+    datos["se_puede_publicar"] = bool(estado["vivo"] and fuera and m.kit() is not None)
     if estado["vivo"]:
-        nueva = _a.version_nueva(estado.get("version"))
+        nueva = m.version_nueva(estado.get("version"))
         if nueva:
             datos.update(actualizar={"corre": estado.get("version"), "publicada": nueva},
                          se_puede_preparar=True)
     else:
-        pasos = _c.pasos_kit("arquitecturas", estado)
-        datos.update(pasos=pasos, listo=_c.listo(pasos),
-                     se_puede_preparar=_c.se_puede_preparar("arquitecturas"))
+        pasos = _c.pasos_kit(nombre, estado)
+        datos.update(pasos=pasos, listo=_c.listo(pasos), se_puede_preparar=_c.se_puede_preparar(nombre))
+    return datos
+
+
+def arquitecturas(local: bool, nombre_de_fuera: str | None = None) -> dict[str, Any]:
+    """Lo que pinta /arquitecturas (decisión 492): lo de todo kit con servicio
+    (`_kit_con_servicio`, 500) y si su profesor tiene `claude`. Es el único
+    sitio donde se le pregunta al laboratorio (`arquitecturas.estado`, un GET a
+    loopback con 0,8 s de plazo): ni el raíl ni el muestreo lo hacen."""
+    from . import arquitecturas as _a
+    datos = _kit_con_servicio("arquitecturas", local, nombre_de_fuera)
+    if datos["encendida"]:
+        datos["profesor"] = _a.PROFESOR.get(datos["estado"].get("profesor") or "")
+    return datos
+
+
+def gimnasio(local: bool, nombre_de_fuera: str | None = None) -> dict[str, Any]:
+    """Lo que pinta /gimnasio (decisión 499): lo de todo kit con servicio
+    (`_kit_con_servicio`, 500) y si la app tiene con qué estimar y leer el
+    plan. Es el único sitio donde se le pregunta a la app
+    (`gimnasio.estado`): ni el raíl ni el muestreo lo hacen. Nada de lo que
+    registra pasa por aquí: sus datos son suyos."""
+    from . import gimnasio as _g
+    datos = _kit_con_servicio("gimnasio", local, nombre_de_fuera)
+    if datos["encendida"]:
+        datos["estima"] = _g.ESTIMADOR.get(datos["estado"].get("estimador") or "")
     return datos
 
 

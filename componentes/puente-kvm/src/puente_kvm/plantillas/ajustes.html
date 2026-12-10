@@ -171,6 +171,13 @@
   <p class="sub" style="margin:8px 0 0">La primera vez hay que publicar su puerto ({{ estado.movil.puerto }}) en la red privada:
     en el hub, pantalla Puente KVM, «Preparar con Claude» en «Ver el Mac desde el teléfono».</p>
 </section>
+<section class="tarjeta" style="margin-top:16px" aria-labelledby="ajustes-colores">
+  <h2 id="ajustes-colores">Colores</h2>
+  <label for="colores-aparato">Colores en este aparato</label>
+  {% set id_colores = "colores-aparato" %}{% include "_colores_elegir.html" %}
+  <p class="sub" style="margin:6px 0 0">De fábrica, los del hub: los que se eligen en su Guía para todo. Lo que elijas
+    aquí vale sólo para este navegador y sólo para el puente.</p>
+</section>
 <section class="tarjeta" style="margin-top:16px" aria-labelledby="ajustes-mediciones">
   <h2 id="ajustes-mediciones">Mediciones de uso</h2>
   <label class="casilla"><input type="checkbox" id="mediciones-activas" {{ 'checked' if mediciones.activas }}> Guardar mediciones de uso</label>

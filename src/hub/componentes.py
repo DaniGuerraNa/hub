@@ -21,8 +21,9 @@ prepara por esta misma puerta (C-0503, decisión 463): sus pasos, su encargo y
 su ventana. Por eso no está en `NOMBRES`, que es lo que viaja en
 `componentes/` (`publicacion.COMPONENTES`), y su ventana se abre en el clon
 del hub, donde está `scripts/kit.sh`: el kit puede no estar aún en disco. El
-laboratorio de arquitecturas (492) es el segundo kit así: los dos van por una
-sola tabla, `KITS_CON_SERVICIO`, con unos pasos y un encargo para todos.
+laboratorio de arquitecturas (492) es el segundo kit así y el gimnasio (499)
+el tercero: van por una sola tabla, `KITS_CON_SERVICIO`, con unos pasos y un
+encargo para todos.
 """
 
 from __future__ import annotations
@@ -41,7 +42,8 @@ ALIAS = {"navegante": "navegador-lab", "puente": "puente-kvm"}
 # La pantalla de cada uno: a donde se vuelve si prepararlo falla.
 PANTALLA = {"navegador-lab": "/navegante", "reuniones": "/reuniones", "puente-kvm": "/puente",
             "puente-kvm-movil": "/puente", "estudio": "/estudio", "arquitecturas": "/arquitecturas",
-            "arquitecturas-fuera": "/arquitecturas", "actualizacion": "/actualizaciones"}
+            "arquitecturas-fuera": "/arquitecturas", "gimnasio": "/gimnasio", "gimnasio-fuera": "/gimnasio",
+            "actualizacion": "/actualizaciones"}
 
 # 🔴 Los componentes viven DENTRO del clon, y `actualizar.sh` se niega a
 # avanzar con cambios sin commit (paso 1). Por eso se preparan con
@@ -214,6 +216,10 @@ KITS_CON_SERVICIO: dict[str, KitConServicio] = {
                                     unidad="lab-arquitecturas", pantalla="Laboratorio de arquitecturas",
                                     modulo="arquitecturas", salud_dice='"programa": "lab-arquitecturas"',
                                     privado=True, publicable=True),
+    # La app de gimnasio (499): repositorio público, en el `kits.yml` del hub.
+    "gimnasio": KitConServicio(kit="registro-gym", opcional="gimnasio", unidad="registro-gym",
+                               pantalla="Gimnasio", modulo="gimnasio", salud_dice='"programa": "registro-gym"',
+                               publicable=True),
 }
 
 #: Lo que se añade al nombre de un kit `publicable` para su encargo de
@@ -232,7 +238,7 @@ def _de_kit(nombre: str) -> tuple[str, KitConServicio, bool] | None:
     return clave, k, publicar
 
 
-def _modulo(nombre: str):
+def modulo_kit(nombre: str):
     """El módulo del hub que mira ese kit. Por nombre y en cada llamada: así
     sus pruebas lo sustituyen donde lo usa todo el hub."""
     return importlib.import_module(f".{KITS_CON_SERVICIO[nombre].modulo}", __package__)
@@ -241,7 +247,7 @@ def _modulo(nombre: str):
 def se_puede_preparar(nombre: str) -> bool:
     """Si «Preparar con Claude» tiene de dónde sacar el kit: ya instalado, en
     el catálogo, o privado (la sesión pide su dirección)."""
-    k, m = KITS_CON_SERVICIO[nombre], _modulo(nombre)
+    k, m = KITS_CON_SERVICIO[nombre], modulo_kit(nombre)
     return m.kit() is not None or m.en_catalogo() or k.privado
 
 
@@ -256,7 +262,7 @@ def pasos_kit(nombre: str, estado: dict | None = None) -> list[dict]:
     dónde traerlo, y el paso lo dice sin ofrecer nada."""
     from . import salud
 
-    k, m = KITS_CON_SERVICIO[nombre], _modulo(nombre)
+    k, m = KITS_CON_SERVICIO[nombre], modulo_kit(nombre)
     hay_systemd = salud.hay_systemd_de_usuario()
     en_catalogo = m.en_catalogo()
     if en_catalogo:
@@ -470,7 +476,7 @@ def _encargo(nombre: str) -> str:
     if de_kit is None:
         return ENCARGOS[nombre]
     clave, k, _ = de_kit
-    m = _modulo(clave)
+    m = modulo_kit(clave)
     n = m.puerto()
     opcion = "" if k.puerto_implicito and n == m.PUERTO_POR_OMISION else f" --puerto {n}"
     privado = PASO_PRIVADO.format(kit=k.kit) if k.privado else ""
@@ -496,7 +502,7 @@ def _donde_se_prepara(nombre: str) -> Path:
             raise ValueError(f"{k.pantalla} está apagado en esta instalación: se enciende en "
                              "Ajustes → Guía, en «Herramientas opcionales»")
         if publicar:
-            ruta = _modulo(clave).kit()
+            ruta = modulo_kit(clave).kit()
             if ruta is None:
                 raise ValueError(f"el kit «{k.kit}» no está instalado: antes, «Preparar con Claude» "
                                  "lo instala y lo arranca")
@@ -545,7 +551,8 @@ def preparar(nombre: str, modo: str = "manual") -> dict:
     if nombre not in ENCARGOS:
         raise ValueError(f"no hay ningún componente «{nombre}»: son navegante, reuniones, puente "
                          "(y su puerto del teléfono, puente-kvm-movil), estudio, arquitecturas "
-                         "(y publicarlo en la red privada, arquitecturas-fuera) y actualizacion")
+                         "(y publicarlo en la red privada, arquitecturas-fuera), gimnasio "
+                         "(y publicarlo, gimnasio-fuera) y actualizacion")
     destino = _donde_se_prepara(nombre)
     if not destino.is_dir():
         raise ValueError(f"no está en {destino}")

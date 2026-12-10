@@ -318,34 +318,64 @@
     </form>
   </div>
 </div>
-{% if interfaz.elegida == 'nueva' %}{# Los colores (fase 1b): un catálogo
-   cerrado, `interfaz.COLORES`. Cada muestra lleva su `data-colores`, así que
-   se pinta con los tokens de verdad de su juego y aquí no hay ni un color
-   escrito. Un formulario normal por juego: se cambia sin JavaScript, y con
-   recarga entera, que es lo que hace falta para que cambie `<html>`. #}
+{% if interfaz.elegida == 'nueva' %}{# Los colores (fase 1b; C-0561): un catálogo
+   cerrado, `hub.colores.JUEGOS`, con dos alcances (decisión 498): «para todo»,
+   el de la instalación, que siguen el hub y sus módulos; y «sólo en este
+   aparato», la cookie. Cada muestra lleva su `data-colores`, así que se pinta
+   con los tokens de verdad de su juego y aquí no hay ni un color escrito. Un
+   formulario normal por botón: se cambia sin JavaScript, y con recarga entera,
+   que es lo que hace falta para que cambie `<html>`. #}
 <div class="tarjeta" id="colores">
   <div class="pila">
-    <strong>Colores en este aparato</strong>
-    <span class="tenue">Cambian los colores del hub, no lo que hace ni dónde está cada cosa. La terminal
-      conserva los suyos. Los demás aparatos no cambian.</span>
+    <strong>Colores</strong>
+    <span class="tenue">Cambian los colores, no lo que hace ni dónde está cada cosa. <b>Para todo</b> vale para el
+      hub en cada aparato que no haya elegido otros y para sus módulos (el Puente KVM, el estudio, el
+      gimnasio…), que además dejan elegir los suyos dentro de cada uno. La terminal conserva los suyos.</span>
   </div>
   <div class="colores-catalogo">
     {% for clave, juego in interfaz.juegos.items() %}
-    <form method="post" action="/interfaz/colores" class="colores-juego" data-colores="{{ clave }}">
-      <input type="hidden" name="colores" value="{{ clave }}">
-      <input type="hidden" name="destino" value="/guia#colores">
+    <div class="colores-juego" data-colores="{{ clave }}">
       <div class="colores-muestra" aria-hidden="true">
         <span class="colores-linea"></span><span class="colores-linea corta"></span>
         <span class="colores-fila"><i class="colores-boton"></i><i class="colores-punto espera"></i><i class="colores-punto ok"></i><i class="colores-punto riesgo"></i></span>
       </div>
       <div class="fila">
         <strong>{{ juego.nombre }}</strong>
-        {% if clave == interfaz.colores %}<span class="insignia">En uso</span>
-        {% else %}<button>Usar {{ juego.nombre }}</button>{% endif %}
+        <span class="colores-insignias">
+          {% if clave == interfaz.colores %}<span class="chip">En uso</span>{% endif %}
+          {% if clave == interfaz.colores_global %}<span class="chip">Para todo</span>{% endif %}
+        </span>
       </div>
-    </form>
+      {# En el de todo, volver a él es SEGUIRLO (`colores=hub`): fijarlo en este
+         aparato lo dejaría quieto cuando cambie el de todo. #}
+      {% set _seguir = clave == interfaz.colores_global and interfaz.colores_aparato %}
+      {% if clave != interfaz.colores_global or _seguir or clave != interfaz.colores %}
+      <div class="fila">
+        {% if clave != interfaz.colores_global %}
+        <form method="post" action="/interfaz/colores">
+          <input type="hidden" name="colores" value="{{ clave }}">
+          <input type="hidden" name="alcance" value="todo">
+          <input type="hidden" name="destino" value="/guia#colores">
+          <button>Usar para todo</button>
+        </form>
+        {% endif %}
+        {% if _seguir or clave != interfaz.colores %}
+        <form method="post" action="/interfaz/colores">
+          <input type="hidden" name="colores" value="{{ 'hub' if _seguir else clave }}">
+          <input type="hidden" name="alcance" value="aparato">
+          <input type="hidden" name="destino" value="/guia#colores">
+          <button>{{ 'Seguir a los de todo' if _seguir else 'Sólo en este aparato' }}</button>
+        </form>
+        {% endif %}
+      </div>
+      {% endif %}
+    </div>
     {% endfor %}
   </div>
+  {% if interfaz.colores_aparato %}
+  <p class="tenue colores-propios">Este aparato usa {{ interfaz.juegos[interfaz.colores_aparato].nombre }} por su cuenta;
+    «Seguir a los de todo», en {{ interfaz.juegos[interfaz.colores_global].nombre }}, lo deshace.</p>
+  {% endif %}
 </div>
 {% endif %}
 </section>

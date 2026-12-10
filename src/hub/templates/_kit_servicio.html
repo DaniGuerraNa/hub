@@ -1,0 +1,145 @@
+{# La pantalla de un kit con servicio publicable (decisión 500): cómo está,
+   cómo se abre, publicarlo para otros aparatos, la versión nueva y, si no
+   contesta, sus pasos. La comparten el laboratorio de arquitecturas (492) y
+   el gimnasio (499); lo que cambia entre ellos son los textos (`t`) y lo que
+   el `caller` pinta bajo el estado (el profesor, si hay `claude`).
+
+   `t`: `ruta`, `clave` (la de `componentes.KITS_CON_SERVICIO`), `abrir` (el
+   texto del botón), `alli` (qué hay en su pestaña), `solo_pc` (sin puerto de
+   fuera), `fuera`, `actualizar_titulo`, `actualizar`, `instalar`,
+   `sin_origen` y los mensajes al asistente (`ayuda_fuera`,
+   `ayuda_actualizar`, `ayuda_instalar`).
+
+   Sin `iframe`: se abre en su pestaña, desde la PC donde corre o desde otro
+   aparato por su puerto publicado en la red privada, que pregunta al hub por
+   el aparato (493). #}
+{% import "_preparar.html" as prep %}
+
+{% macro estilos() %}
+<style>
+  .ks-v { display:grid; gap:14px; grid-template-columns:minmax(0, 1fr); max-width:880px; }
+  .ks-v > .tarjeta { margin:0; }
+  .ks-v > .tarjeta > h2 { margin:0 0 10px; font-size:var(--letra-4); }
+  .ks-cabeza { display:flex; gap:10px 14px; align-items:center; flex-wrap:wrap; margin:0; }
+  .ks-cabeza .motivo { color:var(--texto-3); font-size:var(--letra-3); overflow-wrap:anywhere; }
+  .ks-cabeza .boton.sutil { margin-left:auto; }
+  .ks-nota { margin:10px 0 0; color:var(--texto-2); font-size:var(--letra-3); }
+  .ks-abrir { display:flex; gap:10px 14px; align-items:center; flex-wrap:wrap;
+              margin-top:16px; padding-top:14px; border-top:1px solid var(--borde); }
+  .ks-abrir p { margin:0; color:var(--texto-3); font-size:var(--letra-3); max-width:64ch; }
+</style>
+{% endmacro %}
+
+{% macro apagado(quien) %}
+{# Tecleada a mano con la herramienta apagada: se dice dónde se enciende, y al
+   programa no se le ha preguntado nada. #}
+<div class="tarjeta" id="apagado">
+  <div class="pila">
+    <strong>Apagado en esta instalación</strong>
+    <span class="tenue">Es una herramienta opcional y viene apagada: {{ quien }} Se enciende en
+      <a href="/guia#opcionales">Ajustes → Guía</a>, en «Herramientas opcionales».</span>
+  </div>
+</div>
+{% endmacro %}
+
+{% macro cuerpo(a, t, hay_asistente) %}
+{% set s = a.estado %}
+<div class="ks-v">
+
+  <section class="tarjeta" id="estado" aria-labelledby="ks-estado">
+    <h2 class="solo-lector" id="ks-estado">Cómo está</h2>
+    <div class="ks-cabeza">
+      {% if s.vivo %}
+      <span class="insignia ok"><span class="glifo" aria-hidden="true">●</span><span>En marcha</span></span>
+      {% if s.version %}<span class="motivo">versión {{ s.version }}</span>{% endif %}
+      {% else %}
+      <span class="insignia riesgo"><span class="glifo" aria-hidden="true">✕</span><span>No contesta</span></span>
+      <span class="motivo">{{ s.motivo }}</span>
+      {% endif %}
+      <a class="boton sutil" href="{{ t.ruta }}">Volver a mirar</a>
+    </div>
+    {% if s.vivo %}{{ caller() }}{% endif %}
+
+    <div class="ks-abrir">
+      {% if a.direccion and s.vivo %}
+      <a class="boton cta" href="{{ a.direccion }}" target="_blank" rel="noopener">{{ t.abrir }}</a>
+      <p>En una pestaña aparte. {{ t.alli }}</p>
+      {% elif a.direccion %}
+      <p>Cuando conteste, aquí tendrás «{{ t.abrir }}».</p>
+      {% elif a.abrir_fuera and s.vivo %}
+      <a class="boton cta" href="{{ a.abrir_fuera }}" target="_blank" rel="noopener">{{ t.abrir }}</a>
+      <p>En una pestaña aparte, por tu red privada: sólo entra un aparato dado de alta en el hub. Si no abre,
+        falta publicarlo una vez: abajo, «Abrirlo desde otro aparato».</p>
+      {% elif s.vivo and not s.fuera %}
+      <p>{{ t.solo_pc }}</p>
+      {% elif not s.vivo and not a.local %}
+      <p>Cuando conteste, aquí tendrás «{{ t.abrir }}».</p>
+      {% else %}
+      <p>Se abre en la PC donde corre, o desde otro aparato entrando al hub por tu red privada.
+        Desde aquí ves cómo está.</p>
+      {% endif %}
+    </div>
+  </section>
+
+  {% if s.vivo and a.se_puede_publicar %}
+  {# Su segundo puerto, el que pregunta al hub por el aparato, publicado en la
+     red privada por la sesión de Claude y pidiendo permiso a cada orden
+     (`<clave>-fuera`, decisión 493). El hub no sabe si ya lo está: `hub-web`
+     no ejecuta `tailscale`. Por eso se ofrece también con el enlace ya a la
+     vista. #}
+  <section class="tarjeta prep" id="fuera" aria-labelledby="ks-fuera">
+    <h2 id="ks-fuera">Abrirlo desde otro aparato</h2>
+    {% if a.preparar_aqui %}
+    {{ prep.cabeza(t.fuera ~ ' (el ' ~ s.fuera ~ '; nunca el de esta máquina, que no pregunta por el aparato). «Preparar con Claude» abre una ventana con Claude y el encargo escrito, que te pide permiso para cada orden porque cambia lo que la máquina deja ver a la red. Lo lanzas tú con Enter. Después, desde el otro aparato, esta misma pantalla tiene «' ~ t.abrir ~ '»: sólo entra un aparato dado de alta en el hub.',
+                   t.clave ~ '-fuera', t.ayuda_fuera, hay_asistente) }}
+    {% else %}
+    <p class="tenue">Publicarlo en tu red privada se hace con «Preparar con Claude», que abre una ventana con
+      Claude en la máquina del hub. Desde este aparato hace falta la terminal remota abierta: se abre en
+      <a href="/acceso">Acceso</a>, y se cierra sola al reiniciar el hub.</p>
+    {% endif %}
+  </section>
+  {% endif %}
+
+  {% if s.vivo and a.actualizar %}
+  {# Lo que corre se compara con la última versión de su repositorio, mirada
+     como mucho cada hora; lo pone al día la sesión de Claude. #}
+  <section class="tarjeta prep" id="actualizar" aria-labelledby="ks-actualizar">
+    <h2 id="ks-actualizar">{{ t.actualizar_titulo }}</h2>
+    {% if a.preparar_aqui %}
+    {{ prep.cabeza('Corre la ' ~ a.actualizar.corre ~ ' y hay publicada la ' ~ a.actualizar.publicada ~ '. ' ~ t.actualizar,
+                   t.clave, t.ayuda_actualizar, hay_asistente) }}
+    {% else %}
+    <p class="tenue">Corre la {{ a.actualizar.corre }} y hay publicada la {{ a.actualizar.publicada }}. Se actualiza
+      con «Preparar con Claude», que abre una ventana con Claude en la máquina del hub: desde este aparato hace
+      falta la terminal remota abierta, en <a href="/acceso">Acceso</a>.</p>
+    {% endif %}
+  </section>
+  {% endif %}
+
+  {% if not s.vivo %}
+  {# Sin un comando para la persona (C-0503): lo que falta lo hace la sesión
+     de «Preparar con Claude», que se ofrece donde hay una terminal a mano: en
+     la PC donde corre, o desde fuera con la terminal remota abierta (493). #}
+  {% set sig = prep.siguiente_de(a.pasos) | trim %}
+  <section class="tarjeta prep" id="instalar" aria-labelledby="ks-instalar">
+    <h2 id="ks-instalar">Instalarlo y arrancarlo</h2>
+    {% if a.preparar_aqui and a.se_puede_preparar %}
+    {{ prep.cabeza(t.instalar, t.clave, t.ayuda_instalar, hay_asistente) }}
+    {% elif a.preparar_aqui %}
+    {{ prep.cabeza(t.sin_origen, t.clave, t.ayuda_instalar, hay_asistente, false) }}
+    {% elif a.se_puede_preparar %}
+    <p class="tenue">Se instala y se arranca con «Preparar con Claude», que abre una ventana con Claude en la
+      máquina del hub: desde este aparato hace falta la terminal remota abierta, en <a href="/acceso">Acceso</a>.
+      Se cierra sola al reiniciar el hub.</p>
+    {% else %}
+    <p class="tenue">Se instala y se arranca en la máquina del hub.</p>
+    {% endif %}
+    <ol class="prep-pasos">
+      {% for paso in a.pasos %}{{ prep.paso(paso, loop.index, paso.id == sig) }}{% endfor %}
+    </ol>
+  </section>
+  {% endif %}
+
+</div>
+<script src="/static/guia.js"></script>
+{% endmacro %}

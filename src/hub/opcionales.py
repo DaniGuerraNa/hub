@@ -3,8 +3,8 @@
 Una herramienta opcional es algo que viaja con el hub pero que usará una sola
 de las personas que lo instalan: el Puente KVM, que sólo sirve a quien
 tiene un JetKVM, el estudio (461), que sólo sirve a quien instaló su
-kit, y el laboratorio de arquitecturas (492), que sólo sirve a quien tiene
-acceso a su repositorio privado. Apagada no sale en ningún menú y las pantallas se pintan como
+kit, el laboratorio de arquitecturas (492), que sólo sirve a quien tiene
+acceso a su repositorio privado, y el gimnasio (499). Apagada no sale en ningún menú y las pantallas se pintan como
 si no existiera; se enciende y se apaga en Ajustes → Guía, con un formulario
 normal.
 
@@ -19,7 +19,7 @@ clave que no está en `OPCIONALES` vale lo mismo: apagada. Al escribirlo, uno
 ilegible no se pisa (`Ilegible`).
 
 Módulo hoja: sólo sabe qué hay y qué está encendido. Lo que cada herramienta
-hace es de su propio módulo (`puente.py`, `estudio.py`, `arquitecturas.py`).
+hace es de su propio módulo (`puente.py`, `estudio.py`, `arquitecturas.py`, `gimnasio.py`).
 """
 
 from __future__ import annotations
@@ -82,6 +82,17 @@ OPCIONALES: dict[str, Opcional] = {
                "profesor que te las explica usando tu cuenta de Claude. Es un programa aparte: el "
                "hub sólo dice si contesta y te lleva a él.",
         quien="Sólo tiene sentido si te han dado acceso a su repositorio.",
+        experimental=True,
+    ),
+    # La app de gimnasio y comida (499): un kit público con su servicio.
+    "gimnasio": Opcional(
+        nombre="Gimnasio",
+        ruta="/gimnasio",
+        icono="pesa",
+        que_es="Una app para el teléfono que registra tus series en el gimnasio y lo que comes, también "
+               "sin cobertura, y sigue el plan de tu nutriólogo. Es un programa aparte: el hub sólo dice "
+               "si contesta y te lleva a ella; lo que registras se queda en ella.",
+        quien="Sólo tiene sentido si quieres llevar tu gimnasio o tu comida desde el teléfono.",
         experimental=True,
     ),
 }

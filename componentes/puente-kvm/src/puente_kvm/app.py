@@ -38,7 +38,7 @@ from fastapi.templating import Jinja2Templates
 from PIL import Image, ImageDraw, ImageFont
 from starlette.background import BackgroundTask
 
-from . import (cambios, compartir, comprobar, config, conversaciones, foco, hid, huellas, jiggler, lecturas, mediciones,
+from . import (cambios, colores, compartir, comprobar, config, conversaciones, foco, hid, huellas, jiggler, lecturas, mediciones,
                movil, navegar, ocr, pedidos, reinicio, repertorio, reunion, teclados, terminal, vigilancia)
 from .control import PERMISOS, TOPE_CARACTERES, TOPE_LINEAS, Bitacora, Control, Permiso, SinControl
 from .dispositivo import AparatoNoDisponible, Dispositivo
@@ -50,6 +50,8 @@ plantillas = Jinja2Templates(directory=AQUI / "plantillas")
 # a la persona, aunque en disco siga «aprobado» hasta que alguien lo toque (un
 # GET no cambia el estado).
 plantillas.env.globals["permiso_acabado"] = cambios.permiso_acabado
+# Los colores del hub (decisión 498 del hub): los que pinta `<html>` de cada página.
+plantillas.env.globals["colores"] = colores.para_la_pagina
 
 # Lo único que se abre en el marco de la izquierda: las páginas de esta web,
 # por su forma exacta. Un filtro por prefijo deja pasar `/\sitio.com`, que el
@@ -743,6 +745,11 @@ def crear_app(dispositivo: Dispositivo | None = None, hosts: set[str] | None = N
         return HTTPException(500, f"{type(e).__name__}: {e}")
 
     # ── páginas ─────────────────────────────────────────────────────────────
+    @app.get("/colores.css")
+    async def colores_css():
+        # Se revalida siempre: si el hub cambia de juego, se ve en la carga siguiente.
+        return Response(colores.hoja(), media_type="text/css; charset=utf-8", headers={"Cache-Control": "no-cache"})
+
     def pagina(req: Request, plantilla: str, **ctx) -> HTMLResponse:
         p = puente(req)
         return plantillas.TemplateResponse(req, plantilla, {"estado": estado(p),

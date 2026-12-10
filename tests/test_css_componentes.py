@@ -23,7 +23,7 @@ from pathlib import Path
 
 import pytest
 
-from hub import interfaz, web
+from hub import colores, interfaz, web
 
 PLANTILLAS = Path(__file__).resolve().parents[1] / "src" / "hub" / "templates"
 
@@ -360,7 +360,7 @@ def test_en_base_los_colores_salen_de_root(cual: str) -> None:
 
     Se mira lo servido con cada interfaz (C-0169): la nueva añade detrás del
     `:root` de siempre sus juegos de colores, uno por entrada del catálogo
-    (`interfaz.COLORES`), y su marco, que no puede traer ni un color escrito.
+    (`colores.JUEGOS`), y su marco, que no puede traer ni un color escrito.
     Un juego es un bloque cuyo selector es EXACTAMENTE `[data-colores="x"]`
     (el de fábrica, con `:root,` delante): `[data-colores="x"] .cta { … }`
     con un color dentro sigue siendo un color fuera de sitio."""
@@ -373,12 +373,12 @@ def test_en_base_los_colores_salen_de_root(cual: str) -> None:
                 r'(?:^|(?<=\}))\s*(?::root\s*,\s*)?\[data-colores="([\w-]+)"\]\s*\{.*?\n\}', css, re.S):
             assert bloque.group(1) not in juegos, f"dos bloques para «{bloque.group(1)}»"
             juegos[bloque.group(1)] = bloque.group(0)
-        assert set(juegos) == set(interfaz.COLORES), (
-            f"bloques {sorted(juegos)} contra el catálogo {sorted(interfaz.COLORES)}")
-        de_fabrica = juegos[interfaz.DE_FABRICA]
+        assert set(juegos) == set(colores.JUEGOS), (
+            f"bloques {sorted(juegos)} contra el catálogo {sorted(colores.JUEGOS)}")
+        de_fabrica = juegos[colores.DE_FABRICA]
         assert de_fabrica.lstrip().startswith(":root"), "el de fábrica es también el `:root` de la nueva"
         # A igual peso gana el orden: el de fábrica va el primero, o pisaría a los demás.
-        assert all(css.index(de_fabrica) < css.index(b) for c, b in juegos.items() if c != interfaz.DE_FABRICA)
+        assert all(css.index(de_fabrica) < css.index(b) for c, b in juegos.items() if c != colores.DE_FABRICA)
         raices += list(juegos.values())
     fuera = css
     for raiz in raices:

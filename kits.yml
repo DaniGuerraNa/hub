@@ -69,6 +69,17 @@ kits:
   # «Preparar con Claude» en /estudio (C-0503).
   - id: estudio
     nombre: Estudio
-    version: "0.20"
+    version: "0.21"
     origen: https://github.com/DaniGuerraNa/estudio.git
     descripcion: Una web local donde alguien que no programa construye su aplicación con Claude Code, en iteraciones muy visuales.
+
+  # Kit de MÁQUINA con su servicio, herramienta opcional y experimental: la app
+  # de gimnasio y comida para el teléfono (unidad de usuario `registro-gym`,
+  # sólo en 127.0.0.1, con un segundo socket para otros aparatos que pregunta
+  # al hub por cada uno). El hub sólo dice si contesta y lleva a ella
+  # (decisión 499); sus datos viven en su propia carpeta, nunca en el hub.
+  - id: registro-gym
+    nombre: Gimnasio
+    version: "0.5"
+    origen: https://github.com/DaniGuerraNa/registro-gym.git
+    descripcion: App para el teléfono que registra series y comidas, también sin cobertura, y sigue el plan de tu nutriólogo.

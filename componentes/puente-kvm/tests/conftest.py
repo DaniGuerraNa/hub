@@ -37,6 +37,8 @@ def hogar_aparte(tmp_path, monkeypatch):
     monkeypatch.delenv("INVOCATION_ID", raising=False)
     monkeypatch.delenv("PUENTE_SERVICIO", raising=False)
     monkeypatch.setenv("PUENTE_HOME", str(tmp_path / "puente"))
+    # Y sin el hub de quien las corre: los colores se leen de `HUB_HOME/colores/`.
+    monkeypatch.setenv("HUB_HOME", str(tmp_path / "hub"))
     monkeypatch.setenv("PUENTE_ENTORNO", str(tmp_path / "config" / "entorno"))
     monkeypatch.setenv("PUENTE_TMUX_SOCKET", tmux)
     monkeypatch.setenv("PUENTE_TERMINAL_ORDEN", "exec bash --norc --noprofile")

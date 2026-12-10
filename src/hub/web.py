@@ -30,12 +30,13 @@ from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse,
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from fastapi.exception_handlers import http_exception_handler
+from markupsafe import Markup
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES, GZipMiddleware
 
 from . import consumo as _consumo_mod
-from . import (acceso, agentes, api, asistente, busqueda, canal, catalogo,
+from . import (acceso, agentes, api, asistente, busqueda, canal, catalogo, colores,
                comandos, config, conversaciones, db, encargos, entrega, entrevistador, extensiones, gestor,
                ideas, informes, insignias,
                interfaz, intercambio, lienzos, maquetas, navegacion, navegador, opcionales, orquestador,
@@ -73,6 +74,13 @@ async def _al_arrancar(_app: FastAPI):
             con.close()
     except Exception as exc:  # noqa: BLE001 — arrancar es más importante
         print(f"[web] no se pudo leer el registro al arrancar: {exc}", flush=True)
+    # El catálogo de colores que leen los módulos (decisión 498) es derivado:
+    # se rehace en cada arranque, y así un juego nuevo les llega al actualizar.
+    # Sin él, cada módulo cae en su copia de Pizarra: no para la web.
+    try:
+        colores.exportar()
+    except Exception as exc:  # noqa: BLE001 — arrancar es más importante
+        print(f"[web] no se pudieron dejar los colores para los módulos: {exc}", flush=True)
     yield
 
 
@@ -438,6 +446,13 @@ def _entorno(*delante: Path) -> Jinja2Templates:
     # En qué sección y en qué pantalla se está: lo pregunta el marco nuevo.
     entorno.env.globals["seccion_de"] = navegacion.de_pantalla
     entorno.env.globals["pantalla_actual"] = navegacion.pantalla_actual
+    # Los juegos de colores (decisión 498): la base nueva los pinta del
+    # catálogo en vez de tenerlos escritos, y sin `interfaz` en el contexto
+    # cae en el de fábrica. `Markup` porque van dentro de `<style>`: escapadas,
+    # las comillas de `[data-colores="…"]` dejarían el selector roto.
+    entorno.env.globals["colores_css"] = lambda: Markup(colores.css())
+    entorno.env.globals["juegos_de_colores"] = colores.JUEGOS
+    entorno.env.globals["colores_de_fabrica"] = colores.DE_FABRICA
     # Disponible en TODA plantilla sin pasarla por el contexto de cada vista: si
     # hubiera que acordarse de inyectarla, la vista que se olvide pinta el estado
     # mudo y nadie lo nota. El arnés de tests llama a la MISMA función sobre su
@@ -487,11 +502,16 @@ def _vista(request: Request, plantilla: str, datos: dict):
     datos = _con_rail(datos)
     # Va en el contexto para que la guía sepa qué botón ofrecer.
     elegida = _interfaz_de(request)
-    datos = {**datos, "interfaz": {"elegida": elegida,
-                                   "disponible": interfaz.NUEVA in _PLANTILLAS and interfaz.disponible(),
-                                   # Con qué colores (fase 1b): sólo los usa la nueva.
-                                   "colores": interfaz.colores_elegidos(request.cookies),
-                                   "juegos": interfaz.COLORES}}
+    estado = {"elegida": elegida,
+              "disponible": interfaz.NUEVA in _PLANTILLAS and interfaz.disponible()}
+    if elegida == interfaz.NUEVA:
+        # Con qué colores (fase 1b; C-0561): sólo los usa la nueva, y el de
+        # todo se lee del disco una vez por pantalla. La de siempre ni lo mira.
+        de_todo = colores.elegido_global()
+        del_aparato = interfaz.colores_del_aparato(request.cookies)
+        estado.update(colores=del_aparato or de_todo, colores_global=de_todo,
+                      colores_aparato=del_aparato, juegos=colores.JUEGOS)
+    datos = {**datos, "interfaz": estado}
     # Pintar también cuesta (C-0310): sin su tramo, lo que tarda Jinja quedaba
     # en `Server-Timing` como un hueco sin nombre entre `total` y lo medido.
     with tiempos.tramo("pintar"):
@@ -541,24 +561,44 @@ def _cookie_de_aparato(request: Request, respuesta, nombre: str, valor: str) -> 
 
 @app.post("/interfaz/colores")
 def interfaz_colores(request: Request, cual: str = Form("", alias="colores"),
-                     destino: str = Form("/guia#interfaz")):
-    """Elige el juego de colores de la interfaz nueva EN ESTE APARATO (C-0169, fase 1b).
+                     alcance: str = Form("aparato"), destino: str = Form("/guia#interfaz")):
+    """Elige el juego de colores (C-0169, fase 1b; C-0561).
 
-    Otra cookie y nada más. El de fábrica la borra, igual que volver a la
-    interfaz de siempre; uno que no está en el catálogo no se guarda.
+    Dos alcances (decisión 498):
+    - `aparato` (el de siempre): una cookie y nada más. `colores=hub` la borra,
+      y el aparato vuelve a seguir al de todo.
+    - `todo`: el de la instalación, que siguen el hub en cada aparato sin
+      cookie y cada módulo en cada aparato que no eligió el suyo. Borra la
+      cookie de éste: quien elige para todo quiere verlo aquí también.
+
+    Un juego que no está en el catálogo, o un alcance que no se conoce, no se
+    guarda.
     """
-    if not interfaz.colores_validos(cual):
+    if alcance not in ("aparato", "todo"):
+        return _volver(destino, "No se conoce ese alcance: no se ha cambiado nada.")
+    seguir = alcance == "aparato" and cual == "hub"
+    if not (seguir or interfaz.colores_validos(cual)):
         return _volver(destino, "No se conocen esos colores: no se ha cambiado nada.")
     # Los colores son de la interfaz nueva: con la de siempre no pintan nada,
     # y decir «Colores de este aparato: Brasa» sería mentir.
     if interfaz.elegida(request.cookies) != interfaz.NUEVA or interfaz.NUEVA not in _PLANTILLAS:
         return _volver(destino, "Los colores se eligen con la interfaz nueva encendida en este aparato.")
-    nombre = interfaz.COLORES[cual].nombre
-    respuesta = _volver(destino, f"Colores de este aparato: {nombre}.", fugaz=True)
-    if cual == interfaz.DE_FABRICA:
+    if alcance == "todo":
+        try:
+            colores.poner_global(cual)
+        except OSError as exc:
+            return _volver(destino, f"No se pudieron guardar los colores para todo: {exc}")
+        respuesta = _volver(destino, f"Colores para todo el hub y sus módulos: {colores.JUEGOS[cual].nombre}.",
+                            fugaz=True)
         respuesta.delete_cookie(interfaz.COOKIE_COLORES, path="/")
-    else:
-        _cookie_de_aparato(request, respuesta, interfaz.COOKIE_COLORES, cual)
+        return respuesta
+    if seguir:
+        nombre = colores.JUEGOS[colores.elegido_global()].nombre
+        respuesta = _volver(destino, f"Este aparato vuelve a los colores de todo el hub: {nombre}.", fugaz=True)
+        respuesta.delete_cookie(interfaz.COOKIE_COLORES, path="/")
+        return respuesta
+    respuesta = _volver(destino, f"Colores de este aparato: {colores.JUEGOS[cual].nombre}.", fugaz=True)
+    _cookie_de_aparato(request, respuesta, interfaz.COOKIE_COLORES, cual)
     return respuesta
 
 
@@ -2292,6 +2332,16 @@ def arquitecturas_vista(request: Request):
     return _vista(request, "arquitecturas.html",
                   {"a": api.arquitecturas(local, _nombre_de_fuera(request, local)),
                    "titulo": "Laboratorio de arquitecturas", "seccion": "arquitecturas"})
+
+
+@app.get("/gimnasio")
+def gimnasio_vista(request: Request):
+    """La app de gimnasio, si está encendida: si contesta y cómo se abre
+    (decisión 499), como el laboratorio (`api._kit_con_servicio`, 500)."""
+    local = _desde_casa(request)
+    return _vista(request, "gimnasio.html",
+                  {"a": api.gimnasio(local, _nombre_de_fuera(request, local)),
+                   "titulo": "Gimnasio", "seccion": "gimnasio"})
 
 
 def _desde_casa(request: Request) -> bool:

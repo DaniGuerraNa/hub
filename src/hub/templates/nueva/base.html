@@ -29,105 +29,28 @@
   que es el mismo elemento. Así no hay doble barra ni hueco que quitar a mano.
 #}
 
-{% set _colores = interfaz.colores if interfaz is defined and interfaz.colores is defined else 'pizarra' %}
+{% set _colores = interfaz.colores if interfaz is defined and interfaz.colores is defined else colores_de_fabrica %}
 {% block html_attrs %} data-interfaz="nueva" data-colores="{{ _colores }}"{% endblock %}
-{% block color_tema %}{{ interfaz.juegos[_colores].lienzo if interfaz is defined and interfaz.juegos is defined else '#11161d' }}{% endblock %}
+{% block color_tema %}{{ juegos_de_colores[_colores].lienzo }}{% endblock %}
 
 {% block tokens %}{{ super() }}
 
-{# ── Pizarra (C-0169) ──────────────────────────────────────────────────────
-   El juego que eligió el dueño: «la que menos cambia el juego actual». Es el
-   de siempre afinado: el lienzo un punto menos negro (menos contraste duro en
-   muchas horas), los tonos de atención menos saturados y el texto un pelo más
-   bajo. Mismos nombres de token, así que ningún componente se entera; lo que
-   aquí no se nombra (`--borde-acero`, `--t-*`, `--serie-*`, radios, letra) es
-   lo de arriba.
+{# ── Los juegos de colores ─────────────────────────────────────────────────
+   No se escriben aquí: son el catálogo de todo el hub y sus módulos
+   (`hub.colores`, decisión 498), y `colores_css()` pinta un bloque
+   `[data-colores]` por juego, el de fábrica con `:root,` delante. Mismos
+   nombres de token que la de siempre, así que ningún componente se entera;
+   lo que un juego no nombra (`--borde-acero`, `--t-*`, `--serie-*`, radios,
+   letra) es lo de arriba. Cada bloque vale igual en `<html>` que en una
+   muestra de la guía, que lleva su propio `data-colores`. #}
+{{ colores_css() }}
 
-   `--borde` no venía en la maqueta, que casi no tiene rayas. El candidato era
-   el tono de `--superficie2`, y medido no vale: sobre `--superficie2` da 1,00
-   (las pastillas y los menús se quedaban sin contorno) y sobre `--superficie`
-   1,13 contra el 1,27 de hoy. Éste conserva las dos proporciones de hoy: 1,38
-   sobre el lienzo y 1,27 sobre la superficie.
-
-   Es el de fábrica del catálogo (`interfaz.COLORES`, fase 1b): va también
-   bajo su `[data-colores]` para que una muestra de la guía se pinte con él
-   aunque la página lleve otro. #}
-:root, [data-colores="pizarra"] {
-  --lienzo:      #11161d;
-  --lienzo-hondo:#0c1016;   /* lo que queda por debajo del lienzo: la barra del teléfono */
-  --superficie:  #171e27;
-  --superficie2: #1f2832;
-  --elevado:     #2a3441;
-  --velo:        rgba(6,9,13,.62);
-  --borde:       #27313d;
-
-  --texto:       #e1e7ef;
-  --texto-2:     #b4c0d0;
-  --texto-3:     #8997ab;
-  /* El de la maqueta (#66748a) perdía contraste frente al de hoy: 3,83 sobre el
-     lienzo contra 4,34. Éste lo iguala o lo mejora en las tres superficies:
-     4,47 sobre el lienzo, 4,13 sobre la superficie y 3,67 sobre `--superficie2`
-     (hoy 4,34, 4,02 y 3,64). */
-  --texto-4:     #717f95;
-
-  --acento:      #4fbcd4;
-  --acento-tinta:#05222a;
-  --acento-hover:#6fcde2;
-  --acento-suave:rgba(79,188,212,.10);   /* dónde estás, sin gastar el acento sólido */
-  --alerta:      #f09a9a;
-
-  --ok:     #7fcf9c;
-  --espera: #f0b062;
-  --riesgo: #f09a9a;
-  --neutro: #8592a5;
-
-  /* Las medidas del marco. */
+{# Las medidas del marco no son colores: van aparte, para que un juego sólo
+   cambie colores y un módulo que lee el catálogo no se las lleve. #}
+[data-interfaz="nueva"] {
   --marco-rail:  88px;
   --marco-barra: 64px;   /* lo que mide la barra del teléfono, sin el margen seguro */
   --marco-rail-plegado: 52px;   /* plegado: el botón de abrir (36) con 8 a cada lado */
-}
-
-{# ── Brasa (C-0169, fase 1b) ───────────────────────────────────────────────
-   La opción A de la maqueta: superficies cálidas con un punto de ciruela y
-   el acento albaricoque. Sólo colores, con los nombres de siempre; las
-   medidas del marco, los radios y la letra son los de arriba. Sin `:root`
-   delante: así vale igual en `<html>` que en una muestra de la guía, y gana
-   al de fábrica por ir después.
-
-   Tres valores no son los de la maqueta, medidos con la vara de Pizarra:
-   - `--borde` no venía: éste da 1,38 sobre el lienzo y 1,27 sobre la
-     superficie, las proporciones de hoy.
-   - `--texto-4` era #6e6973, 3,46 sobre el lienzo: éste da 4,43, 4,10 y 3,68
-     en las tres superficies (Pizarra: 4,47, 4,13 y 3,67).
-   - `--espera` era el mismo albaricoque del acento, y con él cada botón
-     principal parecía una alerta y «te pregunta» un enlace. Va a un mostaza:
-     es lo más lejos del acento que queda dentro de «ámbar = te espera». Se
-     separan menos que en Pizarra (un acento cálido no da para más) y lo
-     decide el dueño al verla. #}
-[data-colores="brasa"] {
-  --lienzo:      #141318;
-  --lienzo-hondo:#0f0e12;
-  --superficie:  #1c1b21;
-  --superficie2: #25242b;
-  --elevado:     #302e37;
-  --velo:        rgba(9,8,12,.62);
-  --borde:       #2f2e36;
-
-  --texto:       #f0ebe5;
-  --texto-2:     #c6c0b9;
-  --texto-3:     #9a939c;
-  --texto-4:     #807a83;
-
-  --acento:      #f2b880;
-  --acento-tinta:#2b1907;
-  --acento-hover:#f7c999;
-  --acento-suave:rgba(242,184,128,.10);
-  --alerta:      #ee9d9d;
-
-  --ok:     #93cfa5;
-  --espera: #e6c84f;
-  --riesgo: #ee9d9d;
-  --neutro: #8e8994;
 }{% endblock %}
 
 {% block estilo_marco %}
@@ -315,6 +238,9 @@ body.completo .rail-global { width: var(--marco-rail); padding: 12px 0 14px; }
 .colores-punto.espera { background: var(--espera); }
 .colores-punto.ok { background: var(--ok); }
 .colores-punto.riesgo { background: var(--riesgo); }
+.colores-juego > .fila > form { margin: 0; }
+.colores-insignias { display: inline-flex; align-items: center; gap: 6px; }
+.colores-propios { margin-top: 12px; }
 {% endblock %}
 
 {% block navegacion %}

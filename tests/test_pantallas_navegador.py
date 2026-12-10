@@ -1294,10 +1294,13 @@ def test_sin_javascript_se_navega_se_abre_mas_y_se_apaga_la_interfaz(chromium):
     pagina.wait_for_url(base + "/guia#interfaz")
     # Los colores (fase 1b) también se eligen sin script: su formulario, su 303.
     assert pagina.locator("html[data-colores=pizarra]").count() == 1
+    # Cada juego trae sus formularios (C-0561): «para todo» y «sólo en este aparato».
+    solo_aqui = ("#colores .colores-juego[data-colores=brasa] "
+                 "form:has(input[name=alcance][value=aparato]) button")
     with pagina.expect_navigation():
-        pagina.locator("#colores form[data-colores=brasa] button").tap()
+        pagina.locator(solo_aqui).tap()
     assert pagina.locator("html[data-interfaz=nueva][data-colores=brasa]").count() == 1
-    assert pagina.locator("#colores form[data-colores=brasa] button").count() == 0   # el que está en uso no se ofrece
+    assert pagina.locator(solo_aqui).count() == 0   # el que está en uso en este aparato no se ofrece
     # El interruptor comparte sección con el catálogo: se le nombra por su formulario.
     interruptor = "#interfaz form[action='/interfaz'] button"
     with pagina.expect_navigation():       # el POST y su 303: ya se estaba en /guia

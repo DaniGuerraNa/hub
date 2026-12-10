@@ -532,7 +532,7 @@ def test_hub_componentes_cuenta_el_estudio_y_hub_preparar_lo_admite(con_systemd,
     cli.cmd_componentes([])
     salida = capsys.readouterr().out
     assert "estudio: sin preparar · /estudio" in salida and "El kit «estudio» está en esta máquina" in salida
-    assert "hub preparar <navegante|reuniones|puente|estudio|arquitecturas>" in cli.__doc__
+    assert "hub preparar <navegante|reuniones|puente|estudio|arquitecturas|gimnasio>" in cli.__doc__
 
 
 def test_el_kit_del_estudio_esta_en_el_catalogo_publicado():

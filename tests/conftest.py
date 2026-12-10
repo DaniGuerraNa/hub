@@ -156,6 +156,8 @@ def _datos_aparte(tmp_path, monkeypatch):
     monkeypatch.setenv("ESTUDIO_PUERTO", "1")
     # Y el laboratorio de arquitecturas (decisión 492), por lo mismo.
     monkeypatch.setenv("ARQUITECTURAS_PUERTO", "1")
+    # Y la app de gimnasio (decisión 499): la de verdad puede estar en su puerto.
+    monkeypatch.setenv("REGISTRO_GYM_PUERTO", "1")
     # Y el estado que Claude Code escribe de cada sesión viva (decisión 270): el
     # orquestador lo consulta en cada espera, y en la máquina de quien ejecuta
     # la suite hay sesiones reales en paneles `%5` de verdad.

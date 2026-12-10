@@ -2,25 +2,12 @@
    hace con tono. La excepción es lo que flota encima de la página (el
    diálogo, los avisos), que lleva sombra para separarse de lo de debajo. */
 :root {
-  --lienzo: #0d1117;
-  --superficie: #131a23;
-  --superficie2: #1a232e;
-  --elevado: #243040;
-  --velo: rgba(15, 16, 26, .72);
-  --borde: #232e3c;
-  --texto: #e3e9f2;
-  --texto-2: #b6c2d4;
-  --texto-3: #8b99b0;
-  --texto-4: #7a89a1; /* horas y números de línea: 4,9:1 sobre la tarjeta (con #6b7a91 era 4,0) */
-  --acento: #3fb9d4;
-  --acento-tinta: #06222a;
-  --acento-hover: #55c8e0;
-  --ok: #4ec98a;
-  --espera: #e0a95c;
-  --riesgo: #e8735c;
-  --neutro: #8b99b0;
-  --quita: rgba(232, 115, 92, .14);
-  --pone: rgba(78, 201, 138, .14);
+  /* Los colores son los del hub (decisión 498 del hub): llegan antes, en
+     /colores.css, con los mismos nombres de token (--lienzo, --superficie,
+     --texto, --acento, --ok, --espera, --riesgo…). Aquí sólo los del puente,
+     y escritos en función de ésos: ni un color suelto. */
+  --quita: color-mix(in srgb, var(--riesgo) 14%, transparent);
+  --pone: color-mix(in srgb, var(--ok) 14%, transparent);
   --r-nav: 10px; --r-tarjeta: 16px; --r-input: 10px; --r-boton: 9px;
   --fuente: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --mono: ui-monospace, 'SF Mono', Menlo, 'DejaVu Sans Mono', monospace;
@@ -106,8 +93,8 @@ button:hover, .boton:hover { background: var(--elevado); text-decoration: none; 
 button:disabled { opacity: .45; cursor: not-allowed; }
 .cta { background: var(--acento); color: var(--acento-tinta); font-weight: 600; }
 .cta:hover { background: var(--acento-hover); }
-.peligro { background: var(--riesgo); color: #1a0703; font-weight: 700; }
-.peligro:hover { background: #f08a75; }
+.peligro { background: var(--riesgo); color: var(--lienzo-hondo); font-weight: 700; }
+.peligro:hover { background: color-mix(in srgb, var(--riesgo), var(--texto) 18%); }
 .grande { padding: 12px 18px; font-size: 15px; width: 100%; justify-content: center; }
 input, select, textarea {
   font: inherit; color: var(--texto); background: var(--lienzo); border: 1px solid var(--borde);
@@ -120,7 +107,7 @@ label { display: block; color: var(--texto-2); font-size: 13px; margin: 10px 0 4
 .pila > * + * { margin-top: 8px; }
 
 /* ── pantalla en directo ─────────────────────────────────────────────── */
-.pantalla { position: relative; background: #000; border-radius: var(--r-input); overflow: hidden; line-height: 0; }
+.pantalla { position: relative; background: var(--lienzo-hondo); border-radius: var(--r-input); overflow: hidden; line-height: 0; }
 .marco-mac { position: relative; }
 .pantalla .superficie { width: 100%; height: auto; display: block; }
 .pantalla .superficie[hidden] { display: none; }
@@ -157,7 +144,7 @@ html.con-pantalla-grande, html.con-pantalla-grande body { overflow: hidden; }
 #mando-teclado { width: auto; margin-left: 6px; padding: 6px 8px; }
 #jiggler[aria-pressed="true"] { color: var(--ok); }
 .pantalla .region { position: absolute; border: 2px dashed var(--acento); pointer-events: none; }
-.pantalla .seleccion { position: absolute; border: 2px solid var(--espera); background: rgba(224,169,92,.12); pointer-events: none; }
+.pantalla .seleccion { position: absolute; border: 2px solid var(--espera); background: color-mix(in srgb, var(--espera) 12%, transparent); pointer-events: none; }
 
 /* ── control ─────────────────────────────────────────────────────────── */
 .control-estado { font-size: 18px; font-weight: 650; margin: 2px 0 4px; }
@@ -188,7 +175,9 @@ td.num { font-variant-numeric: tabular-nums; color: var(--texto-2); }
 .cifra span { color: var(--texto-3); font-size: 12px; }
 .pagina { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 14px; }
 .pagina + .pagina { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--borde); }
-.pagina .captura { background: #fff; border-radius: var(--r-input); overflow: hidden; line-height: 0; }
+/* Detrás de una captura del Mac, claro: son ventanas claras y un borde oscuro
+   las recortaría. */
+.pagina .captura { background: var(--texto); border-radius: var(--r-input); overflow: hidden; line-height: 0; }
 .pagina .captura img { width: 100%; height: auto; cursor: zoom-in; }
 .pagina textarea { min-height: 360px; height: 100%; font-size: 12px; line-height: 1.45; white-space: pre; overflow: auto; resize: vertical; }
 .pagina .cab { display: flex; gap: 10px; align-items: center; margin-bottom: 8px; }
@@ -210,7 +199,7 @@ td.num { font-variant-numeric: tabular-nums; color: var(--texto-2); }
 .diff .ctx { color: var(--texto-3); }
 .tramo + .tramo { margin-top: 16px; }
 .tramo .cab { display: flex; gap: 10px; align-items: center; margin-bottom: 8px; }
-.tramo .comprobacion { margin-top: 10px; background: #fff; border-radius: var(--r-input); overflow: hidden; line-height: 0; }
+.tramo .comprobacion { margin-top: 10px; background: var(--texto); border-radius: var(--r-input); overflow: hidden; line-height: 0; }
 .tramo .comprobacion img { width: 100%; }
 
 .aviso { border-left: 3px solid var(--espera); padding: 8px 12px; background: var(--superficie2); border-radius: 0 var(--r-input) var(--r-input) 0; color: var(--texto-2); }
@@ -256,7 +245,7 @@ pre.consulta { background: var(--lienzo); padding: 10px; border-radius: var(--r-
 @media (max-width: 1100px) { .rejilla-panel > aside > .tarjeta-reuniones { grid-column: 1 / -1; } }
 .fugaz { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--elevado);
   color: var(--texto); padding: 10px 16px; border-radius: var(--r-input); z-index: 60; box-shadow: 0 10px 30px rgba(0,0,0,.4); }
-.fugaz.riesgo { background: #4a2219; }
+.fugaz.riesgo { background: color-mix(in srgb, var(--riesgo) 24%, var(--superficie)); }
 
 /* ── espacio de trabajo: el puente a la izquierda, Claude Code a la derecha ── */
 .en-marco .cabecera { display: none; }
@@ -295,7 +284,7 @@ main.espacio { max-width: none; padding: 0; flex: 1; min-height: 0; width: 100%;
 .plegado .dock-barra { flex-direction: column; padding: 8px 4px; }
 /* El marco sin padding y el padding en .xterm, que es el que FitAddon descuenta:
    con padding en el marco pide columnas que no caben (medido en un navegador). */
-.terminal { flex: 1; min-height: 0; background: #0b0f15; overflow: hidden; }
+.terminal { flex: 1; min-height: 0; background: var(--lienzo-hondo); overflow: hidden; }
 .terminal .xterm { padding: 8px 4px 8px 10px; height: 100%; letter-spacing: normal; }
 @media (max-width: 900px) {
   .espacio-rejilla, .espacio-rejilla.plegado { --alto-dock: 45%; grid-template-columns: minmax(0, 1fr);

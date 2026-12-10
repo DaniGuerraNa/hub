@@ -1,5 +1,8 @@
 <!doctype html>
-<html lang="es">
+{# Los colores del hub (decisión 498 del hub): el que eligió para todo, y los que
+   hay para elegir en este aparato (`static/colores.js`, Ajustes → Colores). #}
+{% set _colores = colores() %}
+<html lang="es" data-colores="{{ _colores.hub }}" data-colores-hub="{{ _colores.hub }}" data-juegos="{{ _colores.claves }}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -7,7 +10,9 @@
 {# Dentro del espacio de trabajo, cada página se ve en el marco de la izquierda
    y la cabecera ya está arriba: la propia sobra. Antes de pintar, para que no parpadee. #}
 <script>if (window.top !== window.self) document.documentElement.classList.add('en-marco');</script>
-<link rel="stylesheet" href="/static/app.css?v=18">
+<script src="/static/colores.js?v=1"></script>
+<link rel="stylesheet" href="/colores.css">
+<link rel="stylesheet" href="/static/app.css?v=19">
 {% block cabeza %}{% endblock %}
 </head>
 <body data-pagina="{% block pagina %}{% endblock %}">

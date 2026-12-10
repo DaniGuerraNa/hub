@@ -45,7 +45,7 @@ nueva, que es como la ve un aparato que la encendió, y cada pantalla se mide
 dos veces: como llega —el panel del secretario plegado— y con el panel
 abierto, que es cuando el contenido se encoge y algo puede salirse de lado.
 Con `colores="brasa"` lleva además la cookie de ese juego de colores
-(`hub.interfaz.COLORES`): un juego nuevo se mide en el navegador, no se razona.
+(`hub.colores.JUEGOS`): un juego nuevo se mide en el navegador, no se razona.
 
 Playwright no es dependencia del hub (grupo `navegador` de `pyproject.toml`) y
 el navegador lo elige `mirar.cual_linux`. Desde la línea de órdenes:
@@ -64,6 +64,7 @@ import time
 from dataclasses import dataclass, field
 from urllib.parse import parse_qsl, quote, urlsplit
 
+from . import colores as _colores
 from . import interfaz as _interfaz
 from . import mirar
 
@@ -378,13 +379,13 @@ def recorrer(base: str, anchos=ANCHOS, chrome: str | None = None,
 
     `interfaz` es con cuál se recorre (`hub.interfaz.INTERFACES`); sin él, la
     que el hub sirve sin cookie. `colores` es el juego de la interfaz nueva
-    (`hub.interfaz.COLORES`); sin él, el de fábrica. Lanza `mirar.SinNavegador` si no hay un
+    (`hub.colores.JUEGOS`); sin él, el de fábrica. Lanza `mirar.SinNavegador` si no hay un
     Chromium de Linux, y `ModuleNotFoundError` si falta Playwright.
     """
     if interfaz is not None and not _interfaz.valida(interfaz):
         raise ValueError(f"no hay ninguna interfaz «{interfaz}»: " + ", ".join(_interfaz.INTERFACES))
-    if colores is not None and not _interfaz.colores_validos(colores):
-        raise ValueError(f"no hay ningún juego de colores «{colores}»: " + ", ".join(_interfaz.COLORES))
+    if colores is not None and not _colores.valido(colores):
+        raise ValueError(f"no hay ningún juego de colores «{colores}»: " + ", ".join(_colores.JUEGOS))
     if colores is not None and interfaz != _interfaz.NUEVA:
         # Sin la nueva, la cookie de los colores no pinta nada: se mediría la
         # de siempre y el informe diría que se midió Brasa.
@@ -633,7 +634,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--interfaz", choices=_interfaz.INTERFACES, default=None,
                    help="con qué interfaz recorrer; con «nueva», cada pantalla se mide "
                         "también con el panel del secretario abierto")
-    p.add_argument("--colores", choices=tuple(_interfaz.COLORES), default=None,
+    p.add_argument("--colores", choices=tuple(_colores.JUEGOS), default=None,
                    help="con qué juego de colores de la interfaz nueva recorrer")
     a = p.parse_args(argv)
     if a.colores and a.interfaz != _interfaz.NUEVA:

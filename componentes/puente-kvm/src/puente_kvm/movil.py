@@ -51,8 +51,11 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.templating import Jinja2Templates
 
+from . import colores
+
 AQUI = Path(__file__).parent
 plantillas = Jinja2Templates(directory=AQUI / "plantillas")
+plantillas.env.globals["colores"] = colores.para_la_pagina
 
 PUERTO = int(os.environ.get("PUENTE_PUERTO_MOVIL", "8797"))
 #: Dónde pregunta por los aparatos: el hub de esta máquina.
@@ -333,6 +336,16 @@ def crear_app_movil(principal: FastAPI, puerta: Puerta | None = None) -> FastAPI
     @app.get("/movil/app.css")
     async def estilos(req: Request):
         return FileResponse(AQUI / "static" / "app.css", media_type="text/css")
+
+    @app.get("/movil/colores.js")
+    async def colores_js(req: Request):
+        return FileResponse(AQUI / "static" / "colores.js", media_type="text/javascript")
+
+    @app.get("/movil/colores.css")
+    async def colores_css(req: Request):
+        # Los del hub, leídos por el servidor (decisión 498 del hub): el
+        # teléfono nunca llega a la carpeta del hub.
+        return Response(colores.hoja(), media_type="text/css; charset=utf-8", headers={"Cache-Control": "no-cache"})
 
     return app
 

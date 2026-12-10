@@ -129,6 +129,27 @@ PANTALLAS: list[dict[str, Any]] = [
                    "después lo trae, lo instala, lo arranca y comprueba que contesta",
                    "Cuando Claude diga que contesta, volver aquí y pulsar «Volver a mirar»: sale "
                    "«En marcha» y el botón «Abrir el laboratorio»"]},
+    {"grupo": "El día a día", "ruta": "/gimnasio", "nombre": "Gimnasio",
+     "opcional": "gimnasio",
+     "para_que": "Una app para el teléfono que registra tus series en el gimnasio y lo que comes, también sin "
+                 "cobertura, y sigue el plan de tu nutriólogo. Es un programa aparte: aquí ves si contesta y "
+                 "la abres; lo que registras se queda en ella, no en el hub.",
+     "que_haces": ["Ver si la app contesta, con qué versión y si tiene Claude Code para estimar calorías y "
+                   "leer el plan",
+                   "Abrirla en una pestaña aparte con «Abrir la app»; las series, las comidas y el plan se "
+                   "llevan allí",
+                   # 🔴 En llano y sin un comando: el secretario guía con esto.
+                   "Si no contesta: pulsar «Preparar con Claude», debajo de «Instalarlo y arrancarlo». "
+                   "Se abre una ventana en Trabajo con Claude y el encargo ya escrito; hay que pulsar "
+                   "Enter en ella para que empiece. Claude la trae, la instala, la arranca y comprueba "
+                   "que contesta",
+                   "Para usarla en el teléfono: una vez, «Preparar con Claude» bajo «Abrirlo desde otro "
+                   "aparato», que la publica en la red privada pidiendo permiso para cada paso. Después, "
+                   "desde el teléfono, esta pantalla tiene «Abrir la app»; ábrela en el mismo navegador "
+                   "con el que diste de alta el teléfono en el hub e instálala desde allí. Sólo entra un "
+                   "aparato dado de alta en el hub",
+                   "Cuando Claude diga que contesta, volver aquí y pulsar «Volver a mirar»: sale "
+                   "«En marcha» y el botón «Abrir la app»"]},
     {"grupo": "El día a día", "ruta": "/intercambio", "nombre": "Intercambio",
      "para_que": "La carpeta por la que pasan archivos entre el teléfono y las sesiones.",
      "que_haces": ["Subir un archivo desde el teléfono", "Bajarte lo que dejó una sesión",

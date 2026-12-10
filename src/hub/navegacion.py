@@ -71,6 +71,7 @@ SECCIONES: tuple[dict, ...] = (
         _p("/puente", "puente", "Puente KVM", "teclado", opcional="puente-kvm"),
         _p("/estudio", "estudio", "Estudio", "imagen", opcional="estudio"),
         _p("/arquitecturas", "arquitecturas", "Laboratorio de arquitecturas", "pilas", opcional="arquitecturas"),
+        _p("/gimnasio", "gimnasio", "Gimnasio", "pesa", opcional="gimnasio"),
     )},
     {"clave": "fuera", "nombre": "Fuera", "icono": "conversacion", "pantallas": (
         _p("/canal", "canal", "Canal", "conversacion"),

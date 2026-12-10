@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% import "_ui.html" as ui %}
+{% import "_preparar.html" as prep %}
+{% import "_kit_servicio.html" as ks %}
+{% block contenido %}
+{{ prep.estilos() }}
+{{ ks.estilos() }}
+
+{{ ui.cabecera_vista('Gimnasio', 'Tus series y lo que comes, desde el teléfono') }}
+
+{% if not a.encendida %}
+{{ ks.apagado('sólo tiene sentido si quieres llevar tu gimnasio o tu comida desde el teléfono.') }}
+{% else %}
+{# Lo común es de `_kit_servicio.html` (decisión 500); aquí, sus textos y si
+   tiene con qué estimar. Lo que registra no pasa por el hub: está en la app (499). #}
+{% set t = {
+  'ruta': '/gimnasio', 'clave': 'gimnasio', 'abrir': 'Abrir la app',
+  'alli': 'Tus máquinas, series, comidas y el plan de tu nutriólogo están allí, no en el hub.',
+  'solo_pc': 'Esta app sólo se abre en la PC donde corre: no tiene puerto para otros aparatos. Llega con la versión 0.5; si ya la tiene, se instaló sin él o ese puerto lo usa otro programa.',
+  'fuera': 'Para usarla en el teléfono hace falta, una vez, publicar en tu red privada el puerto de la app para otros aparatos',
+  'actualizar_titulo': 'Hay una versión nueva de la app',
+  'actualizar': '«Preparar con Claude» abre una ventana con Claude y el encargo escrito: trae la versión nueva, la instala y reinicia la app, pidiéndote permiso para cada paso o sin pedirlo, como elijas abajo. Lo lanzas tú con Enter. Lo que registraste no se toca.',
+  'instalar': 'Un programa aparte, del kit «registro-gym». «Preparar con Claude» abre una ventana con Claude y el encargo escrito: lo trae, lo instala, lo arranca y comprueba que contesta, pidiéndote permiso para cada paso o sin pedirlo, como elijas abajo. Lo lanzas tú con Enter.',
+  'sin_origen': 'Un programa aparte, del kit «registro-gym». No hay de dónde traerlo.',
+  'ayuda_fuera': 'Ayúdame a abrir la app de gimnasio desde el teléfono.',
+  'ayuda_actualizar': 'Ayúdame a actualizar la app de gimnasio a su versión nueva.',
+  'ayuda_instalar': 'Ayúdame a instalar y arrancar la app de gimnasio: qué me falta y cómo lo consigo.',
+} %}
+{% call ks.cuerpo(a, t, rail.hay_asistente) %}
+{% if a.estima %}<p class="ks-nota" id="estima">{{ a.estima }}.</p>{% endif %}
+{% endcall %}
+{% endif %}
+{% endblock %}

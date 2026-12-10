@@ -18,6 +18,13 @@
   const guardar = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* sin almacenamiento */ } };
 
   // ── la terminal ──────────────────────────────────────────────────────────
+  // El fondo, el cursor y la selección salen de los colores de la página (los
+  // del hub o los de este aparato, decisión 498 del hub), y cambian con ellos.
+  // El texto y la paleta ANSI son fijos, como en la terminal del hub: lo que
+  // pinta Claude tiene que leerse igual con cualquier juego.
+  const token = (nombre) => getComputedStyle(document.documentElement).getPropertyValue(nombre).trim();
+  const deLaPagina = () => ({ background: token('--lienzo-hondo'), cursor: token('--acento'),
+                              selectionBackground: token('--elevado') });
   const term = new Terminal({
     fontFamily: "ui-monospace, 'SF Mono', Menlo, 'DejaVu Sans Mono', monospace",
     fontSize: Number(leer('puente.fuente', '13')),
@@ -25,7 +32,7 @@
     scrollback: 5000,
     allowProposedApi: true,
     theme: {
-      background: '#0b0f15', foreground: '#e3e9f2', cursor: '#3fb9d4', selectionBackground: '#2f6d8066',
+      ...deLaPagina(), foreground: '#e3e9f2',
       black: '#1a232e', red: '#e8735c', green: '#4ec98a', yellow: '#e0a95c', blue: '#7aa2f7',
       magenta: '#b48ce8', cyan: '#3fb9d4', white: '#c9d3ee', brightBlack: '#6b7a91', brightRed: '#ffab94',
       brightGreen: '#9ae0c2', brightYellow: '#f0cd97', brightBlue: '#aed0ef', brightMagenta: '#d9c0f7',
@@ -35,6 +42,7 @@
   const ajuste = new FitAddon.FitAddon();
   term.loadAddon(ajuste);
   term.open($('#terminal'));
+  window.addEventListener('puente-colores', () => { term.options.theme = { ...term.options.theme, ...deLaPagina() }; });
 
   // Copiar. Con el ratón selecciona tmux (así la rueda recorre su historial), y al
   // soltar avisa de lo copiado con OSC 52: sin atenderlo, lo seleccionado no

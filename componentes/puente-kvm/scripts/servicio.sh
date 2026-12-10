@@ -37,8 +37,9 @@ EnvironmentFile=-$entorno
 Environment="PATH=$PATH"
 UNIDAD
   # PUENTE_SERVICIO también: el botón «Reiniciar el puente» mira por ese nombre
-  # si el proceso es el de su unidad.
-  for v in PUENTE_PUERTO PUENTE_HOME PUENTE_TRABAJO PUENTE_ENTORNO PUENTE_SERVICIO; do
+  # si el proceso es el de su unidad. HUB_HOME, si el hub no está en su sitio
+  # de siempre: de ahí lee el puente los colores del hub (decisión 498 del hub).
+  for v in PUENTE_PUERTO PUENTE_HOME PUENTE_TRABAJO PUENTE_ENTORNO PUENTE_SERVICIO HUB_HOME; do
     if [ -n "${!v:-}" ]; then echo "Environment=\"$v=${!v}\""; fi
   done
   cat <<UNIDAD
