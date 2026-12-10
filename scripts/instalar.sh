@@ -16,6 +16,9 @@
 #                     igual y se sobreescribirían— y para máquinas sin
 #                     `systemd --user`, donde el hub se arranca a mano.
 set -euo pipefail
+# `--frozen` en cada `uv` (decisión 497): el lock tal cual, nunca reescrito.
+# Como opción y no como `UV_FROZEN` exportado, que heredarían el hub, su tmux
+# y las sesiones de quien lo usa, y rompería `uv` en sus otros proyectos.
 # `$USER` no siempre existe (docker exec, algunos sudo y lanzadores), y con
 # `set -u` reventaba justo al comprobar el linger. Visto instalando en limpio.
 YO=${USER:-$(id -un)}
@@ -65,8 +68,8 @@ fi
 
 paso "2/5 · Dependencias"
 fase dependencias
-ORDEN_FALLO="uv sync --quiet"
-(cd "$RAIZ" && uv sync --quiet)
+ORDEN_FALLO="uv sync --frozen --quiet"
+(cd "$RAIZ" && uv sync --frozen --quiet)
 bien "entorno de Python listo"
 
 paso "3/5 · Datos"
@@ -96,7 +99,7 @@ if [ "$CON_SERVICIOS" -eq 0 ]; then
   printf '    Arráncalo a mano (web + snapshotter) cuando quieras:\n'
   printf '      cd %s && HUB_HOME=%s HUB_PORT=%s bash scripts/arrancar.sh\n' \
          "$RAIZ" "$HUB_HOME" "$HUB_PORT"
-  (cd "$RAIZ" && HUB_HOME="$HUB_HOME" uv run --quiet python -m hub.version registrar)
+  (cd "$RAIZ" && HUB_HOME="$HUB_HOME" uv run --frozen --quiet python -m hub.version registrar)
   PASO_FALLO=""
   printf '\nListo. Datos en %s\n' "$HUB_HOME"
   exit 0
@@ -197,7 +200,7 @@ bien "las pantallas responden"
 # La versión instalada, apuntada al TERMINAR (decisión 286): es lo que
 # `actualizar.sh` usa para saber qué pasos de versión le tocan a esta máquina.
 fase registrar
-(cd "$RAIZ" && HUB_HOME="$HUB_HOME" uv run --quiet python -m hub.version registrar)
+(cd "$RAIZ" && HUB_HOME="$HUB_HOME" uv run --frozen --quiet python -m hub.version registrar)
 PASO_FALLO=""
 
 cat <<FIN

@@ -10,6 +10,9 @@
 # snapshotter es quien relee `projects.yml`, el hub no vio el primer proyecto
 # hasta reiniciarlo. Arrancar no es funcionar.
 set -euo pipefail
+# `--frozen` en cada `uv` (decisión 497): el lock tal cual, nunca reescrito.
+# Como opción y no como `UV_FROZEN` exportado, que heredarían el hub, su tmux
+# y las sesiones de quien lo usa, y rompería `uv` en sus otros proyectos.
 RAIZ=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 HUB_HOME=${HUB_HOME:-$HOME/.local/share/hub}
 HUB_HOST=${HUB_HOST:-127.0.0.1}
@@ -54,9 +57,9 @@ if (exec 3<>"/dev/tcp/$HUB_HOST/$HUB_PORT") 2>/dev/null; then
   exit 1
 fi
 cd "$RAIZ"
-HUB_HOME="$HUB_HOME" nohup uv run uvicorn hub.web:app --host "$HUB_HOST" --port "$HUB_PORT" \
+HUB_HOME="$HUB_HOME" nohup uv run --frozen uvicorn hub.web:app --host "$HUB_HOST" --port "$HUB_PORT" \
   > "$LOGS/web.log" 2>&1 & echo $! > "$LOGS/web.pid"
-HUB_HOME="$HUB_HOME" nohup uv run python -m hub.snapshotter \
+HUB_HOME="$HUB_HOME" nohup uv run --frozen python -m hub.snapshotter \
   > "$LOGS/snapshotter.log" 2>&1 & echo $! > "$LOGS/snapshotter.pid"
 
 # Arrancar no es funcionar: se espera a que la web conteste de verdad.

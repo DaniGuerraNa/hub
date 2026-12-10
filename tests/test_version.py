@@ -832,3 +832,91 @@ def test_actualizaciones_dice_el_fallo_en_espanol_y_el_de_git_dentro_de_un_detal
     assert "No se pudo consultar el repositorio publicado" in html
     visible, _, detalle = html.partition("<details")
     assert "fatal:" not in visible and "fatal:" in detalle
+
+
+# ── C-0556: uv.lock lo genera la instalación, no es un cambio de la persona ──
+
+def test_un_uv_lock_reescrito_no_para_la_actualizacion_y_el_clon_queda_limpio(clon_desechable):
+    """La v0.24.0 salió con el lock atrasado: el primer `uv sync` lo reescribió
+    y la siguiente actualización se paró por un «cambio sin guardar» que nadie
+    hizo (decisión 497)."""
+    destino, casa, entorno = clon_desechable
+    lock = destino / "uv.lock"
+    texto = lock.read_text()
+    marca = f'name = "hub"\nversion = "{version.del_codigo()}"'
+    assert marca in texto
+    lock.write_text(texto.replace(marca, 'name = "hub"\nversion = "0.0.1"'))
+
+    r = _correr(destino / "scripts" / "actualizar.sh", entorno, "--sin-bajar", cwd=destino)
+
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "uv.lock" in r.stdout and "cambios sin guardar" not in r.stderr
+    assert _git("status", "--porcelain", "--untracked-files=no", cwd=destino) == ""
+
+
+def test_uv_lock_junto_a_un_cambio_de_verdad_sigue_parando_y_no_se_lista(clon_desechable):
+    destino, casa, entorno = clon_desechable
+    (destino / "README.md").write_text("tocado\n")
+    lock = destino / "uv.lock"
+    lock.write_text(lock.read_text() + "\n")
+
+    r = _correr(destino / "scripts" / "actualizar.sh", entorno, "--sin-bajar", cwd=destino)
+
+    assert r.returncode != 0
+    assert "README.md" in r.stderr and "uv.lock" not in r.stderr
+
+
+def test_cambios_locales_no_cuenta_uv_lock(tmp_path):
+    from hub import actualizacion
+    _git("init", "-q", "-b", "main", cwd=tmp_path)
+    (tmp_path / "uv.lock").write_text("a\n")
+    (tmp_path / "README.md").write_text("a\n")
+    _git("add", "-A", cwd=tmp_path)
+    _git("commit", "-q", "-m", "x", cwd=tmp_path)
+    (tmp_path / "uv.lock").write_text("b\n")
+    assert actualizacion.cambios_locales(tmp_path) == []
+    (tmp_path / "README.md").write_text("b\n")
+    assert actualizacion.cambios_locales(tmp_path) == [" M README.md"]
+
+
+def test_el_paso_1_de_actualizar_excluye_lo_mismo_que_cambios_locales():
+    """Una sola regla (decisión 497): lo que la pantalla no cuenta, el guion
+    tampoco, o la pantalla ofrecería un botón que luego se para."""
+    from hub import actualizacion
+    guion = (RAIZ / "scripts" / "actualizar.sh").read_text()
+    for nombre in actualizacion.REGENERABLES:
+        assert f"':!{nombre}'" in guion, nombre
+
+
+def test_los_guiones_que_corren_en_la_maquina_de_quien_lo_usa_congelan_el_lock():
+    """Cada `uv run`/`uv sync` con `--frozen`, y nunca `UV_FROZEN` exportado:
+    lo heredarían el hub arrancado sin systemd, su tmux y las sesiones de
+    quien lo usa, y `uv` dejaría de rehacer el lock en sus otros proyectos."""
+    import re
+    for guion in ("instalar", "actualizar", "arrancar", "sembrar-asistente", "kit"):
+        texto = (RAIZ / "scripts" / f"{guion}.sh").read_text()
+        assert "export UV_FROZEN" not in texto, guion
+        codigo = [l for l in texto.splitlines() if not l.lstrip().startswith("#")]
+        llamadas = [l for l in codigo if re.search(r"\buv (run|sync)\b", l)]
+        assert llamadas, guion
+        for l in llamadas:
+            assert re.search(r"\buv (run|sync) --frozen\b", l), (guion, l)
+
+
+def test_el_lock_congelado_es_el_que_viaja_y_casa_con_pyproject():
+    """Con `--frozen`, un lock atrasado dejaría sin instalar una dependencia
+    nueva sin avisar: por eso publicar.sh lo exige, y aquí se ve antes."""
+    r = subprocess.run(["uv", "lock", "--check", "--quiet"], cwd=RAIZ, capture_output=True, text=True,
+                       env={k: v for k, v in os.environ.items() if k not in ("UV_FROZEN", "UV_LOCKED")})
+    assert r.returncode == 0, r.stderr
+
+
+def test_publicar_comprueba_el_lock_antes_del_primer_uv_run_y_en_el_destino():
+    guion = RAIZ / "scripts" / "publicar.sh"
+    if not guion.exists():
+        pytest.skip("publicar.sh no viaja al producto")
+    codigo = [l for l in guion.read_text().splitlines()
+              if not l.lstrip().startswith("#")]
+    primero = next(i for i, l in enumerate(codigo) if "uv run" in l)
+    chequeos = [i for i, l in enumerate(codigo) if "uv lock --check" in l]
+    assert len(chequeos) == 2 and chequeos[0] < primero

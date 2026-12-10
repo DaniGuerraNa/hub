@@ -9,6 +9,9 @@
 #   bash scripts/kit.sh verificar <ruta|id>
 #   bash scripts/kit.sh declarar <id> <dirección> [version]   ← un kit propio (privado)
 set -euo pipefail
+# `--frozen` en cada `uv` (decisión 497): el lock tal cual, nunca reescrito.
+# Como opción y no como `UV_FROZEN` exportado, que heredarían el hub, su tmux
+# y las sesiones de quien lo usa, y rompería `uv` en sus otros proyectos.
 RAIZ=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$RAIZ"
-exec uv run python -m hub.kits_cli "$@"
+exec uv run --frozen python -m hub.kits_cli "$@"

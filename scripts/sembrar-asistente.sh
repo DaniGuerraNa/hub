@@ -14,6 +14,9 @@
 # semilla y deja al lado, con `.antes-<fecha>`, el que había si era distinto.
 # Lo demás de esa carpeta —su historia, lo que la persona añadiera— no se toca.
 set -euo pipefail
+# `--frozen` en cada `uv` (decisión 497): el lock tal cual, nunca reescrito.
+# Como opción y no como `UV_FROZEN` exportado, que heredarían el hub, su tmux
+# y las sesiones de quien lo usa, y rompería `uv` en sus otros proyectos.
 
 RAIZ=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 SEMILLA="$RAIZ/semillas/asistente"
@@ -124,7 +127,7 @@ fi
 # quedaba sin ningún proyecto. Pasó en la sala limpia del 16-oct.
 # `añadir_proyecto` lo inserta dentro de `proyectos:` y no pisa nada: si ya hay
 # un asistente declarado, no hace nada y lo dice.
-if (cd "$RAIZ" && uv run --quiet python - "$DESTINO" <<'PY'
+if (cd "$RAIZ" && uv run --frozen --quiet python - "$DESTINO" <<'PY'
 import sys
 from hub import registry
 destino = sys.argv[1]

@@ -58,14 +58,22 @@ def _puente() -> Path:
 PUENTE = ("reiniciado", "ocupado", "no_pudo", "sin_servicio")
 
 
+# Lo que la instalación genera y no es de la persona (decisión 497): `uv`
+# reescribe `uv.lock` si no casa con `pyproject.toml`, y la v0.24.0 salió así.
+# `actualizar.sh` excluye lo mismo en su paso 1 (lo comprueba test_version).
+REGENERABLES: tuple[str, ...] = ("uv.lock",)
+
+
 def cambios_locales(raiz: Path | None = None) -> list[str]:
     """Lo que `actualizar.sh` encontraría en su paso 1 y le haría parar.
 
     Se enseña ANTES del botón: descubrirlo después, en un registro, es lo que
-    le pasó a la primera persona que actualizó (23-oct)."""
+    le pasó a la primera persona que actualizó (23-oct). Sin `REGENERABLES`:
+    el guion los descarta solo."""
     try:
         r = subprocess.run(["git", "-C", str(raiz or config.RAIZ_REPO), "status", "--porcelain",
-                            "--untracked-files=no"], capture_output=True, text=True, timeout=10)
+                            "--untracked-files=no", "--", ".", *(f":!{n}" for n in REGENERABLES)],
+                           capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.SubprocessError):
         return []
     return [l for l in r.stdout.splitlines() if l.strip()]

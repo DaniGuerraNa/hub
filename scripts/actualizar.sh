@@ -33,6 +33,9 @@
 #   HUB_ESPERA_SENAL    segundos que se espera a que el muestreo y el
 #                       secretario den señales tras reiniciarlos (60)
 set -euo pipefail
+# `--frozen` en cada `uv` (decisión 497): el lock tal cual, nunca reescrito.
+# Como opción y no como `UV_FROZEN` exportado, que heredarían el hub, su tmux
+# y las sesiones de quien lo usa, y rompería `uv` en sus otros proyectos.
 
 RAIZ=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 UNIDADES=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
@@ -48,7 +51,7 @@ paso() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 bien() { printf '  ✓ %s\n' "$*"; }
 ojo()  { printf '  ⚠ %s\n' "$*"; }
 mal()  { printf '  ✗ %s\n' "$*" >&2; }
-version() { (cd "$RAIZ" && HUB_HOME="$HUB_HOME" uv run --quiet python -m hub.version "$@"); }
+version() { (cd "$RAIZ" && HUB_HOME="$HUB_HOME" uv run --frozen --quiet python -m hub.version "$@"); }
 ESPERA_SENAL=${HUB_ESPERA_SENAL:-60}
 
 # Lo que hace falta para decir cómo volver si algo falla desde el paso 4
@@ -154,10 +157,13 @@ exigir_loopback "$HUB_HOST"
 paso "1/7 · El clon"
 fase clon
 cd "$RAIZ"
-if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+# `uv.lock` lo genera la instalación, no la persona (decisión 497): no cuenta
+# como cambio y, si es lo único, se descarta. La misma lista que
+# `actualizacion.REGENERABLES`, que es lo que enseña la pantalla.
+if [ -n "$(git status --porcelain --untracked-files=no -- . ':!uv.lock')" ]; then
   CAUSA_FALLO=cambios_locales
   mal "hay cambios sin guardar en archivos del hub:"
-  git status --short --untracked-files=no >&2
+  git status --short --untracked-files=no -- . ':!uv.lock' >&2
   # Quien llega aquí casi nunca sabe git, y «guárdalos» sin decir cómo lo
   # deja en manos de un stash que luego no sabe reaplicar. Lo habitual es un
   # parche de urgencia que la versión nueva ya trae: se mira, se guarda copia
@@ -181,6 +187,10 @@ if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
       bash scripts/actualizar.sh
 EOF
   exit 1
+fi
+if [ -n "$(git status --porcelain --untracked-files=no -- uv.lock)" ]; then
+  git checkout -q HEAD -- uv.lock
+  bien "uv.lock lo había reescrito la instalación: se descarta (lo genera ella, no es tuyo)"
 fi
 rama=$(git rev-parse --abbrev-ref HEAD)
 bien "rama $rama, sin cambios locales"
@@ -227,7 +237,7 @@ fi
 
 paso "3/7 · Dependencias y entorno"
 fase dependencias
-uv sync --quiet
+uv sync --frozen --quiet
 bien "entorno de Python listo"
 fase doctor
 if ! bash "$RAIZ/scripts/doctor.sh" >/dev/null 2>&1; then
@@ -254,7 +264,7 @@ VOLVER=1
 # nuevo al arrancar les cambien el esquema: con la API de copia de SQLite y en
 # sólo lectura (`copia_base.antes_de_actualizar`), nunca con `cp`, que en
 # modo WAL da una copia a medias. Sin copia no se sigue.
-if ! COPIAS=$(cd "$RAIZ" && HUB_HOME="$HUB_HOME" uv run --quiet python -m hub.copia_base antes); then
+if ! COPIAS=$(cd "$RAIZ" && HUB_HOME="$HUB_HOME" uv run --frozen --quiet python -m hub.copia_base antes); then
   CAUSA_FALLO=copia_fallo; ORDEN_FALLO="python -m hub.copia_base antes"
   mal "no se pudieron copiar las bases antes de tocarlas: no se ha tocado ninguna y la versión NO se apunta"
   exit 1
@@ -322,7 +332,7 @@ fi
 # mitad de una tarea, y lo que falle ahí es un aviso.
 fase puente
 puente_encendido=no
-if [ -d "$RAIZ/componentes/puente-kvm" ] && (cd "$RAIZ" && HUB_HOME="$HUB_HOME" uv run --quiet python -c \
+if [ -d "$RAIZ/componentes/puente-kvm" ] && (cd "$RAIZ" && HUB_HOME="$HUB_HOME" uv run --frozen --quiet python -c \
      'import sys; from hub import opcionales; sys.exit(0 if opcionales.encendida("puente-kvm") else 1)') 2>/dev/null; then
   puente_encendido=si
 fi
@@ -330,7 +340,7 @@ reiniciar_puente "$puente_encendido"
 
 paso "6/7 · Asistente"
 fase asistente
-asiento=$(uv run --quiet python -c "
+asiento=$(uv run --frozen --quiet python -c "
 from hub import registry
 print(next((p.asiento for p in registry.cargar() if p.tipo == 'asistente' and p.asiento), ''))
 " 2>/dev/null || true)
@@ -372,7 +382,7 @@ if [ "$CON_SERVICIOS" -eq 1 ]; then
   # muestreo, latir (C-0448). La web ya se miró contestando.
   for servicio in $reiniciados; do
     [ "$servicio" = "hub-web" ] && continue
-    senal=$(cd "$RAIZ" && HUB_HOME="$HUB_HOME" uv run --quiet python -m hub.salud senal "$servicio" \
+    senal=$(cd "$RAIZ" && HUB_HOME="$HUB_HOME" uv run --frozen --quiet python -m hub.salud senal "$servicio" \
               --desde "$reinicio" --espera "$ESPERA_SENAL") || senal="error"
     case "$senal" in
       ok) bien "$servicio da señales de vida" ;;

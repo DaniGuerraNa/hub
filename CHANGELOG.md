@@ -13,6 +13,24 @@ bash scripts/actualizar.sh
 Al terminar te enseña esta misma lista, sólo con las versiones que acabas de
 cruzar.
 
+## 0.25.1 — 2026-12-09
+
+### Qué tienes que hacer
+
+- Si la pantalla **Actualizaciones** te dice «Última actualización: falló» y
+  enseña **cambios sin guardar** con sólo `M uv.lock`: pulsa **«Resolver con
+  Claude»** (o, en la carpeta del hub, `git restore uv.lock`) y vuelve a
+  actualizar. Ese archivo lo genera la instalación; no pierdes nada tuyo. Lo
+  que trajo la versión anterior ya estaba aplicado.
+
+### Qué cambia en lo que ya usabas
+
+- **`uv.lock` ya no frena una actualización.** La 0.24.0 salió con ese archivo
+  atrasado; al instalarla se reescribía solo, y la siguiente actualización lo
+  tomaba por un cambio tuyo y se paraba. Ahora la instalación usa el archivo
+  tal cual, la actualización lo descarta si hace falta, y no se publica una
+  versión en la que no case.
+
 ## 0.25.0 — 2026-12-09
 
 ### Qué tienes que hacer
