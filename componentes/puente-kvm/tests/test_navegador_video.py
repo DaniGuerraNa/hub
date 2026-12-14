@@ -82,7 +82,7 @@ ATRASAR = """
   if (window.VideoDecoder) {
     const real = Object.getOwnPropertyDescriptor(VideoDecoder.prototype, 'decodeQueueSize').get;
     Object.defineProperty(VideoDecoder.prototype, 'decodeQueueSize', {
-      configurable: true, get() { if (window.__atrasar > 0) { window.__atrasar--; return 5; } return real.call(this); } });
+      configurable: true, get() { if (window.__atrasar > 0) { window.__atrasar--; return window.__cola || 40; } return real.call(this); } });
   }
 })();
 """
@@ -108,6 +108,23 @@ def test_si_la_pagina_tira_tramas_pide_una_clave_y_el_video_sigue_enseguida(pagi
         pagina.wait_for_function(f"PuenteDirecto.medida.pintados > {antes + 10}", timeout=2500)
         assert falso.plis > plis
         assert pagina.evaluate(PEDIDAS) == pedidas + 1  # una vez por descarte, no por trama tirada
+    assert pagina.errores == []
+
+
+def test_unas_pocas_tramas_en_cola_no_tiran_nada_ni_piden_clave(pagina):  # noqa: F811
+    """Chromium tiene a menudo 3 o 4 tramas en cola sin ir atrasado: a 60 fps
+    y con claves cada 10 s, tirarlas congelaba la vista (C-0584 del hub)."""
+    pagina.add_init_script(ATRASAR)
+    with con_el_falso(pagina, gop=300, clave_si_pli=True) as (base, falso, _):
+        pagina.goto(base + "/panel")
+        pagina.wait_for_selector(EN_VIDEO, timeout=15000)
+        pagina.wait_for_timeout(1500)
+        pedidas, descartes = pagina.evaluate(PEDIDAS), pagina.evaluate("PuenteDirecto.medida.descartes")
+        pagina.evaluate("window.__cola = 5; window.__atrasar = 20")
+        pagina.wait_for_function("window.__atrasar === 0", timeout=5000)
+        pagina.wait_for_timeout(300)
+        assert pagina.evaluate("PuenteDirecto.medida.descartes") == descartes
+        assert pagina.evaluate(PEDIDAS) == pedidas
     assert pagina.errores == []
 
 

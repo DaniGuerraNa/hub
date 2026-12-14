@@ -13,6 +13,24 @@ bash scripts/actualizar.sh
 Al terminar te enseña esta misma lista, sólo con las versiones que acabas de
 cruzar.
 
+## 0.27.1 — 2026-12-14
+
+### Qué tienes que hacer
+
+- **Si usas el Puente KVM**: después de actualizar, recarga su página una
+  vez con Ctrl+Shift+R (Cmd+Shift+R en Mac) por si el navegador guardó la
+  versión anterior.
+
+### Qué cambia en lo que ya usabas
+
+- **Puente KVM: la vista en directo ya no se congela con el firmware 0.5.12
+  del JetKVM.** El aparato manda a 60 fotogramas por segundo, y el puente
+  daba la imagen por atrasada demasiado pronto: la tiraba y pedía una nueva
+  completa, que volvía a atascarla. Ahora sólo lo hace si va medio segundo
+  atrasada. Medido con el aparato: de unos 30 descartes por minuto a ninguno.
+- **Puente KVM: recargar con F5 ya carga el código nuevo**; con la 0.27.0
+  el navegador podía seguir usando el de antes.
+
 ## 0.27.0 — 2026-12-14
 
 ### Qué tienes que hacer

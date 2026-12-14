@@ -36,10 +36,13 @@ from . import mediciones
 
 # La versión de aiortc cuya cola privada se leyó (`rtcrtpreceiver.py`, 1.16.0).
 AIORTC_FIJADA = "1.16."
-# Cuántas tramas espera cada suscriptor como mucho: a 30 por segundo, medio
+# Cuántas tramas espera cada suscriptor como mucho: a 60 por segundo, medio
 # segundo. Más atrás que eso, lo que se pintara ya sería viejo: se descarta
 # lo que tiene, pide una clave al aparato y espera a la siguiente.
-TOPE = 15
+# 30 y no 15 (C-0584 del hub): el aparato manda a 60 fps, así que 15 era un
+# cuarto de segundo, y con la 0.5.12 cada descarte cuesta una clave pedida
+# —grande, y que vuelve a llenar la cola—: la vista se quedaba en ese bucle.
+TOPE = 30
 # Cada cuánto se vuelve a pedir una clave mientras alguien la espera y llegan
 # tramas sin ella (C-0582 del hub). Hasta el firmware 0.5.11 el aparato mandaba
 # una cada ~0,5 s sin pedirla; la 0.5.12, una cada 10 s, y otra en cuanto se

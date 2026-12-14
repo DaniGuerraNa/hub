@@ -862,6 +862,7 @@
     // Un fotograma clave al aparato, por el puente (C-0582 del hub): con el
     // firmware 0.5.12 manda uno cada 10 s, y sin pedirlo la imagen se queda
     // quieta hasta entonces. El puente pone el tope y lo repite si no llega.
+    const ATRASO_MAX = 30;
     function pedirClave() {
       if (ws && ws.readyState === WebSocket.OPEN) {
         try { ws.send('clave'); } catch (e) { /* se está cerrando: lo dirá su onclose */ }
@@ -905,8 +906,11 @@
       const vista = new DataView(buf);
       const clave = (vista.getUint8(0) & 1) === 1;
       if (esperaClave && !clave) return;
-      // Si el decodificador se atrasa, lo que espera ya es viejo: hasta la siguiente clave.
-      if (!clave && decod.decodeQueueSize > 2) { esperaClave = true; medida.descartes++; pedirClave(); return; }
+      // Si el decodificador se atrasa de verdad, lo que espera ya es viejo:
+      // hasta la siguiente clave. Medio segundo a 60 fps y no 2 tramas (C-0584
+      // del hub): Chromium tiene a menudo 3 o 4 en cola sin ir atrasado, y con
+      // la 0.5.12 cada descarte pedía una clave que volvía a atascarlo.
+      if (!clave && decod.decodeQueueSize > ATRASO_MAX) { esperaClave = true; medida.descartes++; pedirClave(); return; }
       const marca = Number(vista.getBigUint64(1));
       try {
         decod.decode(new EncodedVideoChunk({ type: clave ? 'key' : 'delta', timestamp: Math.round(marca * 1e6 / 90000),
