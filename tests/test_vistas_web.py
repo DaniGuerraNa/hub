@@ -412,7 +412,7 @@ def con_panel(cliente, monkeypatch):
     monkeypatch.setattr(tmux, "cerrar_ventana_de", lambda p, s: cerradas.append((p, s)) or True)
     muestras = []
     monkeypatch.setattr(snapshotter, "un_ciclo", lambda con: muestras.append(1))
-    monkeypatch.setattr(tmux, "servidor_pid", lambda: 100)
+    monkeypatch.setattr(tmux, "servidor", lambda: 100)
     return cliente, cerradas, muestras
 
 

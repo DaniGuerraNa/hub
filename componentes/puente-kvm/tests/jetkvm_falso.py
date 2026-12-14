@@ -97,10 +97,15 @@ class PantallaFalsa(VideoStreamTrack):
             c.time_base, c.framerate = fractions.Fraction(1, 90000), fractions.Fraction(30, 1)
             c.gop_size, c.bit_rate = f.gop, 4_000_000
             c.profile = "High" if f.perfil == "high" else "Baseline"
+            # «forced-idr»: la clave pedida es un IDR con su SPS y PPS, como `RequestIDR` del aparato.
             c.options = {"preset": "veryfast", "tune": "zerolatency", "keyint": str(f.gop),
-                         "min-keyint": str(f.gop), "scenecut": "0"}
+                         "min-keyint": str(f.gop), "scenecut": "0", "forced-idr": "1"}
             self._codec = c
-        return [bytes(p) for p in self._codec.encode(trama.reformat(format="yuv420p"))]
+        trama = trama.reformat(format="yuv420p")
+        if f.clave_pedida:  # una PLI de quien mira (sólo si el falso la atiende, `clave_si_pli`)
+            f.clave_pedida = False
+            trama.pict_type = av.video.frame.PictureType.I
+        return [bytes(p) for p in self._codec.encode(trama)]
 
     async def recv(self):
         # Con el Mac en reposo (o la pantalla apagada) no hay HDMI y no sale vídeo.
@@ -183,6 +188,8 @@ class JetKVMFalso:
         self.rechazar_horario = False  # como un cron que su gocron no entiende
         self.usb = "configured"  # «suspended» con el Mac dormido, «not attached» sin el cable
         self.usb_falla = False  # getUSBState contesta con error (un firmware que no lo sabe)
+        # La 0.5.12: sigue empujando `usbState`, pero quitó `getUSBState` de JSON-RPC.
+        self.sin_get_usb = False
         self.canales_rpc: list = []  # para empujar eventos, como el aparato
         self.video = True  # False: el Mac despierto pero sin imagen (la pantalla aún apagada)
         self.despertares = 0
@@ -190,6 +197,13 @@ class JetKVMFalso:
         # manda SPS y PPS en la primera clave. `marcar` pinta la marca de las mediciones.
         self.perfil = "high"
         self.gop = 15
+        # La PLI (C-0582 del hub): hasta 0.5.11 el aparato la lee y la tira; la
+        # 0.5.12 manda una clave cada 10 s (`gop = 300`) y otra en cuanto recibe
+        # una PLI o una FIR (`webrtc.go:267`). `plis` cuenta las que llegan por
+        # RTCP, se atiendan o no.
+        self.clave_si_pli = False
+        self.plis = 0
+        self.clave_pedida = False
         self.sps_solo_al_principio = False
         self.marcar = False
         self.tamano: tuple[int, int] | None = None  # otra resolución que la del Mac simulado
@@ -251,7 +265,16 @@ class JetKVMFalso:
                     asyncio.ensure_future(self._rpc(c, m))
 
         await pc.setRemoteDescription(RTCSessionDescription(oferta["sdp"], oferta["type"]))
-        pc.addTrack(PantallaFalsa(self.sim, self))
+        emisor = pc.addTrack(PantallaFalsa(self.sim, self))
+
+        # aiortc llama a `_send_keyframe` al recibir una PLI o una FIR por RTCP; su
+        # bandera no sirve aquí, porque la pantalla le da paquetes ya codificados.
+        def pli():
+            self.plis += 1
+            if self.clave_si_pli:
+                self.clave_pedida = True
+
+        emisor._send_keyframe = pli
         if self.audio and "G722/8000" in oferta["sdp"].upper():
             pc.addTrack(SonidoFalso(self.pausas))
         for t in pc.getTransceivers():
@@ -357,7 +380,7 @@ class JetKVMFalso:
         elif j["method"] == "getTimezones":
             resultado = ["UTC", "America/Mexico_City", "Europe/Madrid"]
         elif j["method"] == "getUSBState":
-            if self.usb_falla:
+            if self.usb_falla or self.sin_get_usb:
                 canal.send(json.dumps({"jsonrpc": "2.0", "id": j["id"],
                                        "error": {"code": -32601, "message": "Method not found"}}))
                 return

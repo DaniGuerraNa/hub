@@ -202,7 +202,7 @@ def _recordar(ajustes, proyecto: str) -> bool:
 def _comprometer(con: sqlite3.Connection, m: dict, p, recordar: bool) -> None:
     """Un pendiente es un compromiso. Con la misma clave, el mismo: lo último
     que dice el proyecto manda mientras siga abierto, y cerrado por él no se
-    reabre.
+    reabre; caducado, sí (C-0566).
 
     🔴 Las fechas no van por `comprometer`: si ya hay uno abierto igual, le
     movería el plazo aunque no lo dejara este proyecto (abajo, por qué no), y
@@ -229,6 +229,11 @@ def _comprometer(con: sqlite3.Connection, m: dict, p, recordar: bool) -> None:
         vistos = vistos if isinstance(vistos, dict) else {}
         cid = vistos.get(llave) if llave else None
         fila = con.execute("SELECT * FROM compromiso WHERE id = ?", (cid,)).fetchone() if cid else None
+        # Uno caducado que el proyecto vuelve a decir se reabre: caducó por
+        # viejo, no porque nadie lo cerrara (C-0566). Hecho o descartado, no.
+        if fila is not None and fila["estado"] == "caducado":
+            memoria.cerrar_compromiso(con, cid, "abierto")
+            fila = con.execute("SELECT * FROM compromiso WHERE id = ?", (cid,)).fetchone()
         if fila is not None and fila["estado"] != "abierto":
             return
         if fila is None:

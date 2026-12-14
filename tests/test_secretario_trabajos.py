@@ -73,6 +73,8 @@ def test_el_triaje_saca_notas_y_compromisos_y_marca_lo_leido(con, monkeypatch):
     # Sin antelación del modelo, media hora antes del plazo.
     assert c["quien"] == "yo" and c["vence"] == "2099-10-24T18:00:00+00:00"
     assert c["recordar_en"] == "2099-10-24T17:30:00+00:00"
+    # Lo detectó él solo: entra sugerido, hasta que el dueño lo valide (C-0566).
+    assert c["sugerido"] == 1
 
 
 def test_el_triaje_lee_cada_conversacion_entera_y_con_lo_anterior_del_chat(con, monkeypatch):

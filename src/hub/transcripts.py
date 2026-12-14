@@ -519,6 +519,56 @@ def _ultima_linea(ruta: Path) -> dict[str, Any] | None:
     return None
 
 
+#: Hasta dónde se lee la cola buscando el último mensaje (C-0565). Detrás del
+#: último mensaje van líneas pequeñas (estado, coste, modo), pero antes de él
+#: puede haber copias de la petición de cientos de KB.
+_COLA_MAXIMA = 4 * 1024 * 1024
+
+
+def ultima_actividad(ruta: Path) -> float | None:
+    """Cuándo se escribió el último mensaje de la conversación, en segundos
+    desde 1970, o None si no se sabe (C-0565).
+
+    El `timestamp` de la última línea `user` o `assistant` que no sea
+    `isMeta` ni `isSidechain` (lo de un subagente no es uso del dueño). Ni la
+    fecha del archivo ni la actividad de tmux: medido en 2.1.322, un
+    `--resume` deja el mismo id de sesión y ninguna línea nueva, pero cambia
+    la fecha del archivo, y al salir añade cinco líneas que no son mensajes;
+    la ventana de tmux se mueve con la línea de estado. Lee sólo la cola,
+    doblándola hasta `_COLA_MAXIMA`, y se recuerda mientras el archivo no
+    cambie (`recordar.por_archivo`)."""
+    return recordar.por_archivo(ruta, _ultima_actividad)
+
+
+def _ultima_actividad(ruta: Path) -> float | None:
+    try:
+        with ruta.open("rb") as f:
+            f.seek(0, 2)
+            tamano = f.tell()
+            cola = 262_144
+            while True:
+                f.seek(max(0, tamano - cola))
+                lineas = f.read().splitlines()
+                if tamano > cola:
+                    lineas = lineas[1:]   # la primera puede estar cortada
+                for crudo in reversed(lineas):
+                    try:
+                        dato = json.loads(crudo)
+                    except ValueError:
+                        continue   # la última puede estar a medio escribir
+                    if (isinstance(dato, dict) and dato.get("type") in TIPOS_UTILES
+                            and not dato.get("isMeta") and not dato.get("isSidechain")):
+                        sello = dato.get("timestamp")
+                        cuando = _a_epoch(sello) if isinstance(sello, str) else None
+                        if cuando is not None:
+                            return cuando
+                if tamano <= cola or cola >= _COLA_MAXIMA:
+                    return None
+                cola *= 2
+    except OSError:
+        return None
+
+
 def _acabado(dato: dict[str, Any] | None) -> bool:
     """Su última línea es la respuesta final: texto, sin herramientas, `end_turn`."""
     if not dato or dato.get("type") != "assistant":

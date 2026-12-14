@@ -12,7 +12,9 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 import time
+from pathlib import Path
 
 import pytest
 
@@ -101,3 +103,149 @@ def test_apagar_un_tmux_que_no_existe_no_falla():
 def test_lo_temporal_de_un_test_que_pasa_se_borra_al_acabar(request):
     """Sólo se guarda lo de los que fallan, que es lo que alguien mira."""
     assert request.config.getini("tmp_path_retention_policy") == "failed"
+
+
+# ── lo que deja una pasada matada con SIGKILL (C-0564) ───────────────────────
+# Al acabar se apaga todo, pero una pasada que muere de un `kill -9` (un
+# `timeout`, un agente cortado) no corre ningún `finally`: el 10-dic había 412
+# sockets muertos y un servidor vivo. Se barre al empezar y se falla al acabar.
+
+def _arrancar(zocalo: str) -> None:
+    subprocess.run(["tmux", "-L", zocalo, "-f", "/dev/null", "new-session", "-d", "-s", "x"],
+                   check=True, timeout=10)
+
+
+def _responde(zocalo: str) -> bool:
+    return subprocess.run(["tmux", "-L", zocalo, "list-sessions"],
+                          capture_output=True, timeout=10).returncode == 0
+
+
+def _pid_muerto() -> int:
+    hijo = subprocess.Popen(["true"])
+    hijo.wait()
+    return hijo.pid
+
+
+@pytest.fixture
+def servidores():
+    """Los tmux que arranca el test, apagados al acabar pase lo que pase: se
+    apuntan antes de arrancarlos."""
+    nombres: list[str] = []
+    yield nombres
+    for zocalo in nombres:
+        arnes_tmux.apagar(zocalo)
+
+
+def test_el_servidor_de_la_pasada_lleva_el_prefijo_aunque_se_pida_otro_nombre():
+    """Con `HUB_TMUX_SOCKET=revisor556` el nombre perdía `hub-tests-` y ningún
+    barrido lo habría reconocido como de la suite."""
+    pid = os.getpid()
+    assert arnes_tmux.nombre("revisor556") == f"hub-tests-revisor556-{pid}"
+    assert arnes_tmux.nombre("hub-tests") == f"hub-tests-{pid}"
+    assert arnes_tmux.nombre("") == f"hub-tests-{pid}"
+    assert os.environ["HUB_TMUX_SOCKET"].startswith("hub-tests-")
+
+
+@pytest.mark.parametrize("zocalo, pid", [
+    ("hub-tests-123", 123),
+    ("hub-tests-revisor556-123", 123),
+    ("hub-pantallas-77", 77),
+    ("hub-medir-9", 9),
+    ("default", None),
+    ("revisor556", None),
+    ("cerrar-panel-123", None),
+    ("hub-tests-7f3a", None),
+    ("hub-tests-123-inv", None),
+])
+def test_solo_se_reconoce_como_de_la_suite_un_nombre_con_su_prefijo_y_el_pid_al_final(zocalo, pid):
+    assert arnes_tmux._pid_del_nombre(zocalo, arnes_tmux.PREFIJOS) == pid
+
+
+@pytest.mark.skipif(not shutil.which("tmux"), reason="tmux no disponible")
+def test_el_barrido_apaga_y_borra_el_tmux_de_una_pasada_muerta(servidores):
+    zocalo = f"hub-tests-c0564-huerfano-{_pid_muerto()}"
+    servidores.append(zocalo)
+    _arrancar(zocalo)
+    assert _responde(zocalo)
+
+    assert zocalo in arnes_tmux.barrer_huerfanos()
+
+    assert not _responde(zocalo)
+    assert not arnes_tmux.ruta_del_socket(zocalo).exists()
+
+
+@pytest.mark.skipif(not shutil.which("tmux"), reason="tmux no disponible")
+def test_el_barrido_respeta_el_tmux_de_una_pasada_que_sigue_viva(servidores):
+    """Otra pasada corriendo a la vez: su servidor es suyo y lo está usando."""
+    viva = subprocess.Popen(["sleep", "60"])
+    try:
+        zocalo = f"hub-tests-c0564-vivo-{viva.pid}"
+        servidores.append(zocalo)
+        _arrancar(zocalo)
+
+        assert zocalo not in arnes_tmux.barrer_huerfanos()
+
+        assert _responde(zocalo)
+    finally:
+        viva.kill()
+        viva.wait()
+
+
+@pytest.mark.skipif(not shutil.which("tmux"), reason="tmux no disponible")
+def test_el_barrido_no_toca_un_tmux_sin_el_prefijo_ni_uno_sin_el_pid_al_final(servidores):
+    """Un `-L` de quien corre la suite que acabe en un número de un proceso
+    muerto no es de la suite; uno con el prefijo pero sin pid, tampoco se sabe
+    de quién es."""
+    muerto = _pid_muerto()
+    ajeno, sin_pid = f"c0564-ajeno-{muerto}", f"hub-tests-c0564-{muerto}-sin-pid"
+    servidores.extend([ajeno, sin_pid])
+    _arrancar(ajeno)
+    _arrancar(sin_pid)
+
+    barridos = arnes_tmux.barrer_huerfanos()
+
+    assert ajeno not in barridos and sin_pid not in barridos
+    assert _responde(ajeno) and _responde(sin_pid)
+
+
+@pytest.mark.skipif(not shutil.which("tmux"), reason="tmux no disponible")
+def test_la_guardia_ve_el_tmux_que_sigue_con_el_pid_de_la_pasada(servidores):
+    zocalo = arnes_tmux.nombre("c0564-guardia")
+    servidores.append(zocalo)
+    _arrancar(zocalo)
+    assert zocalo in arnes_tmux.de_esta_pasada()
+
+    arnes_tmux.apagar(zocalo)
+
+    assert zocalo not in arnes_tmux.de_esta_pasada()
+
+
+@pytest.mark.skipif(not shutil.which("tmux"), reason="tmux no disponible")
+def test_una_pasada_que_deja_su_tmux_sale_en_rojo_diciendo_cual_y_no_lo_deja(tmp_path):
+    """La pasada de verdad, en un pytest aparte con el `conftest.py` de la suite:
+    su único test pasa, pero deja un tmux suyo encendido."""
+    pruebas = Path(__file__).parent
+    (tmp_path / "conftest.py").write_text(
+        "import importlib.util, sys\n"
+        f"sys.path[:0] = [{str(pruebas)!r}, {str(pruebas.parent / 'src')!r}]\n"
+        f"_spec = importlib.util.spec_from_file_location('conftest_del_hub', {str(pruebas / 'conftest.py')!r})\n"
+        "_real = importlib.util.module_from_spec(_spec)\n"
+        "_spec.loader.exec_module(_real)\n"
+        "_tmux_aparte = _real._tmux_aparte\n"
+        "pytest_sessionfinish = _real.pytest_sessionfinish\n")
+    (tmp_path / "test_olvida.py").write_text(
+        "import subprocess, arnes_tmux\n"
+        "def test_deja_su_tmux_encendido():\n"
+        "    subprocess.run(['tmux', '-L', arnes_tmux.nombre('c0564-olvidado'), '-f', '/dev/null',\n"
+        "                    'new-session', '-d', '-s', 'x'], check=True, timeout=10)\n")
+    entorno = {k: v for k, v in os.environ.items() if k not in ("HUB_TMUX_SOCKET", "PYTEST_ADDOPTS")}
+
+    r = subprocess.run([sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-q",
+                        "--rootdir", str(tmp_path), str(tmp_path)],
+                       cwd=tmp_path, env=entorno, capture_output=True, text=True, timeout=120)
+
+    salida = r.stdout + r.stderr
+    assert "1 passed" in salida, salida
+    assert r.returncode == 1, salida
+    assert "hub-tests-c0564-olvidado-" in salida
+    assert not [z for z in arnes_tmux._sockets() if z.startswith("hub-tests-c0564-olvidado-")]

@@ -99,7 +99,8 @@ class Panel(BaseModel):
 class Snapshot(BaseModel):
     id: int | None = None
     tomado_en: datetime
-    server_pid: int | None = None
+    # La época de tmux, «pid:inicio» (C-0581); el nombre es de cuando era el pid.
+    server_pid: str | None = None
     paneles: list[Panel] = Field(default_factory=list)
     preservado: bool = False
 

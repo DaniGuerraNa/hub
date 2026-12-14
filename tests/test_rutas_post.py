@@ -386,7 +386,7 @@ def test_renombrar_va_a_tmux_por_su_nombre_y_cerrar_por_su_panel(cliente, monkey
     from hub import snapshotter
     hecho, muestras = [], []
     monkeypatch.setattr(tmux, "_correr", lambda args, **kw: hecho.append(args) or "")
-    monkeypatch.setattr(tmux, "servidor_pid", lambda: 42)
+    monkeypatch.setattr(tmux, "servidor", lambda: 42)
     monkeypatch.setattr(snapshotter, "un_ciclo", lambda con: muestras.append(1))
     assert _post(cliente, "/api/sesion/demo/ventana/2", json={"nombre": "logs"}).json() == {"ok": True}
     r = _post(cliente, "/api/sesion/demo/ventana/2",
@@ -398,7 +398,7 @@ def test_renombrar_va_a_tmux_por_su_nombre_y_cerrar_por_su_panel(cliente, monkey
 
 def test_cerrar_una_pestana_con_el_servidor_de_antes_lo_dice(cliente, monkeypatch):
     monkeypatch.setattr(tmux, "_correr", lambda *a, **kw: pytest.fail("no debía llegar a tmux"))
-    monkeypatch.setattr(tmux, "servidor_pid", lambda: 43)
+    monkeypatch.setattr(tmux, "servidor", lambda: 43)
     r = _post(cliente, "/api/sesion/demo/ventana/2",
               json={"accion": "cerrar", "pane_id": "%9", "servidor": 42}).json()
     assert r["ok"] is False and "recárgala" in r["error"]
@@ -517,13 +517,13 @@ def test_volver_nunca_saca_del_hub_aunque_el_destino_venga_de_fuera(cliente, dem
 def test_marcar_revisada_una_sesion_perdida_quita_el_aviso(cliente, con, demo, monkeypatch):
     from hub import api
     monkeypatch.setattr(tmux, "rama_git", lambda cwd: None)
-    monkeypatch.setattr(tmux, "servidor_pid", lambda: 4242)
+    monkeypatch.setattr(tmux, "servidor", lambda: 4242)
     monkeypatch.setattr(tmux, "listar_paneles", lambda: [{
         "session": "demo", "window_idx": 0, "pane_idx": 0, "pane_id": "%1",
         "cwd": str(demo["asiento"]), "titulo": "Tarea", "comando": "bash", "activo": True}])
     atribuidor = Atribuidor(registry.cargar())
     snapshotter.capturar(con, atribuidor)
-    monkeypatch.setattr(tmux, "servidor_pid", lambda: None)
+    monkeypatch.setattr(tmux, "servidor", lambda: None)
     monkeypatch.setattr(tmux, "listar_paneles", lambda: [])
     snapshotter.capturar(con, atribuidor)
     perdida = api.recuperacion_pendiente(con)

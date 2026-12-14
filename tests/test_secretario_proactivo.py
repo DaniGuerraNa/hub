@@ -211,7 +211,7 @@ def test_el_agente_recibe_la_pantalla_una_vez_y_su_confirmacion_cierra_el_circul
     from hub import reuniones
     pid = reuniones.pedir_abrir("/trabajo?slot=3")
     r = reuniones.latido({"agente": "0.2.0"})
-    assert r["abrir"] == [{"id": pid, "ruta": "/trabajo?slot=3"}]
+    assert r["abrir"] == [{"id": pid, "ruta": "/trabajo?slot=3", "tipo": "hub"}]
     assert reuniones.latido({"agente": "0.2.0"})["abrir"] == [], "una sola vez"
     assert not reuniones.abierta(pid)
     reuniones.latido({"agente": "0.2.0", "abiertas": [pid]})

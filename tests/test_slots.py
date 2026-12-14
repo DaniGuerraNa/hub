@@ -23,13 +23,13 @@ def tmux_de_la_muestra(monkeypatch):
     en una máquina recién instalada, sin tmux, pasaba. Un test cuyo veredicto
     depende de la máquina no prueba nada.
     """
-    monkeypatch.setattr(tmux, "servidor_pid", lambda: 100)
+    monkeypatch.setattr(tmux, "servidor", lambda: 100)
 
 
 @pytest.fixture
 def escena(con, monkeypatch):
     con.execute("INSERT INTO proyecto (id, nombre, asiento) VALUES ('demo','Demo','/tmp/demo')")
-    monkeypatch.setattr(tmux, "servidor_pid", lambda: 100)
+    monkeypatch.setattr(tmux, "servidor", lambda: 100)
     monkeypatch.setattr(tmux, "rama_git", lambda cwd: None)
     monkeypatch.setattr(
         tmux,

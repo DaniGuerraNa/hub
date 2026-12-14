@@ -78,12 +78,14 @@ def del_dia(con: sqlite3.Connection, ahora: datetime | None = None, *, noche: bo
               and ((c.get("vence") and c["vence"] < fin_hoy_utc) or (c.get("recordar_en") and c["recordar_en"] < fin_hoy_utc))]
     if de_hoy:
         dia.append("Para hoy:\n" + "\n".join(
-            f"· {c['que']}" + (f" ({_hora(c.get('recordar_en') or c.get('vence'))})") for c in de_hoy[:TOPE]))
+            f"· {c['que']}{memoria.marca_sugerido(c)}" + (f" ({_hora(c.get('recordar_en') or c.get('vence'))})")
+            for c in de_hoy[:TOPE]))
     if vencidos:
         extra = f" (y {len(vencidos) - TOPE} más)" if len(vencidos) > TOPE else ""
         # Dónde se repasan de una vez (SEC-34, C-0373): se acumulaban sin que
         # nada los mirara. Decirlo no es cerrarlos: eso lo hace él (regla 3).
-        dia.append(f"Vencidos: {len(vencidos)}{extra}\n" + "\n".join(f"· {c['que']}" for c in vencidos[:TOPE])
+        dia.append(f"Vencidos: {len(vencidos)}{extra}\n"
+                   + "\n".join(f"· {c['que']}{memoria.marca_sugerido(c)}" for c in vencidos[:TOPE])
                    + "\nSe cierran de una vez en Pendientes, «Vencidos o de hoy».")
 
     # Lo que espera de él, de su dueño en vivo (380). Sin noche, sólo cuántos

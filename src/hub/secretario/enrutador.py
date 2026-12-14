@@ -40,10 +40,17 @@ POR_OMISION = {
     # Medido con haiku (385): una pregunta sencilla, 0,08-0,13 USD. Con otro
     # modelo, el tope de 0,50 no está medido.
     "investigar": "haiku",
+    # Comparar tiendas, cuadrar compatibilidades y decirlo en llano (C-0577,
+    # decisión 510) es más que una pregunta puntual: sonnet por prudencia, no
+    # medido contra haiku. Su tope va aparte (`investigar.TOPE_A_FONDO`).
+    "investigar_a_fondo": "sonnet",
+    # El revisor de lo que corre con administrador (C-0575, 508): sin
+    # herramientas, sólo ve la orden. Que la entienda importa más que el coste.
+    "riesgo_pc": "sonnet",
 }
 #: El esfuerzo de pensar: poco para lo mecánico, lo normal para hablar.
 ESFUERZO = {"triaje": "low", "cierre": "low", "conversacion": "medium", "consultas": "medium",
-            "mayor": "high", "investigar": "medium"}
+            "mayor": "high", "investigar": "medium", "investigar_a_fondo": "medium", "riesgo_pc": "medium"}
 
 
 def tabla() -> dict[str, str]:

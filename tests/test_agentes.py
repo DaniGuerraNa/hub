@@ -24,7 +24,7 @@ def escena(con, monkeypatch):
                   ('cerrado','Cerrado','/tmp/cerrado','never'),
                   ('sin-sitio','Sin sitio',NULL,'ask')"""
     )
-    monkeypatch.setattr(tmux, "servidor_pid", lambda: 100)
+    monkeypatch.setattr(tmux, "servidor", lambda: 100)
     monkeypatch.setattr(tmux, "rama_git", lambda cwd: None)
     monkeypatch.setattr(
         tmux, "listar_paneles",

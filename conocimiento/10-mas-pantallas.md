@@ -417,6 +417,17 @@ tarda unos segundos y no se guarda: al recargar, se va. Va uno a la vez: si
 ya hay uno en marcha, lo dice y no lanza otro. Es lo mismo que te contesta el
 secretario si se lo preguntas.
 
+**Arreglos rápidos**: lo que ya pasó alguna vez, con un botón —soltar teclas
+atascadas, apagar las teclas especiales, reiniciar el Explorador, y con
+administrador reiniciar teclados, ratones, el audio, el Bluetooth o el
+servicio de impresión y vaciar la caché de DNS—. Los mismos arreglos que
+hace el secretario (en [13-secretario.md](13-secretario.md)). Los de
+administrador hacen salir el aviso de Windows en la PC: lo aceptas tú, antes
+se crea un punto de restauración y el resultado te llega al chat del
+secretario. Si tu WSL arranca como administrador, esos no se pueden usar y
+la tarjeta te dice por qué. Reiniciar un concentrador USB concreto, sólo
+pidiéndoselo al secretario, que te pregunta cuál.
+
 ## Consumo
 
 **Dónde:** [Consumo](/consumo).

@@ -63,7 +63,7 @@ def _muestrear(con, atribuidor, monkeypatch, comando, titulo, pantalla):
         capturas.append(pane_id)
         return pantalla
 
-    monkeypatch.setattr(tmux, "servidor_pid", lambda: 100)
+    monkeypatch.setattr(tmux, "servidor", lambda: 100)
     monkeypatch.setattr(tmux, "rama_git", lambda cwd: None)
     monkeypatch.setattr(tmux, "listar_paneles", lambda: [{
         "session": "demo", "window_idx": 0, "pane_idx": 0, "pane_id": "%7",

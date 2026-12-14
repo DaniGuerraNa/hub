@@ -20,6 +20,8 @@ from puente_kvm import config, muestras
 from puente_kvm.app import crear_app
 from puente_kvm.simulador import Simulador
 
+from . import tmux_pruebas
+
 playwright = pytest.importorskip("playwright.sync_api")
 
 
@@ -145,21 +147,17 @@ def test_la_consulta_de_la_huella_lleva_el_objeto_que_se_escriba(pagina):
 
 
 @pytest.fixture
-def con_claude_falso(tmp_path, monkeypatch):
+def con_claude_falso(tmp_path, monkeypatch, request):
     """Una casa de mentira con un `claude` de mentira, y un servidor de tmux aparte."""
-    import subprocess
-    import uuid
-
     from .test_conversaciones import claude_falso
     casa = tmp_path / "casa"
     claude_falso(casa / ".local" / "bin")
-    socket = f"puente-pruebas-{uuid.uuid4().hex[:6]}"
+    socket = tmux_pruebas.propio(request)
     monkeypatch.setenv("HOME", str(casa))
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
     monkeypatch.setenv("PUENTE_TMUX_SOCKET", socket)
     monkeypatch.delenv("PUENTE_TERMINAL_ORDEN", raising=False)
     yield
-    subprocess.run(["tmux", "-L", socket, "kill-server"], capture_output=True)
 
 
 def esperar_conversacion(pagina):

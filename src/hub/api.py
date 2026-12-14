@@ -95,10 +95,16 @@ def _a_modelo(datos: dict) -> Proyecto:
 
 
 def listar_proyectos(con: sqlite3.Connection, dominio: str | None = None,
-                     incluir_archivados: bool = False) -> list[dict]:
+                     incluir_archivados: bool = False,
+                     solo_archivados: bool = False) -> list[dict]:
     """El registro, sin los archivados salvo que se pidan: la guía cuenta como
-    el raíl, con ellos (C-0056)."""
-    sql = "SELECT * FROM proyecto WHERE " + ("1" if incluir_archivados else "status != 'archivado'")
+    el raíl, con ellos (C-0056). `solo_archivados` da sólo esos: la lista del
+    panorama desde la que se llega a uno para desarchivarlo (C-0567)."""
+    if solo_archivados:
+        filtro = "status = 'archivado'"
+    else:
+        filtro = "1" if incluir_archivados else "status != 'archivado'"
+    sql = "SELECT * FROM proyecto WHERE " + filtro
     args: tuple = ()
     if dominio:
         sql += " AND dominio = ?"
@@ -108,6 +114,8 @@ def listar_proyectos(con: sqlite3.Connection, dominio: str | None = None,
 
 
 def obtener_proyecto(con: sqlite3.Connection, proyecto_id: str) -> dict | None:
+    """Un proyecto del índice, también si está archivado: su pantalla es desde
+    donde se desarchiva, y quien comprueba su guardrail tiene que verlo (C-0567)."""
     fila = con.execute("SELECT * FROM proyecto WHERE id=?", (proyecto_id,)).fetchone()
     if not fila:
         return None
@@ -681,57 +689,136 @@ def bandeja_de_ventanas(
     return visibles, tapadas
 
 
-# Lo que tarda tmux-resurrect en devolver las ventanas al arrancar, con
-# holgura: una ventana con actividad dentro de este margen nació con el
-# servidor. Lo que se toque después ya no cuenta como «sin usar» (C-0352).
-MARGEN_DEL_ARRANQUE = 120
+#: Cuántos días sin uso hacen falta para ofrecer cerrar una ventana en Trabajo
+#: (C-0565). Fijo: el dueño pidió «cosas de dos semanas».
+DIAS_SIN_USO = 14
 
 
-def shells_quietas(con: sqlite3.Connection, paneles: list[dict]) -> dict:
-    """Las ventanas que son sólo una shell y no han tenido actividad desde que
-    arrancó tmux (más `MARGEN_DEL_ARRANQUE`), para ofrecer cerrarlas (C-0352).
+def ventanas_sin_uso(con: sqlite3.Connection, paneles: list[dict], *,
+                     dias: int = DIAS_SIN_USO, ahora: float | None = None) -> dict:
+    """Las ventanas que llevan `dias` sin uso, para ofrecer cerrarlas (C-0565, decisión 502).
 
-    Tras una restauración vuelven como `bash` las ventanas de todo lo que había
-    —doce sin slot en el hallazgo, más las de los slots—, y con ~20 sitios el
-    ruido tapa lo que sí está vivo. Aquí sólo se señalan: cerrarlas es un
-    botón suyo, marcándolas una a una y con confirmación (regla dura 3), por
-    `tmux.cerrar_ventana_de` (396). Una ventana cuenta si tmux no le ha visto
-    salida desde el arranque y TODOS sus paneles son, ahora mismo, una shell
-    en reposo: tmux dice que corre una shell (en el instante, no en la
-    muestra) y `procesos.shell_en_reposo` que es una a secas y sin nada
-    debajo —con `bash x.sh` o un comando compuesto tmux dice `bash` igual—.
-    La misma llamada sirve para volver a mirar al cerrar (revisión cruzada).
-    La cifra se queda corta antes que inflarse (regla 13). `paneles`, los de
-    la muestra, dan qué ventanas se enseñan y cómo se llaman. Lo oculto a mano
-    no sale, como en la bandeja. Los slots no se tocan: cerrar una ventana no
-    archiva nada.
+    Sustituye a `shells_quietas` (C-0352), que sólo ofrecía shells sin
+    actividad desde que arrancó tmux. Una ventana sale si **todos** sus
+    paneles cumplen una de las dos, y todos la misma:
+
+    - **shell**: tmux dice ahora que corre una shell y `procesos.shell_en_reposo`
+      que es una a secas y sin nada debajo, y la ventana no tiene actividad
+      de tmux en `dias`. Lo de antes del arranque de tmux no se conoce: tras
+      un reinicio el reloj empieza de cero, y lo usado después queda fuera.
+    - **claude**: su conversación no tiene un mensaje en `dias`
+      (`transcripts.ultima_actividad`; ni la actividad de tmux, que se mueve
+      con la línea de estado, ni la fecha del archivo, que cambia con un
+      `--resume`), y en el instante está ocioso de verdad: dice `idle` de sí
+      mismo, sin hijos (ni trabajo de fondo), con esa conversación, y
+      `entrega.panel_apto` y sin subagentes vivos (`_claude_sin_uso`).
+
+    Nunca: Codex u otros programas, una ventana que mezcle shell y Claude (la
+    shell no tendría fecha), las sesiones del propio hub (asistente, talleres,
+    orquestador), lo que usa la tarea en curso del orquestador y lo oculto a
+    mano. Ante la duda no sale (regla 13). Sólo se ofrece: cerrar es un botón
+    suyo con confirmación, que vuelve a mirar con esta misma llamada (regla
+    dura 3, 396). Los slots no se tocan. `paneles`, los de la muestra.
     """
+    import time
+
+    from . import asistente, orquestador as orq, talleres as _talleres, tui
+
+    ahora = time.time() if ahora is None else ahora
+    limite = ahora - dias * 86400
     arranque, en_vivo = tmux.actividad_de_ventanas()
     if arranque is None:
-        return {"ventanas": [], "arranque": ""}
+        return {"dias": dias, "ventanas": []}
+    propias = {asistente.SESION, _talleres.SESION, orq.SESION}
     reglas = {(f["session"], f["window_idx"]) for f in ocultos(con)}
+    # Lo de la tarea en curso se lee sólo si algo llega a salir: son todas
+    # sus fichas, y Trabajo se pinta a menudo.
+    usados: list[tuple[set[str], set[int]]] = []
+
+    def de_la_tarea(suyos: list[dict]) -> bool:
+        if not usados:
+            viva = orq.viva()
+            usados.append(_usado_por_tarea(viva) if viva else (set(), set()))
+        panes, slots_ = usados[0]
+        return any(p["pane_id"] in panes or p["slot_id"] in slots_ for p in suyos)
+
     por_ventana: dict[tuple[str, int], list[dict]] = {}
     for p in paneles:
         por_ventana.setdefault((p["session"], p["window_idx"]), []).append(p)
-    quietas = []
+    salen = []
     for (session, indice), suyos in por_ventana.items():
-        viva = en_vivo.get((session, indice))
-        if (viva is None or viva["actividad"] > arranque + MARGEN_DEL_ARRANQUE
-                or _oculta(reglas, session, indice) or not viva["paneles"]
-                or not all(x["comando"] in tmux.SHELLS and procesos.shell_en_reposo(x["pid"], tmux.SHELLS)
-                           for x in viva["paneles"])):
+        vivo = en_vivo.get((session, indice))
+        if (vivo is None or not vivo["paneles"] or session in propias
+                or _oculta(reglas, session, indice)):
+            continue
+        if all(x["comando"] in tmux.SHELLS for x in vivo["paneles"]):
+            if vivo["actividad"] > limite or not all(
+                    procesos.shell_en_reposo(x["pid"], tmux.SHELLS) for x in vivo["paneles"]):
+                continue
+            tipo, desde = "shell", float(vivo["actividad"])
+        else:
+            desde = _claude_sin_uso(vivo["paneles"], {p["pane_id"]: p for p in suyos}, limite)
+            if desde is None:
+                continue
+            tipo = tui.CLAUDE.id
+        if de_la_tarea(suyos):
             continue
         p = suyos[0]
         slot = next((x for x in suyos if x["slot_id"]), None)
-        quietas.append({
-            "session": session, "ventana": indice, "pane_id": p["pane_id"],
+        salen.append({
+            "session": session, "ventana": indice, "pane_id": p["pane_id"], "tipo": tipo,
+            "desde": _hora_local(datetime.fromtimestamp(desde, timezone.utc).isoformat()),
             "etiqueta": p["etiqueta"] or f"{session}:{indice}",
             "ruta_corta": ruta_corta(p["cwd"]),
             "slot_nombre": slot["slot_nombre"] if slot else None,
         })
-    quietas.sort(key=lambda v: (v["session"], v["ventana"]))
-    momento = datetime.fromtimestamp(arranque, timezone.utc).isoformat()
-    return {"ventanas": quietas, "arranque": _hora_local(momento)}
+    salen.sort(key=lambda v: (v["session"], v["ventana"]))
+    return {"dias": dias, "ventanas": salen}
+
+
+def _claude_sin_uso(vivos: list[dict], muestra: dict[str, dict], limite: float) -> float | None:
+    """El último mensaje de los Claude de una ventana, si todos sus paneles son
+    un Claude Code ocioso sin mensajes desde `limite`; si no, None.
+
+    Primero lo barato (la muestra y la cola del transcript, recordada) y sólo
+    con eso a favor, lo del instante. Ocioso es todo esto, y ante la duda no:
+
+    - Claude Code dice `idle` de sí mismo (`orquestador.sesion_del_panel`). Un
+      `shell` es un turno acabado con trabajo de fondo vivo —un servidor que
+      lanzó hace dos semanas—, y la pantalla lo da por libre (decisión 270).
+    - Su proceso no tiene ningún hijo (`procesos.hijos`): medido, uno ocioso
+      no tiene ninguno; uno con trabajo de fondo, el `bash` de su herramienta.
+    - La conversación es la de ahora: el `sessionId` en vivo, que `/clear` y
+      `/resume` cambian en el acto, y no sólo el de la muestra (hasta 20 s).
+    - `entrega.quien_hay` dice Claude Code y `entrega.panel_apto` que no
+      trabaja, no pregunta, ni menú ni permiso abiertos: se LLAMAN, no se
+      tocan (regla dura 15). Y sin subagentes vivos.
+    """
+    from . import entrega, orquestador as orq, tui
+
+    fechas: list[float] = []
+    for x in vivos:
+        p = muestra.get(x["pane_id"])
+        ruta = _conversacion_de(p) if p and x["comando"] not in tmux.SHELLS else None
+        cuando = transcripts.ultima_actividad(ruta) if ruta else None
+        if cuando is None or cuando > limite:
+            return None
+    for x in vivos:
+        info = orq.sesion_del_panel(x["pane_id"])
+        if not info or info.get("status") != "idle" or procesos.hijos(info["pid"]) != []:
+            return None
+        ruta = _conversacion_de({"claude_sesion": str(info.get("sessionId") or ""),
+                                 "cwd": muestra[x["pane_id"]].get("cwd")})
+        cuando = transcripts.ultima_actividad(ruta) if ruta else None
+        if cuando is None or cuando > limite:
+            return None
+        agente, _ = entrega.quien_hay(x["pane_id"])
+        if agente is not tui.CLAUDE or not entrega.panel_apto(x["pane_id"])[0]:
+            return None
+        if transcripts.subagentes_vivos(ruta):
+            return None
+        fechas.append(cuando)
+    return max(fechas)
 
 
 def ventanas_de_sesion(
@@ -2161,6 +2248,9 @@ def resumen(con: sqlite3.Connection, muestra_id: int | None = None) -> dict:
 
     return {
         "proyectos": proyectos,
+        # Lo archivado no sale en la rejilla, pero se dice cuántos hay y se
+        # llega a ellos: archivar esconde, no pierde (C-0567).
+        "archivados": listar_proyectos(con, solo_archivados=True),
         "snapshot": actual,
         "paneles_totales": len(paneles),
         "sin_atribuir": sum(1 for p in paneles if not p["proyecto_id"]),
@@ -2396,6 +2486,15 @@ def orquestador(con: sqlite3.Connection, tarea_id: str = "", proyecto: str = "")
     }
 
 
+def _usado_por_tarea(tarea: dict[str, Any]) -> tuple[set[str], set[int]]:
+    """Los paneles que una tarea del orquestador espera o abrió, y los slots
+    que abrió: lo que no es resto de nadie mientras ella vive (C-0351), ni se
+    ofrece cerrar en Trabajo (C-0565)."""
+    panes = {e.get("pane_id") for e in tarea.get("esperas") or [] if e.get("estado") == "esperando"}
+    panes |= {a.get("pane_id") for a in tarea.get("abiertas") or []}
+    return panes, {a.get("slot_id") for a in tarea.get("abiertas") or []}
+
+
 def restos_de_tarea(con: sqlite3.Connection, tarea: dict[str, Any]) -> dict[str, Any]:
     """Lo que una tarea del orquestador dejó abierto: los slots que abrió
     (`abiertas`) y siguen activos o con ventanas, y esas ventanas (C-0351).
@@ -2423,9 +2522,7 @@ def restos_de_tarea(con: sqlite3.Connection, tarea: dict[str, Any]) -> dict[str,
     usados_panes: set[str] = set()
     usados_slots: set[int] = set()
     if viva and viva["id"] != tarea.get("id"):
-        usados_panes = {e.get("pane_id") for e in viva.get("esperas") or [] if e.get("estado") == "esperando"}
-        usados_panes |= {a.get("pane_id") for a in viva.get("abiertas") or []}
-        usados_slots = {a.get("slot_id") for a in viva.get("abiertas") or []}
+        usados_panes, usados_slots = _usado_por_tarea(viva)
     panes_por_ventana = _paneles_por_ventana(paneles)
     restos: list[dict[str, Any]] = []
     vistos: set[int] = set()
@@ -2638,6 +2735,9 @@ def maquina(con: sqlite3.Connection) -> dict[str, Any]:
         # (C-0378): diez «bien» seguidos empujaban debajo lo que fallaba.
         "salud_atencion": [r for r in revisiones if r["estado"] != "ok"],
         "salud_en_pie": [r for r in revisiones if r["estado"] == "ok"],
+        # Los llena la ruta (`arreglos_pc`, que mide si WSL ya es
+        # administrador, y lo que hizo un botón): aquí no se mide nada (C-0575).
+        "arreglos": None, "arreglo_hecho": None,
         # Lo llena sólo «Diagnosticar ahora» (`diagnosticar_pc`): abrir la
         # pantalla no lanza nada en Windows (regla dura 14).
         "diagnostico": None,
@@ -2752,6 +2852,28 @@ def _ultimo_arranque(medidas: dict) -> dict | None:
              if hub and hub[1] == wsl[1] and hub[0] >= wsl[0] else None)
     return {"wsl_s": wsl_s, "wsl": _duracion(wsl_s),
             "hub_s": hub_s, "hub": _duracion(hub_s) if hub_s is not None else ""}
+
+
+def arreglos_pc() -> dict[str, Any]:
+    """La tarjeta «Arreglos rápidos» de Máquina (C-0575, decisión 508): los de
+    `arreglo_pc.ARREGLOS`, con botón los que no piden elegir un aparato.
+
+    Si lo que sale de WSL ya es administrador, los de administrador no se
+    pueden usar (no habría aviso de Windows, C-0579) y se dice. Eso se mide en
+    vivo (`orden_pc.wsl_es_administrador`, sólo mira su propio token) y se
+    recuerda unos minutos: un PowerShell de un segundo cada cinco minutos, no
+    en cada visita (regla dura 14). Sin Windows debajo, `hay` a False."""
+    from . import arreglo_pc, diagnostico, orden_pc
+
+    try:
+        admin, falla = orden_pc.wsl_es_administrador(), ""
+    except diagnostico.SinWindows:
+        return {"hay": False, "lista": [], "sin_aviso": "", "falla": ""}
+    except Exception as exc:  # noqa: BLE001 — se dice en la tarjeta (regla dura 21)
+        admin, falla = None, f"No pude saber si Windows enseñará su aviso: {exc}"
+    lista = [{**a, "boton": a["aparato"] != "obligatorio",
+              "bloqueado": bool(a["admin"] and admin is not False)} for a in arreglo_pc.lista()]
+    return {"hay": True, "lista": lista, "sin_aviso": orden_pc.SIN_AVISO if admin else "", "falla": falla}
 
 
 def diagnosticar_pc() -> dict[str, Any]:
@@ -3809,6 +3931,11 @@ def secretario_solicitudes(con: sqlite3.Connection, pendientes: bool = False) ->
         d["nombre"] = _p.nombre_de_accion(d["accion"], acciones)
         d["riesgo_rotulo"] = _p.ROTULOS_RIESGO.get(a.riesgo, a.riesgo.replace("-", " ")) if a else ""
         d["con_techo"] = bool(a and _p.con_techo(a))
+        # La que se enseña y vuelve al aprobar (C-0575): liga su sí a esta orden.
+        try:
+            d["huella"] = (a.huella(d["params"]) if a else None) or ""
+        except Exception:  # noqa: BLE001 — sin huella, aprobar la rechaza: falla cerrado
+            d["huella"] = ""
         if a and d["estado"] == "pendiente":
             # Lo que hay que ver para decidir y no se guarda con la solicitud
             # (`Accion.detalle`, C-0418): leído ahora, sólo mientras espera.
@@ -3867,6 +3994,13 @@ def secretario(pestana: str = "conversacion", notas_q: str = "", notas_tema: str
         for c in compromisos:
             c["vence_local"] = a_local(c.get("vence"))
             c["recordar_local"] = a_local(c.get("recordar_en"))
+        # Lo que caducó solo (C-0566, decisión 503): plegado en Pendientes, con
+        # «Reabrir». Los últimos 50, con la cuenta de todos: «(50)» de 174
+        # sería una cifra que no se defiende (regla dura 13).
+        caducados = _mem.compromisos(con, "caducado", 50)
+        caducados_total = con.execute("SELECT COUNT(*) FROM compromiso WHERE estado = 'caducado'").fetchone()[0]
+        for c in caducados:
+            c["cerrado_local"] = a_local(c.get("cerrado"))
         solicitudes = secretario_solicitudes(con)
         catalogo = _p.acciones()
         acciones = [{"id": a.id, "nombre": _p.nombre_de_accion(a.id, catalogo), "resumen": a.resumen or a.descripcion,
@@ -3950,6 +4084,7 @@ def secretario(pestana: str = "conversacion", notas_q: str = "", notas_tema: str
             "hilos": hilos,
             "fuentes": fuentes,
             "compromisos": compromisos,
+            "caducados": caducados, "caducados_total": caducados_total,
             "solicitudes": solicitudes,
             "pendientes": sum(1 for s in solicitudes if s["estado"] == "pendiente"),
             "acciones": acciones,
@@ -3963,6 +4098,7 @@ def secretario(pestana: str = "conversacion", notas_q: str = "", notas_tema: str
             "notas_uso_desde": uso_desde,
             "temas": [{"tema": t, "notas": por_tema.get(t, 0)} for t in _mem.TEMAS],
             "investigaciones": secretario_investigaciones(con),
+            "investigacion_en_curso": secretario_investigacion_en_curso(con),
             "disparadores": _disp.texto_crudo(),
             "disparadores_lista": _disp.lista(),
             "uso": _mem.uso(con),
@@ -4056,6 +4192,20 @@ def secretario_investigaciones(con, n: int = INVESTIGACIONES_VISTAS) -> list[dic
         if len(out) >= n:
             break
     return out
+
+
+def secretario_investigacion_en_curso(con) -> dict[str, Any] | None:
+    """La investigación que corre ahora, para Memoria → Investigaciones
+    (C-0577): pregunta, si es a fondo, desde cuándo y cuánto lleva leído
+    (`investigar.avance`). None si no corre ninguna o la marca es de un
+    servicio que murió (pasado su tope de tiempo)."""
+    from .secretario import investigar as _inv, memoria as _mem
+
+    marca = _mem.leer(con, _inv.EN_CURSO)
+    if not isinstance(marca, dict) or _segundos_desde(marca.get("desde")) >= _inv.tope_s(marca):
+        return None
+    return {"pregunta": " ".join(str(marca.get("pregunta") or "").split()), "a_fondo": bool(marca.get("a_fondo")),
+            "desde": marca.get("desde"), "avance": _inv.avance(marca)}
 
 
 def _gasto_investigacion(p: dict) -> str:
@@ -4342,10 +4492,13 @@ def secretario_espera(hub: sqlite3.Connection | None = None,
         resumiendo = int(isinstance(en_curso, dict)
                          and _segundos_desde(en_curso.get("desde")) < _motor.TOPE_SEGUNDOS)
         investigaciones = len(_mem.leer(mem, _inv.CLAVE) or [])
-        investigando = _mem.leer(mem, _inv.EN_CURSO)
+        marca = _mem.leer(mem, _inv.EN_CURSO)
         # Con su tope, no el de un turno (SEC-23): pasados 10 min seguía viva.
-        investigando = int(isinstance(investigando, dict)
-                           and _segundos_desde(investigando.get("desde")) < _inv.TOPE_S)
+        # Una a fondo tiene el suyo (C-0577).
+        investigando = int(isinstance(marca, dict)
+                           and _segundos_desde(marca.get("desde")) < _inv.tope_s(marca))
+        # Cuánto lleva la que corre, dicho en llano (C-0577): «3 búsquedas y 5 páginas leídas».
+        avance = _inv.avance(marca) if investigando else ""
         asuntos = _cuenta_de_asuntos(_mem.leer(mem, _as.CLAVE_ESTADO))
     except sqlite3.Error:
         return None
@@ -4359,7 +4512,7 @@ def secretario_espera(hub: sqlite3.Connection | None = None,
     # `resumiendo`, el que se lee ahora: los de la cola esperan, no trabajan (revisor).
     return {"solicitudes": int(solicitudes), "resumenes": en_cola + resumiendo, "resumiendo": resumiendo,
             "encargos": encargos, "investigaciones": investigaciones + investigando, "investigando": investigando,
-            "asuntos": asuntos}
+            "investigando_avance": avance, "asuntos": asuntos}
 
 
 #: Las ideas del chat vacío de siempre: de reserva, cuando nada espera (UI-33).
@@ -4621,6 +4774,17 @@ def _sesiones_del_encargo(hub: sqlite3.Connection, tarea: dict[str, Any]) -> lis
     return out
 
 
+def _conversacion_de(panel: dict[str, Any]) -> Path | None:
+    """El transcript de la conversación que corre en un panel, por el id que
+    guardó la muestra (`claude_sesion`): primero en la carpeta de su ruta y,
+    si no, en todas. None si no tiene o no está."""
+    sesion = panel.get("claude_sesion") or ""
+    if not sesion:
+        return None
+    return (transcripts.ruta_de_sesion(sesion, [transcripts.directorio_de(panel.get("cwd") or "")])
+            or transcripts.ruta_de_sesion(sesion))
+
+
 def _subagentes_de(panel: dict[str, Any]) -> list[dict[str, Any]]:
     """Los subagentes vivos de la conversación que corre en un panel, con su
     rol (358). Del último muestreo (qué conversación) y de los transcripts:
@@ -4628,11 +4792,7 @@ def _subagentes_de(panel: dict[str, Any]) -> list[dict[str, Any]]:
     secretario y los talleres (C-0220)."""
     from .secretario import personaje as _pj
 
-    sesion = panel.get("claude_sesion") or ""
-    if not sesion:
-        return []
-    ruta = (transcripts.ruta_de_sesion(sesion, [transcripts.directorio_de(panel.get("cwd") or "")])
-            or transcripts.ruta_de_sesion(sesion))
+    ruta = _conversacion_de(panel)
     if not ruta:
         return []
     return [{"id": s["id"], "rol": _pj.rol_de(s["tipo"]), "tipo": s["tipo"], "inicial": _pj.inicial(s["tipo"]),

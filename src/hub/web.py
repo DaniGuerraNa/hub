@@ -897,12 +897,17 @@ def proyecto(request: Request, proyecto_id: str, archivados: int = 0):
         abiertos = [
             x for x in api.paneles_abiertos(con) if x["proyecto_id"] == proyecto_id
         ]
+        slots_vistos = api.slots_de(con, proyecto_id, bool(archivados))
         return _vista(
             request,
             "proyecto.html",
             {
                 "p": p,
-                "slots": api.slots_de(con, proyecto_id, bool(archivados)),
+                "slots": slots_vistos,
+                # Lo que dice la confirmación de «Archivar»: que lo abierto se
+                # queda como está (regla dura 3), con sus cifras.
+                "slots_activos": sum(1 for s in slots_vistos if s["status"] == "activo"),
+                "ventanas_abiertas": len({(x["session"], x["window_idx"]) for x in abiertos}),
                 "paneles": abiertos,
                 "archivados": bool(archivados),
                 "estado": api.estado_de(con, proyecto_id),
@@ -917,6 +922,36 @@ def proyecto(request: Request, proyecto_id: str, archivados: int = 0):
         )
     finally:
         con.close()
+
+
+@app.post("/proyecto/{proyecto_id}/estado")
+def proyecto_estado(proyecto_id: str, accion: str = Form("")):
+    """Archivar o desarchivar un proyecto: el botón del dueño en su pantalla (C-0567).
+
+    Sólo cambia su `status:` en `projects.yml` (`registry.poner_estado`) y
+    reindexa. No quita la entrada —su guardrail y su confín siguen valiendo— y
+    no toca sus slots ni sus ventanas (regla dura 3). Lo tiene sólo esta ruta:
+    ni el secretario, ni el orquestador, ni el MCP.
+    """
+    destino = f"/proyecto/{quote(proyecto_id, safe='')}"
+    estados = {"archivar": "archivado", "desarchivar": "activo"}
+    if accion not in estados:
+        return _volver(destino, "No se conoce esa acción: no se ha cambiado nada.")
+    try:
+        registry.poner_estado(proyecto_id, estados[accion])
+    except registry.YamlInvalido as exc:
+        return _volver(destino, f"No se ha cambiado nada. {exc}")
+    con = conexion()
+    try:
+        registry.sincronizar(con, registry.cargar())
+    except registry.YamlInvalido as exc:
+        return _volver(destino, f"Cambiado en projects.yml, pero no se pudo reindexar: {exc}")
+    finally:
+        con.close()
+    if accion == "archivar":
+        return _volver(destino, "Archivado: ya no sale en el panorama ni en el raíl. "
+                                "Sus slots y ventanas siguen como estaban.", fugaz=True)
+    return _volver(destino, "Desarchivado: vuelve a salir en el panorama.", fugaz=True)
 
 
 # ───────────────────────── respaldo, servicios, conexiones ─────────────────────────
@@ -1652,7 +1687,7 @@ def maquina_vista(request: Request):
     con = conexion()
     try:
         return _vista(request, "maquina.html", {
-            **api.maquina(con), "titulo": "Máquina", "seccion": "maquina",
+            **api.maquina(con), "arreglos": api.arreglos_pc(), "titulo": "Máquina", "seccion": "maquina",
         })
     finally:
         con.close()
@@ -1683,6 +1718,45 @@ def maquina_diagnosticar(request: Request):
     try:
         return _vista(request, "maquina.html", {
             **api.maquina(con), "diagnostico": resultado, "diagnostico_en_marcha": en_marcha,
+            "arreglos": api.arreglos_pc(), "titulo": "Máquina", "seccion": "maquina",
+        })
+    finally:
+        con.close()
+
+
+#: Un arreglo a la vez, como el diagnóstico: cada uno lanza PowerShell, y F5
+#: sobre la página del resultado repetiría el POST.
+_ARREGLANDO = threading.Lock()
+
+
+@app.post("/maquina/arreglo")
+def maquina_arreglo(request: Request, arreglo: str = Form(...)):
+    """Un botón de «Arreglos rápidos» (C-0575, 508): por el mismo camino que la
+    acción del secretario (`admin_pc.arreglar`). Su toque es su sí. Los de
+    administrador hacen salir el aviso de Windows en la PC y su resultado
+    llega al chat del secretario, que es quien lo recoge."""
+    from .secretario import admin_pc, memoria
+
+    hecho = {"nombre": arreglo, "texto": "", "error": ""}
+    if not _ARREGLANDO.acquire(blocking=False):
+        hecho["error"] = "Ya hay un arreglo en marcha: espera a que acabe."
+    else:
+        try:
+            from . import arreglo_pc
+            hecho["nombre"] = arreglo_pc.arreglo(arreglo).nombre
+            mem = memoria.conectar()
+            try:
+                hecho["texto"] = admin_pc.arreglar(mem, arreglo, {}, None)
+            finally:
+                mem.close()
+        except Exception as exc:  # noqa: BLE001 — se dice en la tarjeta (regla dura 21)
+            hecho["error"] = str(exc)[:500]
+        finally:
+            _ARREGLANDO.release()
+    con = conexion()
+    try:
+        return _vista(request, "maquina.html", {
+            **api.maquina(con), "arreglos": api.arreglos_pc(), "arreglo_hecho": hecho,
             "titulo": "Máquina", "seccion": "maquina",
         })
     finally:
@@ -3731,9 +3805,9 @@ def trabajo(
                 **ctx,
                 "sueltas": sueltas,
                 "ocultas": tapadas,
-                # Las shells sin usar desde que arrancó tmux, para ofrecer
-                # cerrarlas (C-0352). Ofrecer: cerrar es su botón.
-                "quietas": api.shells_quietas(con, ctx["paneles"]),
+                # Lo que lleva dos semanas sin uso, shells y Claude, para
+                # ofrecer cerrarlo (C-0565). Ofrecer: cerrar es su botón.
+                "quietas": api.ventanas_sin_uso(con, ctx["paneles"]),
                 "slot_id": slot,
                 "ancho_completo": True,
                 "seccion": "trabajo",
@@ -3833,7 +3907,7 @@ async def api_nueva_ventana(session: str, request: Request):
     return {"ok": True}
 
 
-def _cerrar_ventana(pane_id: str, servidor: str | int | None) -> tuple[bool, str]:
+def _cerrar_ventana(pane_id: str, servidor: str | None) -> tuple[bool, str]:
     """Cierra la ventana de `pane_id` (`_cerrar_ventanas` con una). Devuelve
     `(ok, qué decir)`; con `ok` y sin texto, cerrada."""
     cerradas, fallo = _cerrar_ventanas([pane_id], servidor)
@@ -3842,7 +3916,7 @@ def _cerrar_ventana(pane_id: str, servidor: str | int | None) -> tuple[bool, str
     return True, "" if cerradas else "Esa ventana ya estaba cerrada."
 
 
-def _cerrar_ventanas(panes: list[str], servidor: str | int | None) -> tuple[int, str]:
+def _cerrar_ventanas(panes: list[str], servidor: str | None) -> tuple[int, str]:
     """Cierra la ventana de cada `pane_id` y vuelve a mirar tmux UNA vez antes
     de contestar (decisión 396). Devuelve `(cuántas se cerraron, qué falló)`;
     al primer fallo se para, y lo cerrado hasta ahí cerrado queda.
@@ -3874,7 +3948,7 @@ def _cerrar_ventanas(panes: list[str], servidor: str | int | None) -> tuple[int,
         # La última ventana se lleva el servidor de tmux con ella, y el
         # muestreo lo toma por una caída: cerrar a propósito no es un corte.
         # Sólo la de ESE servidor: una pendiente de antes es un corte de verdad.
-        if cerradas and tmux.servidor_pid() is None:
+        if cerradas and tmux.servidor() is None:
             perdida = api.recuperacion_pendiente(con)
             if perdida and str(perdida["server_pid"]) == str(servidor):
                 api.marcar_recuperacion_revisada(con, perdida["id"])
@@ -3891,18 +3965,19 @@ def trabajo_cerrar_quietas(
     servidor: str = Form(""),
     destino: str = Form("/trabajo"),
 ):
-    """Cierra las shells sin usar que el dueño marcó en /trabajo (C-0352).
+    """Cierra las ventanas sin uso que el dueño marcó en /trabajo (C-0352, C-0565).
 
-    Las que pidió, ni una más, y sólo si SIGUEN quietas ahora: entre pintar la
-    página y pulsar pudo usar una, y lo que confirmó fue cerrar shells sin
-    nada en marcha. Ésas se dejan y se dice. Cerrar va por la puerta de
-    siempre (`_cerrar_ventanas`, 396); los slots no se tocan."""
+    Las que pidió, ni una más, y sólo si SIGUEN sin uso ahora
+    (`api.ventanas_sin_uso`, que vuelve a mirar tmux y los transcripts): entre
+    pintar la página y pulsar pudo usar una, o un Claude pudo ponerse a
+    trabajar. Ésas se dejan y se dice. Cerrar va por la puerta de siempre
+    (`_cerrar_ventanas`, 396); los slots no se tocan."""
     pedidas = list(dict.fromkeys(p for p in pane_id if p))
     if not pedidas:
         return _volver(destino, "No marcaste ninguna ventana: no se cerró nada.")
     con = conexion()
     try:
-        quietas = {v["pane_id"] for v in api.shells_quietas(con, api.paneles_abiertos(con))["ventanas"]}
+        quietas = {v["pane_id"] for v in api.ventanas_sin_uso(con, api.paneles_abiertos(con))["ventanas"]}
     finally:
         con.close()
     elegidas = [p for p in pedidas if p in quietas]
@@ -5180,7 +5255,7 @@ def secretario_nuevo(volver: str = Form("")):
 QUE_PEDIA = 120
 
 
-def _decidir_solicitud(sid: int, decision: str, por_que: str = "") -> str | None:
+def _decidir_solicitud(sid: int, decision: str, por_que: str = "", huella: str = "") -> str | None:
     """Aprobar o rechazar. Aprobar sólo la marca: la ejecuta `hub-secretario`.
     Devuelve el error, dicho para el dueño, o None. La única que deciden las
     dos rutas (la del formulario y la de la tarjeta o la notificación).
@@ -5189,7 +5264,11 @@ def _decidir_solicitud(sid: int, decision: str, por_que: str = "") -> str | None
     Entra tal cual como un mensaje suyo (`conversacion.recibir`, 351) que cita
     el «No lo hago…» (406), y queda pendiente para que el secretario lo
     conteste. 🔴 No se copia a la solicitud ni a la bitácora: vive una vez, en
-    su turno, y la bitácora guarda el puntero. Vacío, rechazo a secas."""
+    su turno, y la bitácora guarda el puntero. Vacío, rechazo a secas.
+
+    `huella`: la que se le enseñó con la solicitud (C-0575, 508). Si la
+    acción la declara (`Accion.huella`), aprobar exige que case con la de
+    sus parámetros ahora: lo que aprueba es lo que vio, no otra orden."""
     from .secretario import conversacion, memoria, piezas
 
     if decision not in ("aprobar", "rechazar"):
@@ -5203,6 +5282,10 @@ def _decidir_solicitud(sid: int, decision: str, por_que: str = "") -> str | None
         # otra (`_a_solas` mira `in_transaction`), y `BEGIN IMMEDIATE` deja a
         # quien reclama esperando, como antes (C-0315).
         with db.transaccion(con):
+            if decision == "aprobar":
+                error = _huella_que_falla(con, sid, huella)
+                if error:
+                    return error
             # Aprobada, se ejecuta con sus parámetros: en claro. Rechazada, no
             # se ejecutará nunca y no los necesita: se quedan tapados (C-0431).
             # Primero se decide: sólo si la fila cambió se escribe en el chat,
@@ -5228,10 +5311,32 @@ def _decidir_solicitud(sid: int, decision: str, por_que: str = "") -> str | None
     return None if s is not None else "Esa solicitud ya estaba resuelta."
 
 
+def _huella_que_falla(con, sid: int, huella: str) -> str | None:
+    """Por qué no se puede aprobar `sid` con esa huella, o None (C-0575)."""
+    import json as _json
+
+    from .secretario import piezas
+
+    fila = con.execute("SELECT accion, params FROM solicitud WHERE id = ?", (sid,)).fetchone()
+    if fila is None:
+        return None              # la dice «ya estaba resuelta» quien sigue
+    accion = piezas.acciones().get(fila["accion"])
+    try:
+        params = _json.loads(fila["params"] or "{}")
+    except ValueError:
+        params = {}
+    esperada = accion.huella(params if isinstance(params, dict) else {}) if accion else None
+    if esperada is not None and (huella or "") != esperada:
+        return ("Esa orden no es la que tenías delante: vuelve a abrir Pendientes, léela y apruébala ahí."
+                if huella else "Esto se aprueba en Pendientes, viendo la orden exacta.")
+    return None
+
+
 @app.post("/secretario/solicitud/{sid}")
-def secretario_solicitud(sid: int, decision: str = Form(...), volver: str = Form(""), por_que: str = Form("")):
+def secretario_solicitud(sid: int, decision: str = Form(...), volver: str = Form(""), por_que: str = Form(""),
+                         huella: str = Form("")):
     destino = _volver_secretario(volver, "/secretario?p=pendientes")
-    error = _decidir_solicitud(sid, decision, por_que)
+    error = _decidir_solicitud(sid, decision, por_que, huella)
     if error:
         return _volver(destino, error)
     if decision == "aprobar":
@@ -5247,14 +5352,16 @@ async def api_secretario_solicitud(sid: int, request: Request):
     datos = await _objeto_json(request)
     # El porqué, de la tarjeta del chat (C-0395); la notificación no lo manda.
     por_que = datos.get("por_que") if isinstance(datos.get("por_que"), str) else ""
-    error = _decidir_solicitud(sid, str(datos.get("decision") or ""), por_que)
+    huella = datos.get("huella") if isinstance(datos.get("huella"), str) else ""
+    error = _decidir_solicitud(sid, str(datos.get("decision") or ""), por_que, huella)
     return JSONResponse({"ok": not error, "error": error})
 
 
 @app.post("/secretario/compromiso/{cid}/editar")
 def secretario_compromiso_editar(cid: int, que: str = Form(""), vence: str = Form(""), recordar: str = Form(""),
                                  volver: str = Form("")):
-    """Corregir a mano lo que el triaje entendió mal: el texto y las fechas."""
+    """Corregir a mano lo que el triaje entendió mal: el texto y las fechas.
+    Es un gesto suyo: uno sugerido queda validado (C-0566)."""
     from .secretario import memoria
     from .secretario.tiempo import a_utc
 
@@ -5262,12 +5369,30 @@ def secretario_compromiso_editar(cid: int, que: str = Form(""), vence: str = For
     con = memoria.conectar()
     try:
         memoria.editar_compromiso(con, cid, que=que, vence=a_utc(vence) if vence.strip() else None,
-                                  recordar_en=a_utc(recordar) if recordar.strip() else None)
+                                  recordar_en=a_utc(recordar) if recordar.strip() else None, validar=True)
     except ValueError as exc:
         return _volver(destino, str(exc))
     finally:
         con.close()
     return _volver(destino, "Guardado.", fugaz=True)
+
+
+@app.post("/secretario/compromiso/{cid}/validar")
+def secretario_compromiso_validar(cid: int, volver: str = Form("")):
+    """«Quedármelo» en un pendiente sugerido (C-0566, decisión 503): pasa a
+    ser suyo y deja de caducar a los 3 días. El `Origin` lo mira el
+    middleware, como en todo POST."""
+    from .secretario import memoria
+
+    destino = _volver_secretario(volver, "/secretario?p=pendientes")
+    con = memoria.conectar()
+    try:
+        memoria.validar_compromiso(con, cid)
+    except ValueError as exc:
+        return _volver(destino, str(exc))
+    finally:
+        con.close()
+    return _volver(destino, "Es tuyo: ya no caduca a los 3 días.", fugaz=True)
 
 
 @app.post("/secretario/compromiso/{cid}")

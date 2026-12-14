@@ -522,6 +522,7 @@ PIEZAS_DELICADAS = (
     "el esquema de la base (db.py, secretario/memoria.py)",
     "los permisos del orquestador y los guardrails",
     "publicar y actualizar (publicacion.py, actualizacion.py, scripts/)",
+    "lo que corre como administrador en Windows (orden_pc.administrar, arreglo_pc.py, secretario/admin_pc.py)",
 )
 
 SESION_TABLERO = "Tablero"
@@ -1215,6 +1216,34 @@ def estado_claude(pane_id: str) -> str | None:
         if (info.get("pid") == pid or str(info.get("tmux", "")).endswith("." + pane_id)) \
                 and Path(f"/proc/{info.get('pid')}").exists():
             return info.get("status")
+    return None
+
+
+def sesion_del_panel(pane_id: str) -> dict[str, Any] | None:
+    """El `~/.claude/sessions/<pid>.json` del Claude Code que corre en ese
+    panel, o None (C-0565). Más estricto que `estado_claude`: el proceso tiene
+    que ser el raíz del panel o colgar de él (`procesos.desciende_de`), porque
+    con dos servidores de tmux un `%N` se repite y el sufijo del panel no basta.
+    Lleva `status` (`idle`, `busy`, `shell`, `waiting`) y `sessionId`, que
+    sigue a la conversación: medido en 2.1.322, `/clear` y `/resume <id>` lo
+    cambian en el acto."""
+    from . import procesos
+
+    tmux.validar_panel(pane_id)
+    try:
+        raiz = tmux.pid_del_panel(pane_id)
+    except (tmux.TmuxNoDisponible, RuntimeError):
+        return None
+    if not raiz:
+        return None
+    for ruta in sorted(_sesiones_de_claude().glob("*.json")):
+        try:
+            info = json.loads(ruta.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        pid = info.get("pid") if isinstance(info, dict) else None
+        if isinstance(pid, int) and pid > 1 and procesos.desciende_de(pid, raiz):
+            return info
     return None
 
 

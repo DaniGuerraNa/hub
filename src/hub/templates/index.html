@@ -427,8 +427,11 @@
 {% else %}
   {# Dos causas distintas y un solo mensaje era una trampa: si el registro SÍ
      declara proyectos, el problema no es el registro sino que no se ha
-     indexado, y mandar a editar `projects.yml` es mandar al sitio equivocado. #}
-  {% if declarados %}
+     indexado, y mandar a editar `projects.yml` es mandar al sitio equivocado.
+     Y si están todos archivados, no falta nada (C-0567). #}
+  {% if r.archivados %}
+    <p class="tenue">Todos tus proyectos están archivados: los tienes justo aquí, en «Archivados».</p>
+  {% elif declarados %}
     <p class="tenue">
       <code>projects.yml</code> declara {{ declarados }}
       proyecto{{ 's' if declarados != 1 }}, pero todavía no se han indexado.
@@ -438,6 +441,20 @@
     <p class="tenue">No hay proyectos en <code>projects.yml</code>.</p>
   {% endif %}
 {% endfor %}
+  {# Archivar esconde, no pierde (C-0567): se dice cuántos hay y se llega a
+     cada uno, que es desde donde se desarchiva. Una tarjeta más de la
+     rejilla, plegada: el hueco lo da la rejilla y la lista ya trae el suyo. #}
+  {% if r.archivados %}
+  <details class="tarjeta" id="archivados">
+    <summary>Archivados ({{ r.archivados | length }})</summary>
+    <ul class="limpia">
+      {% for p in r.archivados %}
+      <li><a href="/proyecto/{{ p.id | urlencode }}">{{ p.nombre }}</a>
+        <span class="tenue">· {{ p.dominio }}</span></li>
+      {% endfor %}
+    </ul>
+  </details>
+  {% endif %}
 </div>
 
 {# Lo que el botón NO cubre, que es registrar algo que ya existe y aplicar un

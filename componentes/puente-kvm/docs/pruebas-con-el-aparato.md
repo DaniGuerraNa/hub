@@ -50,7 +50,7 @@ en la pantalla del puente, el puente teclea sólo los tramos que cambian, y
   p95 (antes, 204 y 270), y el puente gasta la mitad de CPU (15 % frente a 30 %).
 
 **Sin medir: todo lo que tiene que ver con el aparato.** El cliente sigue el
-código del firmware (contrastado con 0.5.9, 0.5.10 y 0.5.11, ver
+código del firmware (contrastado con 0.5.9, 0.5.10, 0.5.11 y 0.5.12, ver
 `docs/protocolo-jetkvm.md`), pero **nunca se ha conectado a un JetKVM real**.
 No des nada de lo de abajo por bueno hasta haberlo visto.
 
@@ -218,7 +218,7 @@ orden y lo que hay que vigilar.
   panel enseña «El Mac está en reposo» con «Despertar el Mac»; el aviso se va
   en cuanto vuelve la imagen. Comprobar con el aparato que el evento llega así
   (su forma está leída del código, no medida).
-- **Versión del firmware**: fuera de 0.5.9–0.5.11 puede funcionar, pero nadie
+- **Versión del firmware**: fuera de 0.5.9–0.5.12 puede funcionar, pero nadie
   la ha leído.
 - **El vídeo llega tarde** (1–2 s medidos con el aparato, 25-nov): justo
   después de pulsar, la pantalla quieta puede ser la de antes. El puente espera

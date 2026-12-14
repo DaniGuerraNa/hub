@@ -41,6 +41,7 @@ from . import asuntos
 from . import avisos, consultas, conversacion, disparadores, memoria, motor, piezas, recordatorios, sesiones, triaje
 from . import investigar
 from . import lotes
+from . import admin_pc
 from . import de_proyectos
 from . import delegados
 from . import huecos
@@ -63,6 +64,29 @@ def _paso(con: sqlite3.Connection, nombre: str, funcion, *args):
         except sqlite3.Error:
             pass
         return None
+
+
+#: Cada cuánto se mira qué pendiente caducó (C-0566): sus plazos son de días.
+CADUCAR_CADA_S = 3600
+
+
+def caducar_pendientes(con: sqlite3.Connection, momento: str | None = None) -> list[int]:
+    """Lo viejo de Pendientes pasa a caducado (`memoria.caducar`, C-0566,
+    decisión 503), una vez por hora. La marca va antes de caducar: si falla,
+    `_paso` lo apunta una vez por hora y no en cada vuelta (regla dura 2: en
+    su paso, el ciclo no se queda sordo). A la bitácora sólo si caducó algo,
+    con los ids; nada al teléfono ni al parte."""
+    momento = momento or memoria.ahora()
+    ultimo = memoria.leer(con, "caducar_ultimo")
+    if ultimo and (reloj.instante(momento) - reloj.instante(ultimo)).total_seconds() < CADUCAR_CADA_S:
+        return []
+    memoria.poner(con, "caducar_ultimo", momento)
+    ids = memoria.caducar(con, momento)
+    if ids:
+        memoria.apuntar(con, "caducar", nivel="auto", params={"ids": ids},
+                        resultado=f"{len(ids)} {'pendiente caducado' if len(ids) == 1 else 'pendientes caducados'}"
+                                  " (se reabren en Pendientes)")
+    return ids
 
 
 #: Lo que dijo la copia diaria la última vez que falló (C-0417), o None si
@@ -210,6 +234,9 @@ def ejecutar_aprobadas(con: sqlite3.Connection) -> int:
                     # Y en qué hilo se pidió, a la que deja el informe después (C-0507).
                     extra = {"hilo": s["hilo"]} if getattr(a, "quiere_hilo", False) else {}
                     resultado, ok = a.ejecutar(con, params, aprobada=True, **extra), True
+                elif getattr(a, "quiere_saber_si_esta_el_dueno", False):
+                    # Aprobada por él: es su gesto (C-0566).
+                    resultado, ok = a.ejecutar(con, params, con_el_dueno=True), True
                 else:
                     resultado, ok = a.ejecutar(con, params), True
             except Exception as exc:  # noqa: BLE001
@@ -353,6 +380,9 @@ def una_vuelta(con: sqlite3.Connection, parar: threading.Event | None = None) ->
     # detrás del triaje y de los disparadores, y él lo espera con el teléfono
     # en la mano. Entre vuelta y vuelta lo recoge `_entre_vueltas`.
     paso("aprobadas", ejecutar_aprobadas)
+    # Lo que se lanzó con administrador y ya acabó, o caducó en el aviso de
+    # Windows (C-0575): sin la lista vacía ni mira la PC.
+    paso("administrador", admin_pc.recoger)
     # Éstos también tienen hora, pero pueden preguntarle al modelo (`pide`) o
     # a la agenda: detrás de los dos de arriba, que no esperan a nadie.
     paso("horario", disparadores.por_horario)
@@ -372,6 +402,8 @@ def una_vuelta(con: sqlite3.Connection, parar: threading.Event | None = None) ->
     paso("huecos", huecos.recoger)
     # Después de lo que cambia lo que espera de él (lo aprobado, lo que el
     # orquestador le elevó): la cuenta del globo sale ya al día (379, 380).
+    # Lo caducado, antes: lo que vencía no se queda en el globo (C-0566).
+    paso("caducar", caducar_pendientes)
     paso("asuntos", asuntos.recalcular)
     # Al final, lo que no tiene hora y espera sin tope corto: las fuentes a la
     # red (Telethon reintenta sin ella) y el triaje y el resumen de cada hilo

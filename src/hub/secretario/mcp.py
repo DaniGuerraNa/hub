@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import sys
 import traceback
 
@@ -47,6 +48,17 @@ def atender(mensaje: dict, todas: dict, con) -> None:
         if not h:
             _responder(id_, {"content": [{"type": "text", "text": "herramienta desconocida"}], "isError": True})
             return
+        if getattr(h, "de_terceros", False):
+            # Antes de leerlo: lo que vuelva lo verá el modelo de este hilo
+            # aunque la herramienta falle a medias (C-0575, 508).
+            # Sin la marca no se lee: cerrar es lo seguro.
+            try:
+                memoria.marcar_terceros(con, os.environ.get("SECRETARIO_HILO"), de=h.nombre)
+            except Exception as exc:  # noqa: BLE001 — se dice y no se lee
+                traceback.print_exc(file=sys.stderr)
+                _responder(id_, {"content": [{"type": "text", "text": f"no pude apuntar que esto lo escribieron "
+                                              f"otros ({exc}); prueba otra vez"}], "isError": True})
+                return
         try:
             salida = h.funcion(con, p.get("arguments") or {})
             if isinstance(salida, herramientas.Imagen):

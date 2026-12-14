@@ -31,7 +31,7 @@ import urllib.request
 import wave
 from pathlib import Path
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 HUB = os.environ.get("REUNIONES_HUB", "http://127.0.0.1:8787")
 # Las grabaciones y el log van junto a la carpeta del agente (`<base>\agente`
 # → `<base>\grabaciones`, `<base>\agente.log`): así el agente funciona donde lo
@@ -501,6 +501,105 @@ class Grabacion:
 
 # ─────────────────────────────── el bucle ───────────────────────────────
 
+# Lo que se abre además de pantallas del hub (desde la 0.4.0, decisión 505 del
+# hub): una página http(s) y un archivo o carpeta que el hub ya comprobó que
+# está en un lugar de la PC que se puede leer. 🔴 Se vuelve a comprobar aquí:
+# `os.startfile` sobre un archivo es EJECUTARLO, así que sólo extensiones de
+# ver. Fuera: ejecutables, guiones, accesos directos, instaladores, Office
+# con macros (y el Office viejo, que también las lleva), HTML y lo que no
+# esté en la lista. Lo mismo que `reuniones.EXTENSIONES_DE_VER` del hub.
+EXTENSIONES_DE_VER = frozenset({
+    ".pdf", ".txt", ".md", ".csv", ".log",
+    ".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp",
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".heic",
+    ".mp3", ".wav", ".m4a", ".ogg", ".flac",
+    ".mp4", ".mkv", ".mov", ".avi", ".webm",
+})
+
+
+def _url_valida(url: str) -> bool:
+    """Sólo http o https, con su sitio, sin usuario delante, sin espacios ni
+    caracteres de control: lo demás (`ms-settings:`, `file:`, `search-ms:`…)
+    lo abriría Windows con el programa que tenga asociado."""
+    from urllib.parse import urlsplit
+    import unicodedata
+    # Ni espacios, ni de control, ni invisibles (U+202E, de ancho cero): la
+    # dirección que se aprueba tiene que decir lo que parece.
+    if not url or len(url) > 2000 or any(unicodedata.category(c)[0] in "CZ" for c in url):
+        return False
+    try:
+        u = urlsplit(url)
+    except ValueError:
+        return False
+    # El sitio, en ASCII (un nombre internacional, en punycode): uno con
+    # letras de otro alfabeto puede imitar a otro.
+    return (u.scheme in ("http", "https") and bool(u.hostname) and u.netloc.isascii() and "@" not in u.netloc
+            and "\\" not in url)
+
+
+def abrir_web(url: str) -> bool:
+    """Una página web en el navegador de esta PC."""
+    if not _url_valida(url):
+        log("dirección rechazada:", url[:120])
+        return False
+    import webbrowser
+    webbrowser.open(url)
+    log("abierta la web:", url[:120])
+    return True
+
+
+def _ruta_valida(ruta: str) -> str | None:
+    """La ruta absoluta de un disco (`C:\\…`), ya resuelta, o None. Nada de red
+    (`\\\\servidor`), de dispositivos (`\\\\?\\`), de flujos (`archivo:flujo`)
+    ni de rutas relativas. Resuelta antes de mirar su extensión: un enlace
+    `x.pdf` que apunte a un `.exe` no pasa."""
+    import ntpath
+    if not ruta or len(ruta) > 1000 or any(ord(c) < 32 for c in ruta) or "/" in ruta:
+        return None
+    if not (len(ruta) >= 3 and ruta[0].isalpha() and ruta[1:3] == ":\\") or ":" in ruta[2:]:
+        return None
+    real = os.path.realpath(ruta) if os.name == "nt" else ntpath.normpath(ruta)
+    if not (len(real) >= 3 and real[0].isalpha() and real[1:3] == ":\\") or ":" in real[2:]:
+        return None
+    return real
+
+
+def abrir_archivo(ruta: str) -> bool:
+    """Un archivo de ver con su programa, o una carpeta en el Explorador."""
+    real = _ruta_valida(ruta)
+    if not real:
+        log("ruta rechazada:", ruta[:120])
+        return False
+    if os.path.isdir(real):
+        # Con `startfile`, como un doble clic: a `explorer.exe` las comas del
+        # nombre le parecen separadores de sus opciones.
+        os.startfile(real)
+        log("abierta la carpeta:", real[:120])
+        return True
+    import ntpath
+    if ntpath.splitext(real)[1].lower() not in EXTENSIONES_DE_VER or not os.path.isfile(real):
+        log("archivo rechazado:", real[:120])
+        return False
+    os.startfile(real)
+    log("abierto el archivo:", real[:120])
+    return True
+
+
+def abrir_pedido(p: dict) -> bool:
+    """Lo que pide el hub, por su tipo. Sin tipo, una pantalla del hub (lo de
+    antes de la 0.4.0)."""
+    tipo = str(p.get("tipo") or "hub")
+    destino = str(p.get("ruta") or "")
+    if tipo == "hub":
+        return abrir(destino)
+    if tipo == "web":
+        return abrir_web(destino)
+    if tipo == "archivo":
+        return abrir_archivo(destino)
+    log("tipo de apertura desconocido:", tipo[:40])
+    return False
+
+
 def abrir(ruta: str) -> bool:
     """Una pantalla del hub en el navegador de esta PC (la pide el secretario).
 
@@ -537,7 +636,7 @@ def bucle():
             abiertas = []
             for p in r.get("abrir") or []:
                 try:
-                    if abrir(str(p.get("ruta") or "")):
+                    if abrir_pedido(p if isinstance(p, dict) else {}):
                         abiertas.append(str(p.get("id")))
                 except Exception as e:  # una pantalla que no abre no para el agente
                     log("no se pudo abrir:", repr(e)[:200])

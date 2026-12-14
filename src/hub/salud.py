@@ -231,7 +231,7 @@ def mediciones_lentas(ahora: datetime | None = None) -> dict | None:
 
 
 def _tmux() -> dict:
-    abierto = tmux.servidor_pid() is not None
+    abierto = tmux.servidor() is not None
     if abierto:
         return {"clave": "tmux", "nombre": "tmux", "estado": "ok",
                 "detalle": "Hay un servidor de tmux con ventanas que vigilar."}

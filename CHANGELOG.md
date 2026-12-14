@@ -13,6 +13,133 @@ bash scripts/actualizar.sh
 Al terminar te enseña esta misma lista, sólo con las versiones que acabas de
 cruzar.
 
+## 0.27.0 — 2026-12-14
+
+### Qué tienes que hacer
+
+- **Si usas el agente de Windows de Reuniones**: Reuniones → «Copiar el
+  agente» y reinícialo (pasa a la 0.4.0), para que el secretario pueda
+  abrirte páginas web y archivos en la PC.
+- **Si tu WSL arranca como administrador** (una tarea de Windows con
+  «privilegios más altos» que lo levanta al encender), el secretario no
+  corre nada con administrador: sin el aviso de Windows no lo hace. Te lo
+  dice en el chat y en Máquina → Arreglos rápidos. Arranca WSL sin
+  administrador para usarlo.
+
+### Nuevo
+
+- **El secretario te manda fotos.** «Mándame la foto del cable que tengo en
+  Imágenes»: la busca en tus proyectos o en tu PC y te la enseña en el chat.
+  Y cuando investiga algo en la web, si una página trae una imagen que ayuda
+  (un conector, un aparato), te trae hasta 3, con de qué fuente salen. Todas
+  se copian a la carpeta de intercambio y se borran solas a los diez días;
+  sólo imágenes de verdad (png, jpg, gif, webp), y las de la web las baja tu
+  máquina por https, nunca de tu red de casa ni de la privada.
+- **Investigar a fondo, para elegir qué comprar.** «Busca una pantalla para el
+  carro que le quede, con precio, envío e importación, y dime cuál compro»: te
+  pide permiso al gasto (hasta 2 USD equivalentes y 40 minutos, se cambia en
+  `secretario.yml`), compara varias tiendas y te deja cuál recomienda y por
+  qué, en llano, una tabla con cada opción (qué trae, precio, envío e
+  importación, si te queda, si se puede arreglar y el enlace para comprarla)
+  y la ficha técnica plegada. Cada precio tiene que estar en la página que
+  cita, o la opción no sale. Nunca compra. Si una tienda no deja leer sus
+  páginas, te lo dice y puedes pegarle los enlaces en el chat. Las fotos que
+  le mandes no van a la búsqueda: él cuenta lo que ve en ellas. Mientras
+  corre, Memoria → Investigaciones dice cuántas búsquedas y páginas lleva.
+- **El secretario te arregla la PC.** Con una lista de arreglos conocidos:
+  soltar Ctrl, Alt, Mayús o Win atascadas, apagar las teclas especiales,
+  reiniciar el Explorador, y —con administrador— reiniciar teclados,
+  ratones, el audio, un concentrador USB, el Bluetooth o el servicio de
+  impresión, y vaciar la caché de DNS. Empieza pidiendo tu permiso; en
+  Confianza lo puedes subir a «auto». Para lo que no está en la lista, te
+  propone una orden con administrador: la ves entera en Pendientes con el
+  riesgo que le ve un revisor aparte y cómo deshacerla, y sólo corre si la
+  apruebas tú y aceptas el aviso de Windows en la PC. Antes crea un punto de
+  restauración. Nunca toca la red, el cortafuegos, el antivirus, las
+  cuentas, el arranque, los discos ni WSL, y no lo pide en una conversación
+  donde haya leído mensajes de otros.
+- **Arreglos rápidos en Máquina**: los mismos arreglos, con un botón, sin
+  pasar por el secretario.
+- **El secretario te abre en la PC una página web o un archivo**, no sólo
+  pantallas del hub: «ábreme esta página», «ábreme el PDF de la garantía de
+  Descargas», «ábreme la carpeta de Documentos». Una página la abre sin
+  preguntar si la dirección la escribiste tú o salió de una investigación
+  suya; si no, te pide el sí enseñándotela. Archivos, sólo de ver (pdf,
+  texto, Word/Excel/PowerPoint sin macros, imágenes, audio y vídeo) y de tus
+  lugares de la PC; nunca un programa ni un acceso directo. Necesita el
+  agente de Windows 0.4.0.
+- **El secretario busca y lee tus documentos de la PC**, no sólo los de los
+  proyectos registrados: Documentos, Descargas, Escritorio, Imágenes y
+  OneDrive de tu usuario de Windows, y las carpetas que añadas en
+  `secretario.yml → pc`. Lee también Word, Excel, PowerPoint y PDF (los PDF,
+  con `pdftotext` instalado). Busca unos 10 segundos, sin índice, y te dice si
+  no le dio tiempo a todo. Nunca entra en `AppData`, la papelera, el sistema,
+  las carpetas de configuración ni de llaves, ni en un proyecto `never`.
+- **Archivar un proyecto con un botón.** En la pantalla de cada proyecto,
+  «Archivar» lo quita del panorama y del raíl, después de decirte cuántos
+  slots activos y ventanas abiertas tiene (se quedan como están). Sólo
+  cambia su línea `status:` en `projects.yml`: lo demás del archivo, con sus
+  comentarios, no se toca, y su guardrail sigue valiendo. Al pie de los
+  proyectos del panorama, «Archivados (N)» lleva a cada uno, y desde su
+  pantalla se desarchiva.
+- **Caducados, en Pendientes del secretario.** Lo que se cerró solo por viejo
+  queda plegado al final de tus compromisos, y «Reabrir» lo devuelve.
+
+### Qué cambia en lo que ya usabas
+
+- **Puente KVM con el firmware 0.5.12 del JetKVM: la vista en directo ya no
+  se congela.** Esa versión del aparato manda una imagen completa cada 10
+  segundos (antes, cada medio segundo) y sólo antes si se la piden. El puente
+  no la pedía, y su vista en directo se quedaba parada varios segundos
+  aunque el ratón sí llegaba al Mac. Ahora la pide cuando la necesita, como
+  la página del propio JetKVM. Con firmwares anteriores no cambia nada. Si
+  aún la ves pararse, abre el puente con `?medir=1` y manda una captura.
+- **Puente KVM con la 0.5.12: «Despertar el Mac» vuelve a mirar el USB.** Esa
+  versión quitó la consulta que usaba el puente, que respondía «ya despierto»
+  sin mandar nada; ahora usa el estado que el aparato avisa solo.
+
+- **Tras reiniciar WSL, cada ventana vuelve a su proyecto.** Si el tmux
+  nuevo salía con el mismo número de proceso que uno de antes, el hub no veía
+  el reinicio: podía poner ventanas en el proyecto equivocado, y la × de una
+  página abierta desde antes podía cerrar otra ventana. Ahora lo distingue
+  también por cuándo arrancó: verás la pantalla de recuperación como en
+  cualquier reinicio, y las ventanas vuelven a su sitio por su posición. Al
+  actualizar no tienes que hacer nada: lo que ya tenías atado se queda como
+  estaba.
+- **El secretario ya no lee un proyecto con guardrail `never`.** Lo leía:
+  sus herramientas de archivos no miraban el guardrail. Si le pedías algo de
+  uno así, ahora te dice que no se lee; cambia el guardrail si quieres que lo
+  haga.
+- **Los pendientes del secretario caducan solos.** Lo que tenía fecha, una
+  semana después de pasar su plazo o su aviso (o de la última vez que lo
+  moviste o editaste); lo que no tenía fecha, al mes sin tocarlo. Nunca uno
+  cuyo aviso no ha salido aún. No se borra ni te avisa: pasa a «Caducados».
+- **Lo que el secretario saca solo de tus chats y reuniones entra
+  «sugerido».** Sale en la misma lista, marcado y con «Quedármelo», y sus
+  recordatorios te llegan igual; si no te lo quedas, a los 3 días se va solo.
+  Lo que apuntas tú o le pides entra como siempre. Las tareas de una reunión
+  marcadas «hoy» o «mañana» toman la fecha de la reunión.
+
+- **Trabajo ofrece cerrar lo que lleva dos semanas sin uso, también un
+  Claude.** El plegable de abajo de la lista ya no son «las shells sin usar
+  desde el arranque», sino «N ventanas sin usar en 14 días»: shells sin
+  actividad en ese tiempo y conversaciones de Claude sin un mensaje. Un
+  Claude que está trabajando, preguntando, con un permiso abierto o con
+  algo en marcha en segundo plano no sale nunca, ni Codex. Tras reiniciar, las shells no salen hasta que pasen las
+  dos semanas. Cerrar un Claude termina el proceso: la conversación queda y
+  se puede reanudar, pero lo escrito sin enviar se pierde. Ninguna va
+  marcada y te pide confirmación, como antes.
+- **El secretario contesta primero lo que preguntaste.** A una pregunta
+  puntual («¿se puede conectar esto con esto?») te dice sí o no y, como
+  mucho, una línea más; si le pides que te explique algo, te lo explica
+  entero. Ya no cita de dónde sale todo lo que dice: sólo lo que sale de un
+  mensaje, una reunión o una nota tuyos. Si no tiene nada tuyo anotado sobre
+  algo general, te da la respuesta general en vez de devolverte la pregunta.
+- **La tarjeta «Fuentes» de una investigación llega plegada.** Sólo se ve su
+  título; al pulsarlo se abre, con lo que dice cada fuente recortado si es
+  largo (entero, en su nota). En una investigación sobre algo puntual vienen
+  menos puntos: uno o dos en vez de tres como mínimo.
+
 ## 0.26.0 — 2026-12-10
 
 ### Qué tienes que hacer

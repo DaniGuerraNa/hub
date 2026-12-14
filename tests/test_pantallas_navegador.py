@@ -68,10 +68,14 @@ def _requisitos():
         pytest.skip(falta)
 
 
-def _sembrar(tmp_path, monkeypatch) -> None:
+def _sembrar(tmp_path, monkeypatch, request) -> None:
     """Un poco de cada cosa que tiene pantalla de detalle, por su puerta, y un
     tmux propio con una sesión viva para que `/trabajo` pinte su terminal y no
-    sólo el «no hay nada abierto»."""
+    sólo el «no hay nada abierto».
+
+    El apagado de ese tmux se registra en `request` en cuanto nace, no en quien
+    llama: si algo falla entre medias (el hub que no arranca), se apaga igual
+    (C-0564)."""
     asiento = tmp_path / "proyectos" / "demo"
     asiento.mkdir(parents=True)
     (asiento / "ESTADO.md").write_text("# Estado\n\nTodo en marcha.\n", encoding="utf-8")
@@ -94,13 +98,13 @@ def _sembrar(tmp_path, monkeypatch) -> None:
         # para esto.
         titulo = "srv/datos/usuarios/alguien/Escritorio/proyectos/una-carpeta-de-nombre-largo"
         monkeypatch.setattr(tmux, "rama_git", lambda cwd: None)
-        monkeypatch.setattr(tmux, "servidor_pid", lambda: 4242)
+        monkeypatch.setattr(tmux, "servidor", lambda: 4242)
         monkeypatch.setattr(tmux, "listar_paneles", lambda: [{
             "session": "demo", "window_idx": 0, "pane_idx": 0, "pane_id": "%1",
             "cwd": str(asiento), "titulo": titulo, "comando": "bash", "activo": True}])
         atribuidor = Atribuidor(registry.cargar())
         snapshotter.capturar(con, atribuidor)
-        monkeypatch.setattr(tmux, "servidor_pid", lambda: None)
+        monkeypatch.setattr(tmux, "servidor", lambda: None)
         monkeypatch.setattr(tmux, "listar_paneles", lambda: [])
         snapshotter.capturar(con, atribuidor)
         con.commit()
@@ -162,6 +166,9 @@ def _sembrar(tmp_path, monkeypatch) -> None:
     zocalo = f"hub-pantallas-{os.getpid()}"
     monkeypatch.setenv("HUB_TMUX_SOCKET", zocalo)
     monkeypatch.delenv("TMUX", raising=False)
+    # Con su socket: `kill-server` solo lo dejaba, uno por pasada (C-0325). Antes
+    # de crearlo: un `new-session` que se corta a medias también deja socket.
+    request.addfinalizer(lambda: arnes_tmux.apagar(zocalo))
     if shutil.which("tmux"):
         subprocess.run([*tmux.orden_base(), "new-session", "-d", "-s", "demo", "-c", str(asiento)],
                        check=False, timeout=10)
@@ -174,9 +181,9 @@ def _puerto_libre() -> int:
 
 
 @pytest.fixture
-def hub_sembrado(tmp_path, monkeypatch):
+def hub_sembrado(tmp_path, monkeypatch, request):
     _requisitos()
-    _sembrar(tmp_path, monkeypatch)
+    _sembrar(tmp_path, monkeypatch, request)
     puerto = _puerto_libre()
     # El entorno de `conftest.py` tal cual —HUB_HOME, registro, componentes,
     # `HUB_BUSCAR_VERSIONES=0`— más el tmux propio de `_sembrar`: el servidor
@@ -206,8 +213,6 @@ def hub_sembrado(tmp_path, monkeypatch):
             proceso.wait(timeout=10)
         except subprocess.TimeoutExpired:
             proceso.kill()
-        # Con su socket: `kill-server` solo lo dejaba, uno por pasada (C-0325).
-        arnes_tmux.apagar(os.environ["HUB_TMUX_SOCKET"])
 
 
 def test_ninguna_pantalla_falla_en_el_navegador_ni_se_queda_sin_visitar(hub_sembrado):

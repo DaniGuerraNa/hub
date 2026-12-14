@@ -331,7 +331,7 @@
   .fila-oculta > .mono { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis;
                          white-space:nowrap; color:var(--texto-3); }
   .fila-oculta button { font-size:var(--letra-1); padding:2px 6px; }
-  /* Las shells sin usar (C-0352): plegadas como lo oculto, con su casilla. */
+  /* Lo que lleva dos semanas sin uso (C-0352, C-0565): plegado como lo oculto, con su casilla. */
   details.quietas { padding:2px 10px; }
   details.quietas > summary { font-size:12px; color:var(--texto-3); cursor:pointer; list-style:none; }
   details.quietas > summary::before { content:"+ "; }
@@ -930,26 +930,28 @@ if (document.documentElement.dataset.barra === 'plegada') document.getElementByI
       {% endif %}
     </div>
 
-    {# Las shells que nadie ha usado desde que arrancó tmux (C-0352): tras
-       una restauración vuelven como `bash` las ventanas de todo lo que había
-       y el ruido tapa lo vivo. Se OFRECEN: ninguna va marcada, cada una se
-       marca a mano y se confirma (regla dura 3), y el servidor revisa al
-       cerrar que sigan quietas. Plegado: es limpieza, no trabajo. #}
+    {# Lo que lleva dos semanas sin uso (C-0565, antes sólo las shells desde
+       el arranque, C-0352): shells sin actividad y Claude sin un mensaje, y
+       el ruido tapa lo vivo. Se OFRECEN: ninguna va marcada, cada una se
+       marca a mano y se confirma (regla dura 3), y el servidor vuelve a
+       mirar al cerrar. Plegado: es limpieza, no trabajo. Sin cifra en el
+       raíl ni aviso. #}
     {% if quietas and quietas.ventanas %}
+    {% set n_quietas = quietas.ventanas | length %}
     <div class="grupo">
       <details class="quietas">
-        <summary>{{ quietas.ventanas | length }} shell{{ 's' if quietas.ventanas | length != 1 }} sin usar desde el arranque</summary>
+        <summary>{{ n_quietas }} ventana{{ 's' if n_quietas != 1 }} sin usar en {{ quietas.dias }} días</summary>
         <form method="post" action="/trabajo/cerrar-quietas" data-una-vez="Cerrando…"
-              data-confirmar-titulo="Cerrar las shells marcadas"
+              data-confirmar-titulo="Cerrar las ventanas marcadas"
               data-confirmar-ok="Cerrarlas"
-              data-confirmar="Se cierran las ventanas que hayas marcado: shells sin actividad desde que arrancó tmux ({{ quietas.arranque }}). Si alguna es la última de su sesión, la sesión se cierra con ella. Los slots y sus notas no se tocan, y la que hayas usado desde que abriste la página se deja.">
+              data-confirmar="Se cierran las ventanas que hayas marcado, sin uso en {{ quietas.dias }} días. Cerrar un Claude termina el proceso: la conversación queda y se puede reanudar, pero lo que tuviera escrito sin enviar se pierde. Si alguna es la última de su sesión, la sesión se cierra con ella. Los slots y sus notas no se tocan, y la que hayas usado desde que abriste la página se deja.">
           <input type="hidden" name="servidor" value="{{ servidor or '' }}">
-          <div class="vacio">Sin actividad desde que arrancó tmux ({{ quietas.arranque }}). Marca las que quieras cerrar.</div>
+          <div class="vacio">Shells sin actividad y Claude sin un mensaje en {{ quietas.dias }} días. Marca las que quieras cerrar.</div>
           {% for v in quietas.ventanas %}
           <label class="fila-quieta" title="{{ v.session }}:{{ v.ventana }}{% if v.ruta_corta %} · {{ v.ruta_corta }}{% endif %}">
             <input type="checkbox" name="pane_id" value="{{ v.pane_id }}">
             <span class="txt">{{ v.etiqueta }}
-              <span class="sub mono">{{ v.session }}:{{ v.ventana }}{% if v.slot_nombre %} · {{ v.slot_nombre }}{% endif %}</span></span>
+              <span class="sub mono">{{ 'Claude' if v.tipo == 'claude' else 'shell' }} · desde {{ v.desde }} · {{ v.session }}:{{ v.ventana }}{% if v.slot_nombre %} · {{ v.slot_nombre }}{% endif %}</span></span>
           </label>
           {% endfor %}
           <button class="peligro" type="submit">Cerrar las marcadas</button>
@@ -2677,7 +2679,7 @@ if (document.documentElement.dataset.barra === 'plegada') document.getElementByI
    * servidor de tmux: tras un reinicio los `%N` son otros. Nunca añade. */
   function soltarMuertas(paneles, ventanas, servidor) {
     if (!Array.isArray(paneles) || !Array.isArray(ventanas) || servidor == null
-        || SERVIDOR == null || Number(servidor) !== Number(SERVIDOR)) return;
+        || SERVIDOR == null || String(servidor) !== String(SERVIDOR)) return;
     const vivos = new Set(paneles);
     const ocupados = new Set(ventanas);
     filasConPaneles().forEach(([fila, panes]) => {

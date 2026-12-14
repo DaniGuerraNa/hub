@@ -1,9 +1,8 @@
-import contextlib
 import socket
-import subprocess
-import uuid
 
 import pytest
+
+from . import tmux_pruebas
 
 
 def puerto_libre() -> int:
@@ -12,8 +11,37 @@ def puerto_libre() -> int:
         return s.getsockname()[1]
 
 
+@pytest.fixture(autouse=True, scope="session")
+def _barrer_tmux_de_pasadas_muertas():
+    """Antes de nada, los tmux de pruebas de pasadas que murieron sin apagarlos
+    (un `kill -9` no corre ningún finalizador). Los de una pasada viva, no."""
+    tmux_pruebas.barrer_huerfanos()
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_sessionfinish(session, exitstatus):
+    """La pasada falla si deja un tmux suyo encendido o su socket.
+
+    Corre después de los finalizadores: lo que siga aquí con el pid de esta
+    pasada lo creó una prueba que no lo apagó. Se dice cuál, se apaga para que
+    no se acumule, y la pasada sale en rojo aunque todo lo demás pasara."""
+    restos = tmux_pruebas.de_esta_pasada()
+    if not restos:
+        return
+    for zocalo in restos:
+        tmux_pruebas.apagar(zocalo)
+    texto = ("tmux de pruebas sin apagar al acabar: " + ", ".join(restos)
+             + ". Usa `tmux_pruebas.propio(request)`, que registra su apagado al crearlo.")
+    informe = session.config.pluginmanager.get_plugin("terminalreporter")
+    if informe:
+        informe.write_line(texto, red=True)
+    else:
+        print(texto)
+    session.exitstatus = 1
+
+
 @pytest.fixture(autouse=True)
-def hogar_aparte(tmp_path, monkeypatch):
+def hogar_aparte(tmp_path, monkeypatch, request):
     """Cada prueba con su propia carpeta de datos y su archivo de contraseña: nunca los de verdad.
 
     Y sin los ajustes de usuario de Claude Code de quien las corre
@@ -30,10 +58,13 @@ def hogar_aparte(tmp_path, monkeypatch):
     servidor de siempre era la de verdad del puente de quien corre las pruebas
     (o, si no había, abría un `claude` real). Las que necesitan otra cosa (un
     `claude` de mentira) ponen el suyo encima.
+
+    Con el pid de la pasada en el nombre y su apagado —servidor y socket—
+    registrado al crearlo (`tmux_pruebas`).
     """
     from puente_kvm import config
 
-    tmux = f"puente-pruebas-{uuid.uuid4().hex[:8]}"
+    tmux = tmux_pruebas.propio(request)
     monkeypatch.delenv("INVOCATION_ID", raising=False)
     monkeypatch.delenv("PUENTE_SERVICIO", raising=False)
     monkeypatch.setenv("PUENTE_HOME", str(tmp_path / "puente"))
@@ -44,6 +75,4 @@ def hogar_aparte(tmp_path, monkeypatch):
     monkeypatch.setenv("PUENTE_TERMINAL_ORDEN", "exec bash --norc --noprofile")
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-de-la-persona"))
     monkeypatch.setattr(config, "PUERTO", puerto_libre())
-    yield tmp_path / "puente"
-    with contextlib.suppress(OSError, subprocess.SubprocessError):
-        subprocess.run(["tmux", "-L", tmux, "kill-server"], capture_output=True, timeout=10)
+    return tmp_path / "puente"

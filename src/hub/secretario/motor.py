@@ -1048,7 +1048,13 @@ class Suscripcion(Motor):
         if imagenes:
             return self._con_imagenes(prompt, imagenes, entorno, kw, parar, tope_s)
         linea, sesion = self._linea(entorno, **kw)
-        if (al_evento is not None or al_trozo is not None) and not esquema:
+        if esquema:
+            # Con esquema lo que escribe no es un texto que enseñar. Lo que va
+            # haciendo sí se cuenta (el avance de una investigación, C-0577):
+            # medido el 11-dic con Claude Code 2.1.322, la línea `result` de
+            # `stream-json` trae `structured_output` igual que la de `json`.
+            al_trozo = None
+        if al_evento is not None or al_trozo is not None:
             return self._suelta(linea, prompt, entorno, sesion, kw["modelo"], al_evento, parar, al_trozo, tope_s)
         linea += ["--output-format", "json"]
         t0 = time.monotonic()

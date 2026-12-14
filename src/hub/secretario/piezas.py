@@ -118,6 +118,10 @@ ROTULOS_PARAMETROS = {
     "activo": "activo", "contenedor": "contenedor", "razon": "por qué", "tarea": "tarea",
     # Los de los comandos preparados (C-0507).
     "preparado": "comando preparado", "valores": "valores", "hueco": "hueco", "fijos": "otros huecos",
+    # Los de investigar a fondo (C-0577).
+    "pregunta": "pregunta", "contexto": "lo que se le cuenta", "modelo": "modelo",
+    # Los de los arreglos de la PC (C-0575) y lo que se abre en ella (C-0572).
+    "arreglo": "arreglo", "aparato": "aparato", "url": "dirección", "lugar": "lugar",
 }
 
 
@@ -189,6 +193,26 @@ class Accion:
     #: Dónde se configura, dicho para el dueño: lo lee en Confianza mientras
     #: `disponible` diga que no.
     como_configurar: str = ""
+    #: Nunca se puede poner en `auto`, ni en `permisos.yml` (C-0575): lo
+    #: impide `poner_nivel`, además del techo de su riesgo. Para lo que corre
+    #: con administrador lo que redacta el modelo (508).
+    nunca_auto: bool = False
+    #: No se pide en un hilo cuyo modelo leyó texto de terceros
+    #: (`memoria.leyo_terceros`, C-0575): lo comprueba `herramientas.usar_accion`
+    #: antes de crear la solicitud, y la acción otra vez al ejecutarla.
+    no_tras_terceros: bool = False
+
+    def subir_a_ask(self, con: sqlite3.Connection, params: dict, hilo: int | None = None) -> str | None:
+        """Si esta vez, aunque esté en `auto`, tiene que pedir su sí: el
+        porqué, dicho para él, o None (C-0572). Lo mira `herramientas.usar_accion`
+        en el instante de usarla; generaliza lo de `saca_datos` (382). Sólo
+        lee, y barato."""
+        return None
+
+    def huella(self, params: dict) -> str | None:
+        """Lo que liga su sí a lo que vio (C-0575, 508): si la acción la da,
+        aprobar exige la misma (`web._decidir_solicitud`). None: no la usa."""
+        return None
 
     def datos_propios(self, params) -> list[str]:
         """Los valores de `campos_propios` que trae `params`, para `misdatos.tapar(…, ademas=…)`."""
@@ -477,8 +501,11 @@ def nivel(accion: Accion) -> str:
 def poner_nivel(accion_id: str, nuevo: str) -> None:
     if nuevo not in NIVELES:
         raise ValueError("nivel no válido")
-    if accion_id not in acciones():
+    a = acciones().get(accion_id)
+    if a is None:
         raise ValueError("esa acción no existe")
+    if nuevo == "auto" and a.nunca_auto:
+        raise ValueError(f"«{a.nombre or a.id}» no puede estar en auto: cada vez se decide viendo lo que va a correr")
     datos = niveles()
     datos[accion_id] = nuevo
     _permisos_yml(crear=True).write_text(yaml.safe_dump(datos, sort_keys=True), encoding="utf-8")

@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import asyncio
 import queue
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -37,8 +38,14 @@ from . import mediciones
 AIORTC_FIJADA = "1.16."
 # Cuántas tramas espera cada suscriptor como mucho: a 30 por segundo, medio
 # segundo. Más atrás que eso, lo que se pintara ya sería viejo: se descarta
-# lo que tiene y espera a la siguiente clave (el aparato manda una cada ~0,5 s).
+# lo que tiene, pide una clave al aparato y espera a la siguiente.
 TOPE = 15
+# Cada cuánto se vuelve a pedir una clave mientras alguien la espera y llegan
+# tramas sin ella (C-0582 del hub). Hasta el firmware 0.5.11 el aparato mandaba
+# una cada ~0,5 s sin pedirla; la 0.5.12, una cada 10 s, y otra en cuanto se
+# pide. Una petición perdida (la PLI va por UDP) congelaría la vista hasta la
+# siguiente de las suyas: ésta es la red.
+RED_S = 1.0
 
 SPS, PPS, IDR = 7, 8, 5
 INICIO = b"\x00\x00\x00\x01"
@@ -77,15 +84,28 @@ class Suscripcion:
     """Lo que recibe quien pinta el vídeo: tramas en orden, empezando por una clave.
 
     Nunca hace esperar al que las reparte: si quien las pinta no da abasto y se
-    llena su cola, se tira lo que tenía y espera a la siguiente clave. Una
-    trama suelta perdida dejaría la imagen rota hasta entonces, igual."""
+    llena su cola, se tira lo que tenía, se pide una clave al aparato y espera a
+    ella. Una trama suelta perdida dejaría la imagen rota hasta entonces, igual."""
 
     def __init__(self, derivacion: Derivacion, tope: int = TOPE):
         self._derivacion = derivacion
         self._cola: asyncio.Queue[Trama | None] = asyncio.Queue(tope)
         self.esperando_clave = True
+        # Quien pinta tiró tramas por su cuenta (su decodificador se atrasó, o lo
+        # reconfiguró) y espera una clave que aquí no se sabe que le hace falta.
+        self.clave_para_la_web = False
         self.descartes = 0
         self.motivo = ""
+
+    @property
+    def espera_clave(self) -> bool:
+        return self.esperando_clave or self.clave_para_la_web
+
+    def pedir_clave(self) -> None:
+        """Lo pide quien pinta (`/ws/pantalla`): hasta que le llegue una clave, se
+        vuelve a pedir (`RED_S`). El tope de frecuencia lo pone el aparato."""
+        self.clave_para_la_web = True
+        self._derivacion._pedir()
 
     def _dar(self, trama: Trama, parametros: bytes) -> None:
         """`parametros`: el SPS y el PPS guardados, si esta clave no los trae."""
@@ -97,11 +117,14 @@ class Suscripcion:
             mediciones.SUMAS.sumar("descartes")
             self.esperando_clave = True
             if not trama.clave:
+                self._derivacion._pedir()
                 return
         if self.esperando_clave and parametros:  # que se pueda decodificar desde aquí sin lo de antes
             trama = Trama(parametros + trama.datos, trama.marca, True, trama.sps)
         self._cola.put_nowait(trama)
         self.esperando_clave = False
+        if trama.clave:
+            self.clave_para_la_web = False
 
     def _vaciar(self) -> None:
         while not self._cola.empty():
@@ -125,12 +148,31 @@ class Derivacion:
 
     Recuerda el último SPS y PPS: el aparato los manda con cada clave, pero si
     algún día sólo los mandara al empezar, quien llega tarde no podría
-    decodificar nada (decisión 449)."""
+    decodificar nada (decisión 449).
 
-    def __init__(self) -> None:
+    `pedir_clave` le pide al aparato un fotograma clave (`JetKVM.pedir_clave`):
+    al empezar a mirar, al llenarse una cola y cuando lo pide quien pinta. Sin
+    él, cada una de esas esperas dura lo que tarde la siguiente clave del
+    aparato, hasta 10 s con el firmware 0.5.12 (C-0582 del hub)."""
+
+    def __init__(self, pedir_clave: Callable[[], object] | None = None,
+                 reloj: Callable[[], float] = time.monotonic) -> None:
         self._suscripciones: set[Suscripcion] = set()
         self._sps = self._pps = b""
         self.apagada = ""  # por qué no hay vídeo directo; vacío si lo hay
+        self._pedir_clave = pedir_clave
+        self._reloj = reloj
+        self._pedida = float("-inf")
+
+    def _pedir(self) -> None:
+        """🔴 Se llama desde `alimentar`, dentro de aiortc: nunca lanza."""
+        if self._pedir_clave is None:
+            return
+        self._pedida = self._reloj()
+        try:
+            self._pedir_clave()
+        except Exception:  # quien la pide ya lo dice; aquí sólo no se puede romper el reparto
+            pass
 
     @property
     def parametros(self) -> bytes:
@@ -148,9 +190,17 @@ class Derivacion:
                 self._sps = nal
             elif tipo == PPS:
                 self._pps = nal
-        if not self._sps or not self._suscripciones:
+        if not self._suscripciones:
             return
         clave = IDR in tipos
+        # La red: si llegan tramas sin clave y alguien la espera, la petición se
+        # perdió o el aparato no la atendió. Por tramas que llegan, no por reloj:
+        # sin vídeo (el Mac dormido) no hay a quién pedírsela.
+        if (not clave and self._reloj() - self._pedida >= RED_S
+                and any(s.espera_clave for s in self._suscripciones)):
+            self._pedir()
+        if not self._sps:
+            return
         trama = Trama(datos, marca, clave, self._sps)
         parametros = self.parametros if clave and not {SPS, PPS} <= tipos else b""
         for s in list(self._suscripciones):
@@ -169,6 +219,7 @@ class Derivacion:
             return None
         s = Suscripcion(self, tope)
         self._suscripciones.add(s)
+        self._pedir()  # sin esto, quien empieza a mirar espera la siguiente clave del aparato
         return s
 
     def quitar(self, s: Suscripcion) -> None:

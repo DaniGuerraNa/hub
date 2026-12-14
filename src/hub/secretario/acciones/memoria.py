@@ -104,12 +104,18 @@ class Reprogramar(Accion):
         "required": ["id"]}
     riesgo = "reversible"
     nivel_inicial = "auto"
+    # Moverlo él es quedárselo (C-0566, 503); moverlo un disparador por un
+    # mensaje de un grupo, no: lo dice quien sirve la acción, no el modelo.
+    quiere_saber_si_esta_el_dueno = True
 
-    def ejecutar(self, con, params):
+    def ejecutar(self, con, params, *, con_el_dueno: bool = False):
         if not (params.get("vence") or params.get("recordar_en")):
             raise ValueError("falta la fecha nueva")
-        memoria.reprogramar(con, int(params["id"]), vence=a_utc(params.get("vence")),
-                            recordar_en=a_utc(params.get("recordar_en")), con_hora=tiene_hora(params.get("vence")))
+        with memoria.transaccion(con):
+            memoria.reprogramar(con, int(params["id"]), vence=a_utc(params.get("vence")),
+                                recordar_en=a_utc(params.get("recordar_en")), con_hora=tiene_hora(params.get("vence")))
+            if con_el_dueno:
+                memoria.validar_compromiso(con, int(params["id"]))
         f = con.execute("SELECT recordar_en FROM compromiso WHERE id = ?", (int(params["id"]),)).fetchone()
         if not f:
             raise ValueError("ese compromiso no existe")
@@ -246,7 +252,10 @@ class EditarCompromiso(Accion):
         que = str(params.get("que") or "").strip()
         # La misma puerta que «Editar» en Pendientes, con sus fechas tal cual:
         # así el aviso no vuelve a quedar pendiente ni cambia de hora.
-        memoria.editar_compromiso(con, cid, que=que, vence=fila["vence"], recordar_en=fila["recordar_en"])
+        # Sólo con el dueño (`solo_con_el_dueno`): corregirlo es un gesto suyo, y
+        # uno sugerido queda validado (C-0566).
+        memoria.editar_compromiso(con, cid, que=que, vence=fila["vence"], recordar_en=fila["recordar_en"],
+                                  validar=True)
         ahora = con.execute("SELECT que FROM compromiso WHERE id = ?", (cid,)).fetchone()
         if ahora is None or ahora["que"] != que:
             raise RuntimeError("el compromiso no quedó corregido")

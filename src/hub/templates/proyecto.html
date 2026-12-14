@@ -46,6 +46,8 @@
   .estado-campo p { margin:0; white-space:pre-wrap; }
   .estado-campo:has(> .estado-entero[open]) > .estado-corto { display:none; }
   .estado-entero > summary { margin-top:4px; }
+  /* Archivar va al pie de la ficha, discreto: no es lo que se hace cada día. */
+  .ficha .archivar { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; margin-top:14px; }
 
 </style>
 
@@ -68,6 +70,20 @@
       <span class="mono dato" data-que="{{ r.tipo }}">{{ r.ruta }}</span>
     {% endfor %}
   </div>
+  {# Archivar sólo cambia su `status:` en projects.yml (C-0567): esconde el
+     proyecto del panorama y del raíl y no toca nada más (regla dura 3). #}
+  {% if p.status == 'archivado' %}
+    <form class="archivar" method="post" action="/proyecto/{{ p.id | urlencode }}/estado">
+      <span class="tenue">Archivado: no sale en el panorama ni en el raíl. Su guardrail sigue valiendo.</span>
+      <button class="sutil" name="accion" value="desarchivar">Desarchivar</button>
+    </form>
+  {% else %}
+    <form class="archivar" method="post" action="/proyecto/{{ p.id | urlencode }}/estado"
+          data-confirmar-titulo="Archivar «{{ p.nombre }}»" data-confirmar-ok="Archivar"
+          data-confirmar="Deja de salir en el panorama y en el raíl; se desarchiva desde esta misma pantalla. Tiene {{ slots_activos }} slot{{ 's' if slots_activos != 1 }} activo{{ 's' if slots_activos != 1 }} y {{ ventanas_abiertas }} ventana{{ 's' if ventanas_abiertas != 1 }} abierta{{ 's' if ventanas_abiertas != 1 }}; se quedan como están. Su guardrail ({{ p.guardrail }}) sigue valiendo.">
+      <button class="sutil" name="accion" value="archivar">Archivar</button>
+    </form>
+  {% endif %}
 </div>
 
 {% set en_riesgo = repos | selectattr('sin_push') | list | length %}

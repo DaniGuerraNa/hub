@@ -290,6 +290,44 @@ def test_el_sistema_explica_la_marca_de_dictado():
     assert "«(dictado)»" in texto and "mal oídas" in texto
 
 
+# ── claro y conciso: lo que preguntó, primero (C-0568) ───────────────────────
+
+def test_el_sistema_ya_no_exige_citar_la_fuente_de_todo_lo_que_afirma():
+    """Citaba hasta lo que es conocimiento general, y en el teléfono la cita
+    era más larga que la respuesta. Sólo lo que sale de algo concreto suyo."""
+    texto = conversacion.SISTEMA
+    assert "Di siempre de dónde sale" not in texto
+    assert "sale de un mensaje, una persona, una reunión o una nota concretos" in texto
+    assert "conocimiento general" in texto and "no lleva cita" in texto
+    # Lo que no cambia: sin encontrarlo no se inventa (regla 13).
+    assert "nunca lo inventes" in texto
+
+
+def test_el_sistema_pide_contestar_primero_lo_preguntado_y_explicar_entero_si_se_lo_piden():
+    """«¿Se puede conectar esto con esto?» y en vez de decir si se puede,
+    justificaba lo que nadie preguntó. Claro y conciso, no necesariamente
+    corto: lo puntual, directo; lo que pide que le explique, entero."""
+    texto = conversacion.SISTEMA
+    assert "Contesta primero exactamente lo que te preguntó, en la primera frase" in texto
+    assert "explícalo entero y claro" in texto
+    assert "No justifiques ni enumeres lo que no te pidió" in texto
+    assert "breve y directo" not in texto
+    # Va antes que todo lo demás: al final de la lista pesaba poco (medido, C-0568).
+    assert texto.index("Cómo contestas:") < texto.index("Cómo decides:") < texto.index("Cómo trabajas:")
+    # Con nada suyo anotado sobre algo general, la respuesta general primero: a
+    # «¿qué cable va de la PC a la tele?» abría con «Déjame buscar…» (medido).
+    assert "no abras con lo que buscaste ni con lo que no encontraste" in texto
+    # Lo que la línea vieja decía además se conserva, y la regla de la voz sigue.
+    assert "te escucha en voz alta" in texto and "si hay más de tres cosas comparables, usa `tarjeta`" in texto
+    assert "como mucho tres frases" in texto
+
+
+def test_el_prompt_de_un_disparador_solo_pide_la_fuente_de_lo_que_sale_de_alguien():
+    texto = conversacion.SISTEMA_PIDE
+    assert "si sale de un mensaje o una persona concretos, di de dónde" in texto
+    assert "y di de dónde sale (quién y cuándo)" not in texto
+
+
 # ── si no puede contestar, en llano y con qué hacer (C-0301) ─────────────────
 
 #: Como llega de la clasificación del motor (C-0307): con su causa.

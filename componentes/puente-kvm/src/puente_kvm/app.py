@@ -143,6 +143,9 @@ def crear_dispositivo(ajustes: dict) -> Dispositivo:
 # El directo: 2 imágenes por segundo mirando, ~12 mientras la persona usa el Mac.
 INTERVALO_DIRECTO = 0.5
 INTERVALO_MANDO = 0.08
+# Lo que la página puede pedir por /ws/pantalla, y nada más: un fotograma
+# clave cuando tiró tramas o reconfiguró su decodificador (C-0582 del hub).
+PEDIDOS_PANTALLA = frozenset({"clave"})
 # Lo que se puede pedir de ancho a una imagen para mirar. Por arriba lo acota
 # el propio aparato (no da más que su resolución); por abajo, que un 0 o un
 # negativo no lleguen a reducir la imagen a nada.
@@ -2370,6 +2373,10 @@ def crear_app(dispositivo: Dispositivo | None = None, hosts: set[str] | None = N
         en Annex B. `{"no": "…"}` si no hay vídeo directo: la página vuelve a las
         imágenes, y con `"otra_vez": true` (cambió el aparato) lo vuelve a pedir
         después. Mirar no es usar el Mac: no cuenta en `comprobar.ocupado`.
+
+        Lo único que acepta de la página es el texto `clave` (`PEDIDOS_PANTALLA`):
+        tiró tramas o reconfiguró su decodificador y espera un fotograma clave, que
+        se le pide al aparato (C-0582 del hub). Cualquier otra cosa se ignora.
         """
         if not ws_de_esta_web(ws):
             await ws.close(code=4403)
@@ -2385,10 +2392,11 @@ def crear_app(dispositivo: Dispositivo | None = None, hosts: set[str] | None = N
             return
 
         async def oir() -> None:
-            # Lo único que llega es el cierre: así se sabe en el acto, también al
-            # parar el puente, y nadie se queda esperando a la siguiente trama.
-            while (await ws.receive())["type"] != "websocket.disconnect":
-                pass
+            # Se oye siempre, para saber del cierre en el acto (también al parar
+            # el puente) y que nadie se quede esperando a la siguiente trama.
+            while (m := await ws.receive())["type"] != "websocket.disconnect":
+                if m.get("text") in PEDIDOS_PANTALLA:
+                    suscripcion.pedir_clave()  # con su tope: una página no satura al aparato
 
         oido = asyncio.create_task(oir())
         enviado = None

@@ -268,6 +268,47 @@ def guardar(nombre: str, datos: bytes, dentro: str = "", de_paso: bool = False) 
     return destino
 
 
+#: Cómo empieza de verdad cada imagen raster que se enseña en línea
+#: (`ideas.TIPOS_IMAGEN`), con la extensión que le toca. WEBP es «RIFF» +
+#: tamaño + «WEBP»: se mira aparte.
+_FIRMAS = ((b"\x89PNG\r\n\x1a\n", ".png"), (b"\xff\xd8\xff", ".jpg"), (b"GIF87a", ".gif"), (b"GIF89a", ".gif"))
+
+
+def raster(cabeza: bytes) -> str | None:
+    """La extensión que le toca a una imagen por sus primeros bytes (PNG,
+    JPEG, GIF o WEBP), o None si no es ninguna (decisión 504).
+
+    🔴 Lo que se trae de fuera al intercambio para enseñarlo se mira por
+    dentro, no por su nombre: un SVG llamado `.png` o un HTML con forma de
+    `.jpg` servidos en el mismo origen que la terminal serían un XSS con una
+    shell detrás. `/intercambio/ver` decide el tipo por la extensión, así que
+    la extensión con que se guarda sale de aquí y no del nombre de origen."""
+    cabeza = bytes(cabeza[:16])
+    for firma, ext in _FIRMAS:
+        if cabeza.startswith(firma):
+            return ext
+    if len(cabeza) >= 12 and cabeza[:4] == b"RIFF" and cabeza[8:12] == b"WEBP":
+        return ".webp"
+    return None
+
+
+def renovar_de_paso(nombres, ahora: float | None = None) -> int:
+    """Vuelve a contar los diez días de lo de paso que ya lo era, desde
+    `ahora` (decisión 510): lo que el dueño adjuntó para un encargo largo no
+    caduca a mitad. Lo que no estaba en el registro no se toca —esto no hace
+    de paso lo que se guardó a propósito—. Devuelve cuántos renovó."""
+    registro = _leer_de_paso()
+    ahora = time.time() if ahora is None else ahora
+    n = 0
+    for nombre in nombres or ():
+        if isinstance(nombre, str) and nombre in registro and registro[nombre] < ahora:
+            registro[nombre] = ahora
+            n += 1
+    if n:
+        _escribir_de_paso(registro)
+    return n
+
+
 def _leer_de_paso() -> dict[str, float]:
     try:
         datos = json.loads((carpeta() / REGISTRO_DE_PASO).read_text())

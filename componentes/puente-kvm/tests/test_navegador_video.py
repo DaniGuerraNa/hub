@@ -33,8 +33,8 @@ PANTALLAS_ABIERTAS = "window.__ws.filter((w) => w.url.endsWith('/ws/pantalla') &
 
 
 @contextlib.contextmanager
-def con_el_falso(pagina):  # noqa: F811
-    falso = FalsoAparte()
+def con_el_falso(pagina, **variantes):  # noqa: F811
+    falso = FalsoAparte(**variantes)
     try:
         with en_marcha(JetKVM(falso.url, "secreta")) as base:
             try:
@@ -62,6 +62,52 @@ def test_con_el_jetkvm_la_pantalla_es_su_video_pintado_en_el_canvas(pagina):  # 
             const d = c.getContext('2d').getImageData(900, 500, 20, 20).data;
             let s = 0; for (let i = 0; i < d.length; i += 4) s += d[i]; return s / (d.length / 4); })()""")
         assert claro > 200
+    assert pagina.errores == []
+
+
+# El decodificador se atrasa una vez cada `__atrasar`, y se apunta lo que la página manda por cada WebSocket.
+ATRASAR = """
+(() => {
+  const W = window.WebSocket;
+  window.__enviado = [];
+  window.WebSocket = function (url, p) {
+    const w = new W(url, p);
+    const send = w.send.bind(w);
+    w.send = (d) => { window.__enviado.push([url.split('/').pop(), d]); return send(d); };
+    return w;
+  };
+  window.WebSocket.prototype = W.prototype;
+  window.WebSocket.OPEN = W.OPEN;
+  window.__atrasar = 0;
+  if (window.VideoDecoder) {
+    const real = Object.getOwnPropertyDescriptor(VideoDecoder.prototype, 'decodeQueueSize').get;
+    Object.defineProperty(VideoDecoder.prototype, 'decodeQueueSize', {
+      configurable: true, get() { if (window.__atrasar > 0) { window.__atrasar--; return 5; } return real.call(this); } });
+  }
+})();
+"""
+PEDIDAS = "window.__enviado.filter(([w, d]) => w === 'pantalla' && d === 'clave').length"
+
+
+def test_si_la_pagina_tira_tramas_pide_una_clave_y_el_video_sigue_enseguida(pagina):  # noqa: F811
+    """Con la 0.5.12 (una clave cada 10 s), tirar tramas dejaba la pantalla
+    quieta hasta la siguiente clave (C-0582 del hub)."""
+    pagina.add_init_script(ATRASAR)
+    with con_el_falso(pagina, gop=300, clave_si_pli=True) as (base, falso, _):
+        pagina.goto(base + "/panel")
+        pagina.wait_for_selector(EN_VIDEO, timeout=15000)
+        pagina.wait_for_timeout(1500)  # que pase la clave del principio
+        # Al arrancar, el decodificador de Chromium ya se atrasa alguna vez: cada una, una petición.
+        pedidas, descartes = pagina.evaluate(PEDIDAS), pagina.evaluate("PuenteDirecto.medida.descartes")
+        plis = falso.plis
+        pagina.evaluate("window.__atrasar = 1")
+        pagina.wait_for_function(f"{PEDIDAS} === {pedidas + 1}", timeout=5000)
+        antes = pagina.evaluate("PuenteDirecto.medida.pintados")
+        assert pagina.evaluate("PuenteDirecto.medida.descartes") == descartes + 1
+        # La clave pedida llega y se vuelve a pintar, sin esperar 10 s.
+        pagina.wait_for_function(f"PuenteDirecto.medida.pintados > {antes + 10}", timeout=2500)
+        assert falso.plis > plis
+        assert pagina.evaluate(PEDIDAS) == pedidas + 1  # una vez por descarte, no por trama tirada
     assert pagina.errores == []
 
 

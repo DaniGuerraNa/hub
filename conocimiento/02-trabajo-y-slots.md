@@ -38,14 +38,27 @@ por ejemplo), lo dice con «Viendo: …». Cada ventana se llama igual en el ár
 en las pestañas y en el selector: el nombre que le pusiste o, si no, el título
 de la conversación.
 
-Después de reiniciar el equipo, tmux puede devolver como `bash` las ventanas
-de todo lo que tenías abierto. Debajo de la lista, **«N shells sin usar desde
-el arranque»** las reúne: shells a secas, sin nada en marcha dentro (ni un
-guion, ni algo en segundo plano), que no han tenido actividad desde que
-arrancó tmux. Ante la duda, una ventana no sale: la lista puede quedarse
-corta, nunca contar de más. Ninguna va marcada; marcas las que quieras
-quitar, **«Cerrar las marcadas»** te pide confirmación, y si en alguna has
-lanzado algo mientras tanto, no se cierra. Los slots no se tocan.
+Con el tiempo se acumulan ventanas que ya no usas. Debajo de la lista,
+**«N ventanas sin usar en 14 días»** las reúne, de dos clases:
+
+- **Shells** a secas, sin nada en marcha dentro (ni un guion, ni algo en
+  segundo plano), sin actividad en 14 días. Lo de antes de arrancar tmux no
+  se conoce: tras reiniciar el equipo, ninguna sale hasta que pasen las dos
+  semanas, y la que uses mientras tanto ya no saldrá.
+- **Claude** cuya conversación no tiene un mensaje tuyo ni suyo en 14 días.
+  Cuenta el último mensaje, no haberla reanudado. Uno que está trabajando,
+  preguntando, con un menú o un permiso abierto, con subagentes o con algo en
+  marcha en segundo plano (un servidor que lanzó, por ejemplo), no sale nunca. Codex tampoco.
+
+Cada una dice desde cuándo no se usa. Ante la duda, una ventana no sale: la
+lista puede quedarse corta, nunca contar de más. Ninguna va marcada; marcas
+las que quieras quitar, **«Cerrar las marcadas»** te pide confirmación, y si
+alguna se usó mientras tanto, no se cierra. Cerrar un Claude termina el
+proceso: la conversación queda y se puede reanudar (en la barra del slot,
+**«⋯» → «Conversaciones anteriores»**), pero lo que tuviera escrito sin enviar
+se pierde. Los slots no se tocan, y el
+hub no cierra nada solo ni te avisa de esto: está ahí cuando quieras
+limpiar.
 
 ### Crear un proyecto o un slot
 

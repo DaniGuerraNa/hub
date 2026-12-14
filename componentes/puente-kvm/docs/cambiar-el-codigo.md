@@ -10,6 +10,10 @@ puente, y casi ninguna cambia el código.
   cliente del JetKVM contra un JetKVM falso por WebRTC real
   (`tests/jetkvm_falso.py`). Las pruebas usan su propia carpeta de datos, su
   propio archivo de contraseña y un puerto libre: nunca los de verdad.
+- Una prueba que levanta un tmux propio lo nombra con el pid de pytest y lo
+  apaga —servidor y socket— en un finalizador registrado al crearlo
+  (`tests/tmux_pruebas.py`: `propio(request)`). La pasada barre al empezar los
+  de pasadas muertas y falla al acabar si deja uno suyo (C-0564 del hub).
 - Lo que se ve se comprueba en un navegador (Playwright), no se razona.
 - El protocolo del JetKVM, sacado de su firmware, está en
   `docs/protocolo-jetkvm.md`. Lo que no se ha visto con el aparato delante

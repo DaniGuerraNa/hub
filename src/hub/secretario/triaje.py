@@ -310,8 +310,10 @@ def triar(con: sqlite3.Connection, dueno: str = "su dueño", ahora: datetime | N
             # que le pide otro queda con su plazo en Pendientes (C-0410).
             recordar = memoria.cuando_avisar(vence, con_hora=tiene_hora(c.get("vence")),
                                              antes_min=c.get("avisar_antes_min")) if quien == "yo" else None
+            # Sugerido (C-0566, decisión 503): lo detectó él solo y el dueño no lo
+            # pidió. Sale en Pendientes marcado y avisa igual; sin validar, caduca a los 3 días.
             memoria.comprometer(con, c["que"], quien=quien, para_quien=c.get("para_quien", ""), vence=vence,
-                                recordar_en=recordar, evento=e["id"], origen=origen)
+                                recordar_en=recordar, evento=e["id"], origen=origen, sugerido=True)
     memoria.marcar_triados(con, list(por_id))
     memoria.poner(con, "triaje_fallos", 0)
     memoria.poner(con, "triaje", {"cuando": memoria.ahora(), "eventos": len(eventos), "segundos": round(r.segundos, 1)})
@@ -339,7 +341,8 @@ def _contexto(con: sqlite3.Connection) -> str:
     if abiertos:
         from .de_proyectos import marca   # lo que dejó un proyecto es dato (387, 322)
         partes.append("SUS PENDIENTES ABIERTOS (para `cambia`):\n" + "\n".join(
-            f"- id {c['id']}: {c['que']}{marca(c)} — {a_local(c['vence'])}" for c in abiertos))
+            f"- id {c['id']}: {c['que']}{marca(c)}{memoria.marca_sugerido(c, para_modelo=True)}"
+            f" — {a_local(c['vence'])}" for c in abiertos))
     ya = memoria.leer(con, "avisos_equipo", [])
     if ya:
         partes.append("YA LE AVISASTE (no lo repitas):\n" + "\n".join(f"- {a['texto']}" for a in ya))

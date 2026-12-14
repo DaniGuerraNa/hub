@@ -15,12 +15,13 @@ import sqlite3
 import threading
 import time
 from collections.abc import Callable
+from datetime import datetime, timezone
 
 from . import version as _version
 from . import (busqueda, conexiones, config, consumo, copia_base, db, informes, intercambio, maquina, modelos, orquestador,
                programados, registry, repos, reuniones, salud, servicios, terminal, tmux, transcribir, tui)
 from .registry import Atribuidor
-from .reloj import ahora
+from .reloj import ahora, instante
 
 # Cada cuántos ciclos de 20 s se mide lo caro (git y docker). ~10 minutos: los
 # repos de /mnt/c van por 9p y no hay ninguna urgencia — un commit sin push no
@@ -39,12 +40,13 @@ def _ultimo_snapshot(con: sqlite3.Connection) -> sqlite3.Row | None:
     ).fetchone()
 
 
-def detectar_corte(con: sqlite3.Connection, pid_actual: int | None) -> bool:
+def detectar_corte(con: sqlite3.Connection, pid_actual: str | None) -> bool:
     """¿Murió el servidor de tmux desde el último snapshot?
 
-    Se compara el PID del servidor: si cambió (o desapareció), lo que había antes
-    se perdió. El último snapshot de ese epoch se marca `preservado` y ya nunca se
-    poda — es justo el que hay que enseñar en la pantalla de recuperación.
+    Se compara la época del servidor (`tmux.servidor`, «pid:inicio»; C-0581):
+    si cambió (o desapareció), lo que había antes se perdió. El último
+    snapshot de ese epoch se marca `preservado` y ya nunca se poda — es justo
+    el que hay que enseñar en la pantalla de recuperación.
 
     Sólo se marca una vez: con tmux apagado esto corre en cada ciclo, y volver
     a ponerle `1` deshacía el «revisada» (`2`) — el «Ya lo revisé» y el cerrar
@@ -65,11 +67,11 @@ def detectar_corte(con: sqlite3.Connection, pid_actual: int | None) -> bool:
 
 
 def reconciliar_bindings(
-    con: sqlite3.Connection, pid: int, paneles: list[dict]
+    con: sqlite3.Connection, pid: str, paneles: list[dict]
 ) -> int:
     """Devuelve los slots a sus ventanas después de un corte (decisión 154).
 
-    `binding` está atado al PID del servidor de tmux, porque un `pane_id` se
+    `binding` está atado a la época del servidor de tmux, porque un `pane_id` se
     reutiliza entre servidores y heredarlo a ciegas ataría un slot a una ventana
     ajena. Pero eso, tal cual, hacía que **cada** reinicio de tmux dejara todos
     los slots vacíos y todas las terminales en la bandeja — que es exactamente
@@ -115,7 +117,9 @@ def reconciliar_bindings(
         if slot_id is None:
             continue
         # DO NOTHING y no UPDATE: si ya hay un binding para este epoch, lo puso
-        # alguien a mano y manda sobre lo que había antes del corte.
+        # alguien a mano y manda sobre lo que había antes del corte. Eso sólo
+        # es verdad si la época no se repite entre arranques: con el pid a
+        # secas, el `binding` «existente» era de otro servidor (C-0581).
         cur = con.execute(
             """INSERT INTO binding (pane_id, server_pid, slot_id, visto_en)
                VALUES (?,?,?,?)
@@ -173,9 +177,72 @@ def claude_por_panel() -> dict[str, str]:
     return salida
 
 
+def _adoptar_epoca_numerica(con: sqlite3.Connection, epoca: str | None) -> bool:
+    """🔴 Transitorio (C-0581, decisión 511): la época que el hub guardaba como
+    el pid a secas pasa a «pid:inicio» si es la del servidor que sigue vivo.
+
+    Desplegar a secas veía el `317` guardado distinto del «317:…» de ahora y lo
+    tomaba por un corte: recuperación falsa y, con ella, los descartes de la
+    bandeja perdidos. Sólo se adopta lo que prueba ser de este servidor: la
+    última muestra lleva un entero, es su pid y se tomó después de que
+    arrancara. Una muestra de 317 de antes de su arranque es de otro servidor
+    con el mismo pid —el caso que esto arregla—, y ahí el corte natural se
+    encarga. No borra nada: los enteros de las épocas muertas, incluidos los
+    vínculos envenenados, quedan inertes porque ya nunca casan.
+
+    Un `binding` se adopta si se vio después del arranque o si es lo que la
+    última muestra enseña ahora (su panel con ese slot). Lo segundo hace falta
+    porque `visto_en` sólo cambia al vincular: tras un arreglo a mano, un
+    vínculo de antes del arranque que ya era el correcto seguía ahí con su
+    fecha vieja, y sin adoptarlo su ventana caía a la bandeja sin corte que
+    lo explicara (revisor). Lo que no se ve ni es de después no se toca.
+
+    `descartado` no tiene fecha: se adopta lo que está en la última muestra.
+    Un descarte de otro arranque con el mismo pid cuyo `%N` siga en ella
+    seguirá ocultando esa ventana, como ya pasaba; es el residuo aceptado, y
+    desaparece en el primer reinicio de tmux.
+
+    `UPDATE OR IGNORE` en `binding` y `descartado`: si `hub-web` ya escribió
+    uno con la época nueva, ése lo puso alguien a mano y manda.
+
+    No va en `scripts/migraciones/` porque necesita el tmux vivo. Sobra cuando
+    ningún hub tenga ya una muestra con la época entera: tras el primer
+    reinicio de tmux de cada uno.
+    """
+    if not isinstance(epoca, str) or ":" not in epoca:
+        return False
+    pid, _, inicio = epoca.partition(":")
+    ultimo = con.execute(
+        "SELECT id, server_pid, typeof(server_pid) AS tipo, tomado_en FROM snapshot ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    if ultimo is None or ultimo["tipo"] != "integer" or str(ultimo["server_pid"]) != pid:
+        return False
+    try:
+        desde = datetime.fromtimestamp(int(inicio), timezone.utc).isoformat(timespec="seconds")
+        if instante(ultimo["tomado_en"]) < instante(desde):
+            return False
+    except (ValueError, OverflowError, OSError):
+        return False
+    numero = ultimo["server_pid"]
+    with db.transaccion(con):
+        con.execute(
+            """UPDATE snapshot SET server_pid=? WHERE server_pid=? AND typeof(server_pid)='integer'
+               AND tomado_en >= ?""", (epoca, numero, desde))
+        con.execute(
+            """UPDATE OR IGNORE binding SET server_pid=? WHERE server_pid=? AND typeof(server_pid)='integer'
+               AND (visto_en >= ? OR EXISTS (SELECT 1 FROM panel p WHERE p.snapshot_id=?
+                                              AND p.pane_id=binding.pane_id AND p.slot_id=binding.slot_id))""",
+            (epoca, numero, desde, ultimo["id"]))
+        con.execute(
+            """UPDATE OR IGNORE descartado SET server_pid=? WHERE server_pid=? AND typeof(server_pid)='integer'
+               AND pane_id IN (SELECT pane_id FROM panel WHERE snapshot_id=?)""", (epoca, numero, ultimo["id"]))
+    print(f"[snapshotter] la época {numero} del servidor vivo pasa a {epoca} (C-0581)", flush=True)
+    return True
+
+
 def capturar(con: sqlite3.Connection, atribuidor: Atribuidor) -> int | None:
     """Toma una muestra. Devuelve el id del snapshot, o None si tmux no responde."""
-    pid = tmux.servidor_pid()
+    pid = tmux.servidor()
     paneles = tmux.listar_paneles()
     if not paneles:
         # Sin servidor: no se escribe un snapshot vacío que pise al bueno.
@@ -187,6 +254,7 @@ def capturar(con: sqlite3.Connection, atribuidor: Atribuidor) -> int | None:
         detectar_corte(con, None)
         return None
 
+    _adoptar_epoca_numerica(con, pid)
     if detectar_corte(con, pid) and pid is not None:
         # En voz alta: que un corte devuelva 0 ventanas a su sitio es un dato,
         # y callarlo dejaría el mismo síntoma mudo de la vez que costó encontrar.

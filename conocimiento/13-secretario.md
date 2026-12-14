@@ -5,8 +5,10 @@ Un asistente de tu día a día dentro del hub. Hace cinco cosas:
 - **lee** tus fuentes: tus reuniones grabadas, las notas de tus slots y, si los
   conectas, tu Telegram, tu correo (IMAP), los chats de WhatsApp que exportes y
   tu calendario (Google o iCal);
-- **te contesta** lo que le preguntes sobre eso, y dice de dónde lo sacó (qué chat,
-  quién y cuándo);
+- **te contesta** lo que le preguntes sobre eso: primero lo que preguntaste, y si
+  le pides que te explique algo, entero. Cuando lo que dice sale de algo concreto
+  tuyo (un mensaje, una reunión, una nota) dice de dónde en pocas palabras
+  («lo dijo Ana el martes en Trabajo»); lo que es conocimiento general no lleva cita;
 - **apunta solo** las notas y los compromisos que salen de lo que lee;
 - **te recuerda** lo que quedaste en hacer, en el teléfono;
 - **hace** las acciones que tiene: apuntar, poner algo en tu calendario, crear
@@ -177,7 +179,8 @@ deja en la misma conversación, digerido:
 - primero **la respuesta** a lo que preguntaste, en una o dos frases, sin
   repetirte la pregunta;
 - **lo que no encontró**, en una línea («No encontré: …»);
-- de 3 a 6 **puntos redactados** que cruzan lo encontrado, cada uno con las
+- de 1 a 6 **puntos redactados** que cruzan lo encontrado (a una pregunta
+  puntual, uno o dos), cada uno con las
   fuentes en que se apoya por número (`[1][3]`). Un punto que no cita ninguna
   fuente válida, o que trae una cifra que no está escrita en las fuentes que
   cita, no se enseña: se cuenta («Descarté 1 punto con una cifra…»). Es una
@@ -186,10 +189,11 @@ deja en la misma conversación, digerido:
 - a veces, **«Lo que deduzco (no es dato de ninguna fuente)»**: qué implica,
   deducido sólo de tu pregunta y de lo encontrado (quien investiga no conoce
   tus cosas);
-- una tarjeta **«Fuentes»**, numerada igual que las citas: cada fuente con la
-  fecha que dice esa página («sin fecha» si no dice ninguna) y su enlace, que
-  enseña sólo el dominio y abre la página en otra pestaña. Lo que llega sin
-  página no se enseña.
+- una tarjeta **«Fuentes»**, plegada: sólo se ve su título, y al pulsarlo se
+  abre. Va numerada igual que las citas: cada fuente con la fecha que dice esa
+  página («sin fecha» si no dice ninguna), su enlace, que enseña sólo el
+  dominio y abre la página en otra pestaña, y lo que dice, recortado si es
+  largo (entero, en su nota). Lo que llega sin página no se enseña.
 
 En el texto no van direcciones: están en la tarjeta y en su nota. Si
 preguntas «¿de dónde sale el 2?», el secretario la lee en esa nota. Si quien
@@ -216,6 +220,48 @@ por ello. Lo que le pidas sale a un buscador: no metas datos tuyos ni de nadie
 pides tú en una conversación: un disparador que «pide» algo por el mensaje de
 otro no puede encargarla (ni el resumen de una sesión), y en el modo inglés
 tampoco: sal del modo y pídesela.
+
+**Con imágenes.** Si en las páginas que leyó hay una imagen que ayuda a ver lo
+que preguntaste (un conector, un aparato), te trae hasta 3 en una tarjeta,
+con qué se ve y el número de la fuente de donde sale. Las baja tu máquina,
+sólo por https, nunca de tu red de casa ni de la privada (lo comprueba con la
+dirección ya resuelta, en cada redirección), de hasta 5 MB y comprobando que
+son de verdad una imagen; se guardan en el intercambio y se borran solas a
+los diez días. Tu navegador nunca le pide nada a esas páginas: enseña la
+copia. Una que no se pudo bajar se cuenta («No pude traer 1 imagen»). Los
+vídeos, sólo como enlace en «Fuentes».
+
+**A fondo: para elegir qué comprar.** «Busca una pantalla para el carro: que
+le quede, con precio, envío e importación, y dime cuál compro». Esto es más
+que una pregunta: busca y lee decenas de páginas de varias tiendas, tarda
+hasta 40 minutos y gasta más (hasta 2 USD equivalentes por omisión), así que **te
+pide permiso** antes, con el tope y el modelo a la vista (Pendientes). Si te
+fías, ponla en «Lo hace solo» en Confianza («Investigar a fondo»). Te deja:
+
+- en una frase, **cuál recomienda y por qué**, y qué opciones vio con su
+  precio;
+- una tabla **«Opciones»**: qué trae cada una, precio, envío e importación,
+  si te queda, si se puede arreglar (quitarle lo que sobra, root, otra ROM) y
+  el enlace para comprarla. **Nunca compra**, ni inicia sesión, ni escribe a
+  vendedores, ni descarga programas;
+- la **ficha técnica** de cada una, plegada: te lo explica en llano y lo
+  técnico está ahí si lo quieres.
+
+Cada precio, envío e importación tiene que estar escrito en las páginas que
+cita: si no, esa opción no se enseña y se cuenta («Descarté 1 opción…»). El
+enlace para comprar sólo se deja si es de una página que leyó. Algunas
+tiendas (Mercado Libre, Amazon, Walmart) no dejan que un programa lea sus
+páginas: te lo dice, y si le **pegas en el chat** los enlaces que te
+interesan, los revisa (sólo los que pegaste tú en esa conversación; otra
+dirección no puede ir). Si le mandaste fotos (el hueco del estéreo, lo que
+tienes), las fotos no van a la búsqueda ni a ninguna página: el secretario
+(que sí las ve, como todo lo que le adjuntas) cuenta lo que ve en ellas y eso
+es lo que va a la búsqueda, con las mismas reglas que la pregunta
+(sin datos tuyos; el envío, por región). Lo que adjuntaste en esa
+conversación vuelve a contar sus diez días al encargarla y al llegar.
+Mientras corre, Memoria → Investigaciones (y el personaje) dicen cuántas
+búsquedas y páginas lleva. El tope se cambia en `secretario.yml` →
+`investigar: {tope_a_fondo_usd: 3}`.
 
 **Pedir más sobre una que ya llegó.** «Profundiza en el punto 3», «¿y para el
 plan anual?»: la primera línea del resultado lleva su referencia («ref. …») y
@@ -618,8 +664,20 @@ Dispositivos vinculados del teléfono (aparece como un navegador).
   compromisos abiertos (Hecho o Descartar; descartar pregunta antes, porque
   no se puede deshacer). Lo que ya venció o vence hoy va arriba de ellos, en
   **Vencidos o de hoy**: marcas los que quieras y los das por **Hecho** o los
-  **Descartas** de una vez (los botones salen al marcar uno), y cada uno se puede **Mover** a otra fecha. Nada
-  se cierra solo; el parte de la mañana te dice cuántos hay y dónde están. Al
+  **Descartas** de una vez (los botones salen al marcar uno), y cada uno se puede **Mover** a otra fecha. El
+  parte de la mañana te dice cuántos hay y dónde están.
+  Lo que el secretario saca solo de tus chats y reuniones entra **sugerido**:
+  en la misma lista, con la marca «sugerido» y un botón **Quedármelo**. Sus
+  recordatorios te llegan igual. Si no te lo quedas (o lo editas, o pulsas
+  «En 1 h» en su aviso), a los 3 días se va solo; si su aviso cae dentro de
+  esos 3 días, espera a que salga. Lo que apuntas tú o le pides en la
+  conversación entra ya como tuyo.
+  Lo viejo **caduca** solo, sin avisarte ni salir en el parte: lo que tenía
+  fecha, una semana después de pasar su plazo, su aviso o la última vez que
+  lo moviste o editaste; lo que no tenía fecha, al mes sin tocarlo. Nunca
+  caduca uno cuyo aviso aún no ha salido. No se borra: queda plegado en
+  **Caducados**, abajo de tus compromisos, y **Reabrir** lo devuelve a la
+  lista con la cuenta a cero. Fuera de eso nada se cierra solo. Al
   aprobar, el secretario lo hace en unos segundos y te lo cuenta en la
   conversación. Lo hace una sola vez: si el secretario se
   reinicia justo a mitad, no la repite; te dice en el chat que no sabe si llegó
@@ -700,9 +758,22 @@ Dispositivos vinculados del teléfono (aparece como un navegador).
   tienes en marcha. No te llega al teléfono.
 
 **En tu PC:** puede abrirte una pantalla del hub en el navegador («ábreme en la
-PC la reunión del martes») y la ventana de trabajo de un slot. Lo primero lo
-hace el agente de Reuniones, así que tiene que estar conectado y en la versión
-0.2.0 o posterior (Reuniones → «Copiar el agente» y reiniciarlo).
+PC la reunión del martes»), la ventana de trabajo de un slot, **una página
+web** («ábreme https://…») y **un archivo o una carpeta** de tus lugares de la
+PC («ábreme el PDF de la garantía que está en Descargas», «ábreme la carpeta de
+Documentos»). Lo hace el agente de Reuniones, así que tiene que estar
+conectado; para páginas y archivos, en la versión 0.4.0 o posterior
+(Reuniones → «Copiar el agente» y reiniciarlo).
+
+- **Una página** la abre sin preguntar sólo si la dirección la escribiste tú en
+  la conversación o salió de una investigación suya; si no (por ejemplo, la
+  sacó de un mensaje de otra persona), te pide el sí y la ves entera. Sólo
+  `http` y `https`. Abre la pestaña y nada más: no maneja el navegador.
+- **Un archivo** sólo si es de ver: pdf, texto, Word, Excel o PowerPoint sin
+  macros (docx, xlsx, pptx), OpenDocument, imágenes, audio y vídeo. Nunca un
+  programa, un guion, un acceso directo ni un instalador, ni lo que esté en un
+  proyecto `never`, en AppData o en las carpetas de llaves. Lo comprueban el
+  hub y otra vez el agente en Windows. Programas, no abre.
 
 **Sabe consultar** tu respaldo (lo que no está subido), tus contenedores de
 docker, la salud de la máquina y tus slots.
@@ -757,7 +828,8 @@ desde que te lo pidió, aunque la apruebes no la corre (la PC ya puede estar
 distinta). Desde la notificación no se aprueba: hay que verla. Además, se
 niega a pedirte lo que toque las carpetas de tus proyectos (o una que las
 contenga), abra puertos, el cortafuegos o tailscale, accione docker, salte a
-WSL (donde están el hub y sus bases), pida administrador o vaya codificado. Si
+WSL (donde están el hub y sus bases), pida administrador desde la propia
+orden (para eso, lo de abajo) o vaya codificado. Si
 no puede leer tu registro de proyectos (o una carpeta de las que declara),
 no sabe cuáles proteger y no te pide cambiar nada hasta que se pueda; mirar
 sí sigue. Es una red para lo evidente, no una garantía: una orden puede llegar a una
@@ -768,6 +840,44 @@ algo, para cambiar seguiría necesitando tu sí. Sólo en Windows, con el hub
 instalado en WSL.
 Desde la terminal, para ver qué haría con una orden:
 `uv run python -m hub.orden_pc clasificar "<orden>"`.
+
+**Te arregla la PC, también con administrador.** «Se me atascó el Ctrl», «el
+teclado no escribe», «no suena nada», «la impresora no imprime»: tiene una
+lista de arreglos conocidos —soltar Ctrl, Alt, Mayús o Win atascadas, apagar
+las teclas especiales (StickyKeys) y el filtro de teclas, reiniciar el
+Explorador, y con administrador reiniciar teclados, ratones, el audio, un
+concentrador USB, el Bluetooth o el servicio de impresión (sin borrar lo que
+espera) y vaciar la caché de DNS—. Empieza pidiéndote permiso; en
+**Confianza** puedes subir «Arreglar algo de tu PC» a **auto**. Los mismos
+están en [Máquina](/maquina) → **Arreglos rápidos**, con un botón.
+
+Lo que pide administrador hace salir **el aviso de Windows** (el de «¿Quieres
+permitir que esta aplicación haga cambios?») en la pantalla de la PC, **cada
+vez**, también en auto: lo aceptas tú con el ratón en 3 minutos o no corre
+nada. Antes crea un **punto de restauración** (si ya hay uno de hoy, usa ése y
+te lo dice; si no hay ninguno y no puede crearlo, no corre). El resultado te
+llega al chat.
+
+**Si el problema es nuevo**, te propone una orden con administrador escrita
+por él («Correr algo con administrador en tu PC»). Ésta **siempre** te pide
+permiso —no se puede poner en auto— y en Pendientes ves la orden entera, el
+**riesgo** que le ve un revisor aparte (otro modelo que sólo lee la orden, sin
+la conversación: puede vetarla, nunca aprobarla) y cómo deshacerla. Aprobar
+vale para esa orden exacta: si cambiara, no se aprueba. Caduca a los 15
+minutos. No acepta: la red, Tailscale, el cortafuegos, el antivirus, el
+aviso de Windows (UAC), las cuentas, el arranque, los discos, los puntos de
+restauración, BitLocker, WSL, tareas o servicios que se queden corriendo,
+certificados, reiniciar o apagar, ni lanzar otros programas o guiones. Y no
+la pide en una conversación donde haya leído mensajes, adjuntos o
+investigaciones de otros: empieza una nueva («Empezar de cero») y pídesela
+ahí.
+
+🔴 **Si tu WSL arranca como administrador** (por ejemplo, una tarea de
+Windows con «privilegios más altos» que lo levanta al encender), Windows no
+enseñaría su aviso, y entonces **no corre nada con administrador**: te dice
+«Tu WSL arranca como administrador, así que sin el aviso de Windows no lo
+hago». Arranca WSL sin administrador. Los arreglos sin administrador
+funcionan igual.
 
 **Lo que no sabe hacer, no lo improvisa:** no tiene una terminal de Linux ni
 acceso a tus archivos fuera de lo que le diste. Crear un proyecto o un slot lo hace igual que el botón de la
@@ -1199,12 +1309,55 @@ abierta y pídele «pon la PC en la tele».
 
 ## Tus archivos
 
-El secretario lee los archivos de los proyectos que registraste en el hub —sólo
-leer: nunca escribe—. «¿Qué planeé para la migración?», «lee el plan de
-actividades del trace de streaming», «¿qué fue lo último que toqué en el
-workspace?». Puedes dictarle la ruta tal cual, también la de Windows
-(`C:\Users\…`). Fuera de los proyectos registrados no lee nada, y nunca abre
-lo que parece una llave: `.env`, `*.pem`, carpetas `secrets/`, `.ssh`…
+El secretario lee los archivos de los proyectos que registraste en el hub y
+los de tu PC —sólo leer: nunca escribe—. «¿Qué planeé para la migración?»,
+«búscame en mis documentos el PDF de la garantía», «¿qué fue lo último que
+descargué?», «léeme el Excel de gastos». Puedes dictarle la ruta tal cual,
+también la de Windows (`C:\Users\…`).
+
+**Dónde mira.** En cada proyecto registrado y, en tu PC, en **Documentos,
+Descargas, Escritorio, Imágenes y OneDrive**: las de tu usuario de Windows,
+estén donde estén (si OneDrive se llevó Documentos o el Escritorio, mira
+ahí). Puedes añadir otras carpetas o quitar alguna de esas en
+`secretario.yml`:
+
+```yaml
+pc:
+  lugares:
+    facturas: D:\Papeles\facturas      # o una ruta de Linux
+  nunca:
+    - imagenes                          # quita uno de los de serie
+    - C:\Users\yo\OneDrive\Privado    # y nunca entra en esta carpeta
+```
+
+**Qué lee.** Texto tal cual, y Word, Excel y PowerPoint (`.docx`, `.xlsx`,
+`.pptx`) y PDF convertidos a texto —sin formato ni imágenes—. Para los PDF
+hace falta `pdftotext` (el paquete `poppler-utils`); si no está, te lo dice.
+Un PDF escaneado no trae texto: para eso, una foto.
+
+**Buscar no es instantáneo.** No guarda un índice de tus documentos: recorre
+las carpetas cada vez, y sobre el disco de Windows eso es lento. Busca unos
+10 segundos, primero lo de arriba y lo más reciente; si no le dio tiempo a
+todo, te lo dice, y ayuda decirle dónde («en descargas», «los pdf»). Por
+dentro sólo mira documentos (texto y los 15 pdf u office más recientes de lo
+que recorrió), y lo que está **sólo en la nube** de OneDrive no lo abre al
+buscar: leerlo lo descargaría.
+
+**Dónde no entra nunca**, aunque se lo pidas: un proyecto con guardrail
+`never` (ni por su nombre ni dentro de Documentos o el Escritorio), lo que
+parece una llave (`.env`, `*.pem`, carpetas `secrets/`, `.ssh`…), `AppData`,
+la papelera, las carpetas del sistema y de configuración (`.claude`,
+`.config`, `.aws`…), el Almacén personal de OneDrive y la carpeta de datos
+del hub. Es una red, no una garantía: un archivo con una llave y un nombre
+inocente se lee igual. Lo que lee pasa además por el filtro que tapa llaves
+antes de llegar al modelo.
+
+**Mandarte una foto.** «Mándame la foto del cable que tengo en Imágenes»: la
+busca, la copia a la carpeta de intercambio y te la enseña en el chat, con lo
+que se ve debajo. Sólo imágenes (png, jpg, gif, webp), miradas por dentro y
+no por su nombre, de hasta 15 MB, y de los mismos sitios donde lee (nunca de
+un proyecto `never` ni de lo de arriba). La copia se borra sola a los diez
+días; el original no se toca. Fotos de tus chats de WhatsApp, todavía no.
 
 Para que sepa **dónde** buscar, cuéntale cómo organizas tu trabajo en
 `secretario.yml`:

@@ -38,7 +38,7 @@ def _paneles(n=2, base="%"):
 
 
 def _falsear(monkeypatch, pid, paneles):
-    monkeypatch.setattr(tmux, "servidor_pid", lambda: pid)
+    monkeypatch.setattr(tmux, "servidor", lambda: pid)
     monkeypatch.setattr(tmux, "listar_paneles", lambda: paneles)
     monkeypatch.setattr(tmux, "rama_git", lambda cwd: None)
 
@@ -593,3 +593,151 @@ def test_un_claude_en_reposo_tampoco_y_trabajando_si(con, atribuidor, monkeypatc
     monkeypatch.setattr(snapshotter.tui, "ocupado", lambda agente, pane: True)
     snapshotter.capturar(con, atribuidor)
     assert api.obtener_slot(con, slot_id)["ultima_actividad"] is not None
+
+
+# ── La época de tmux es «pid:inicio», no el pid (C-0581) ─────────────────────
+#
+# Tras reiniciar WSL los pid vuelven a empezar: el servidor nuevo tuvo el
+# mismo pid (317) que uno anterior, el corte no se vio y adoptó sus `binding`,
+# cuyos `%N` eran otras ventanas. Cuatro cayeron en el proyecto equivocado.
+
+def _en(ids, sesion="demo"):
+    """Paneles con su `%N` puesto a mano, uno por ventana y en ese orden."""
+    return [{**_paneles(1)[0], "session": sesion, "window_idx": i, "pane_id": pid,
+             "activo": i == 0} for i, pid in enumerate(ids)]
+
+
+def _arranque(monkeypatch, inicio, paneles, pid=317):
+    """Un servidor de tmux con ese pid y ese arranque, tal como lo leería el hub:
+    se falsea `_correr`, no la puerta, para que lo que se prueba sea qué lee."""
+    def correr(args, entrada=None):
+        assert args[:2] == ["display-message", "-p"], args
+        return args[2].replace("#{pid}", str(pid)).replace("#{start_time}", str(inicio)) + "\n"
+    monkeypatch.setattr(tmux, "_correr", correr)
+    monkeypatch.setattr(tmux, "listar_paneles", lambda: paneles)
+    monkeypatch.setattr(tmux, "rama_git", lambda cwd: None)
+
+
+def test_el_mismo_pid_con_otro_arranque_es_un_corte_y_no_hereda_vinculos(con, atribuidor, monkeypatch):
+    from hub import slots
+
+    _arranque(monkeypatch, 100, _en(["%0", "%4"]))
+    antes = snapshotter.capturar(con, atribuidor)
+    x = slots.crear(con, "demo", "x", ruta="/tmp/demo")
+    slots.vincular(con, "%4", x)
+    snapshotter.capturar(con, atribuidor)
+
+    # Reinicio de WSL: el mismo pid, otro arranque; resurrect crea las ventanas
+    # en otro orden y el `%4` de ahora es la ventana 0.
+    _arranque(monkeypatch, 200, _en(["%4", "%9"]))
+    snapshotter.capturar(con, atribuidor)
+
+    por_id = {p["pane_id"]: p for p in api.paneles_abiertos(con)}
+    assert por_id["%4"]["slot_id"] is None, "el %4 de ahora es otra ventana"
+    assert por_id["%9"]["slot_id"] == x, "la ventana vuelve a su slot por su posición"
+    perdido = api.recuperacion_pendiente(con)
+    assert perdido is not None and perdido["id"] == antes + 1 and perdido["server_pid"] == "317:100"
+
+
+def test_descartar_no_sobrevive_a_un_reinicio_con_el_mismo_pid(con, atribuidor, monkeypatch):
+    from hub import slots
+
+    _arranque(monkeypatch, 100, _en(["%0", "%4"]))
+    snapshotter.capturar(con, atribuidor)
+    slots.descartar(con, "%4")
+    assert [p["pane_id"] for p in api.bandeja(con)] == ["%0"]
+
+    _arranque(monkeypatch, 200, _en(["%4", "%9"]))
+    snapshotter.capturar(con, atribuidor)
+    assert [p["pane_id"] for p in api.bandeja(con)] == ["%4", "%9"]
+
+
+def test_la_epoca_se_guarda_como_texto_y_casa_con_la_de_listar_ventanas(con, atribuidor, monkeypatch):
+    from hub import slots
+
+    _falsear(monkeypatch, "317:200", _en(["%0"]))
+    snapshotter.capturar(con, atribuidor)
+    slots.vincular(con, "%0", slots.crear(con, "demo", "x", ruta="/tmp/demo"))
+    slots.descartar(con, "%0")
+    for tabla in ("snapshot", "binding", "descartado"):
+        assert con.execute(f"SELECT typeof(server_pid), server_pid FROM {tabla}").fetchone()[:] == ("text", "317:200")
+
+    monkeypatch.setattr(tmux, "_correr", lambda *a, **k: "0\tw\t1\t1\tbash\tt\t/tmp\t1\t80\t%0\t317:200\n")
+    assert tmux.listar_ventanas("demo")[0]["servidor"] == api.snapshot_actual(con)["server_pid"]
+
+
+def _epoca_numerica(con, pid, tomado_en, paneles=("%0", "%4")):
+    """Una base como la dejaba el hub antes de C-0581: la muestra, el vínculo y
+    el descarte con el pid a secas, guardado como entero."""
+    from hub import slots
+
+    x = slots.crear(con, "demo", "x", ruta="/tmp/demo")
+    sid = con.execute("INSERT INTO snapshot (tomado_en, server_pid) VALUES (?,?)", (tomado_en, pid)).lastrowid
+    for i, pane in enumerate(paneles):
+        con.execute("""INSERT INTO panel (snapshot_id, pane_id, session, window_idx, pane_idx, cwd, slot_id)
+                       VALUES (?,?,?,?,0,'/tmp/demo',?)""", (sid, pane, "demo", i, x if pane == "%4" else None))
+    con.execute("INSERT INTO binding VALUES (?,?,?,?)", ("%4", pid, x, tomado_en))
+    con.execute("INSERT INTO descartado VALUES (?,?)", ("%0", pid))
+    return x
+
+
+# 1797218507 es 2026-12-14T03:21:47Z, el arranque medido del servidor 317.
+INICIO = 1797218507
+
+
+def test_la_epoca_numerica_del_servidor_vivo_se_adopta_sin_corte(con, atribuidor, monkeypatch):
+    """Desplegar a secas veía el `317` viejo distinto de «317:…» y lo tomaba
+    por un corte: recuperación falsa, vínculos y descartes perdidos."""
+    x = _epoca_numerica(con, 317, "2026-12-14T09:00:00+00:00")
+    _falsear(monkeypatch, f"317:{INICIO}", _en(["%0", "%4"]))
+    snapshotter.capturar(con, atribuidor)
+
+    assert api.recuperacion_pendiente(con) is None
+    assert con.execute("SELECT COUNT(*) FROM snapshot WHERE preservado<>0").fetchone()[0] == 0
+    por_id = {p["pane_id"]: p for p in api.paneles_abiertos(con)}
+    assert por_id["%4"]["slot_id"] == x
+    assert [p["pane_id"] for p in api.bandeja(con)] == [], "%0 sigue descartado y %4 tiene slot"
+    # Y una sola vez: la segunda vuelta no encuentra nada que adoptar.
+    assert snapshotter._adoptar_epoca_numerica(con, f"317:{INICIO}") is False
+
+
+def test_la_epoca_numerica_de_un_arranque_anterior_no_se_adopta(con, atribuidor, monkeypatch):
+    """El caso del 13-dic: una muestra de 317 de antes del arranque del 317 de
+    ahora es de otro servidor. No se adopta: el corte lo trata, y sus vínculos
+    quedan inertes, sin borrar nada."""
+    x = _epoca_numerica(con, 317, "2026-12-14T03:05:08+00:00", paneles=("%0", "%4"))
+    _falsear(monkeypatch, f"317:{INICIO}", _en(["%4", "%9"]))
+    snapshotter.capturar(con, atribuidor)
+
+    perdido = api.recuperacion_pendiente(con)
+    assert perdido is not None and perdido["server_pid"] == 317
+    por_id = {p["pane_id"]: p for p in api.paneles_abiertos(con)}
+    assert por_id["%4"]["slot_id"] is None
+    assert por_id["%9"]["slot_id"] == x, "vuelve por su posición, como en cualquier corte"
+    assert con.execute("SELECT COUNT(*) FROM binding WHERE server_pid=317").fetchone()[0] == 1
+
+
+def test_un_vinculo_de_antes_del_arranque_que_la_muestra_viva_ensena_se_adopta(con, atribuidor, monkeypatch):
+    """Revisor: tras el arreglo a mano del 14-dic, los vínculos que ya eran
+    correctos conservaron su fecha de antes del arranque. Son lo que el dueño
+    ve ahora; no adoptarlos los mandaba a la bandeja sin corte que lo dijera.
+    Uno de antes que la muestra no enseña sigue inerte."""
+    from hub import slots
+
+    x = _epoca_numerica(con, 317, "2026-12-14T09:00:00+00:00")
+    con.execute("UPDATE binding SET visto_en='2026-12-14T03:05:08+00:00'")
+    otro = slots.crear(con, "demo", "otro", ruta="/tmp/demo")
+    con.execute("INSERT INTO binding VALUES ('%0', 317, ?, '2026-12-14T03:05:08+00:00')", (otro,))
+    _falsear(monkeypatch, f"317:{INICIO}", _en(["%0", "%4"]))
+    snapshotter.capturar(con, atribuidor)
+
+    por_id = {p["pane_id"]: p for p in api.paneles_abiertos(con)}
+    assert por_id["%4"]["slot_id"] == x
+    assert por_id["%0"]["slot_id"] is None, "lo que la muestra no enseñaba no se adopta"
+    assert con.execute("SELECT typeof(server_pid) FROM binding WHERE pane_id='%0'").fetchone()[0] == "integer"
+
+
+def test_con_otro_pid_vivo_tampoco_se_adopta(con, atribuidor, monkeypatch):
+    _epoca_numerica(con, 317, "2026-12-14T09:00:00+00:00")
+    assert snapshotter._adoptar_epoca_numerica(con, f"318:{INICIO}") is False
+    assert con.execute("SELECT typeof(server_pid) FROM snapshot").fetchone()[0] == "integer"

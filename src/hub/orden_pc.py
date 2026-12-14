@@ -25,10 +25,26 @@ Lo que no se acepta ni con su sí (`veredicto(...).nunca`): las carpetas de sus
 proyectos (regla dura 16) o una que las contenga —con las rutas resueltas como
 las vería Windows: relativas, `..`, `~`, comodines—, abrir puertos o el
 cortafuegos (8), docker (12), volver a WSL —donde están el hub, sus bases y
-las llaves—, cambiar de carpeta a mitad de orden, elevar a administrador y lo
-codificado o calculado: el sí sólo vale si puede leer lo que va a correr.
-**Es una red, no una garantía** (regla dura 22): una orden puede llegar a una
-carpeta sin nombrarla. La garantía es que nada cambia sin su sí.
+las llaves—, cambiar de carpeta a mitad de orden, pedir administrador desde
+la propia orden (`runas`) y lo codificado o calculado: el sí sólo vale si
+puede leer lo que va a correr. **Es una red, no una garantía** (regla dura
+22): una orden puede llegar a una carpeta sin nombrarla. La garantía es que
+nada cambia sin su sí.
+
+- **`administrar`** (C-0575, decisión 508): la única puerta que eleva. La
+  orden no lo pide —`runas` sigue vetado dentro de ella—: lo pide el
+  lanzador, con `Start-Process -Verb RunAs` sobre un guion elevado FIJO, y
+  Windows enseña su diálogo de UAC en la pantalla del dueño cada vez. Sin
+  tareas programadas ni servicios que corran como administrador. La orden
+  viaja en `-EncodedCommand` con su SHA-256 y una hora límite; el guion
+  elevado recalcula la huella sobre los mismos bytes que ejecuta, no corre
+  fuera de hora, pone un PATH y un PSModulePath sólo de sistema, crea un
+  punto de restauración y deja el resultado en un JSON que recoge el ciclo
+  del secretario (`recoger`). Antes, `veredicto(admin=True)`: lo de cambiar
+  y además sin comentarios, métodos, tipos, otros programas o guiones, ni las
+  familias de `VETOS_ADMIN` (red, cortafuegos, Defender, UAC, cuentas,
+  arranque, discos, puntos de restauración, WSL, persistencia…). También es
+  una red: la garantía es su sí a esa orden exacta (huella) y el diálogo.
 
 Los programas de lectura (`NATIVOS_LECTURA`) no pasan por PowerShell: si la
 orden es sólo uno de ellos con unos argumentos fijos, se lanza tal cual, con
@@ -39,7 +55,9 @@ from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
 import json
+import secrets
 import ntpath
 import re
 import subprocess
@@ -308,10 +326,12 @@ $variables = @($ast.FindAll({ $args[0] -is [System.Management.Automation.Languag
 $asignaciones = @($ast.FindAll({ $args[0] -is [System.Management.Automation.Language.AssignmentStatementAst] }, $true) | ForEach-Object {
   if ($_.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and -not $_.Left.VariablePath.DriveName) { 'variable' } else { $_.Left.Extent.Text } })
 $cadenas = @($ast.FindAll({ $args[0] -is [System.Management.Automation.Language.StringConstantExpressionAst] -or $args[0] -is [System.Management.Automation.Language.ExpandableStringExpressionAst] }, $true) | ForEach-Object { [string]$_.Value })
+$comentarios = @($tokens | Where-Object { $_.Kind -eq 'Comment' } | ForEach-Object { $_.Text })
+$tipos = @($ast.FindAll({ $args[0] -is [System.Management.Automation.Language.TypeExpressionAst] -or $args[0] -is [System.Management.Automation.Language.TypeConstraintAst] }, $true) | ForEach-Object { $_.Extent.Text })
 $hechos = [pscustomobject]@{
   errores = @($fallos | ForEach-Object { $_.Message })
   comandos = $comandos; metodos = $metodos; redirecciones = $redirecciones; variables = $variables
-  asignaciones = $asignaciones; cadenas = $cadenas
+  asignaciones = $asignaciones; cadenas = $cadenas; comentarios = $comentarios; tipos = $tipos
   usos = $ast.UsingStatements.Count; requisitos = ($null -ne $ast.ScriptRequirements)
   base = [pscustomobject]@{ temp = [string]$env:TEMP; perfil = [string]$env:USERPROFILE; onedrive = [string]$env:OneDrive }
 }
@@ -696,11 +716,111 @@ def _formas(n: str) -> str:
     return " o ".join("«" + " ".join((n, *f)) + "»" for f in NATIVOS_LECTURA[n])
 
 
-def veredicto(hechos: dict, comando: str, vetadas: list[str] | None = None) -> Veredicto:
+# ─────────────────────────── con administrador (508) ───────────────────────────
+
+_LANZA = "lanza otro programa o guion: lo que correría no es lo que lees"
+#: Lo que no se acepta en una orden con administrador aunque él diga que sí,
+#: por el nombre del comando. Además de `NUNCA_COMANDOS`.
+NUNCA_COMANDOS_ADMIN = {
+    **{n: _LANZA for n in ("start-process", "saps", "start", "add-type", "new-object", "cmd", "wscript", "cscript",
+                            "mshta", "rundll32", "regsvr32", "invoke-item", "ii", "start-job", "start-threadjob",
+                            "invoke-wmimethod", "invoke-cimmethod", "set-alias", "new-alias", "sal", "nal",
+                            "import-module", "ipmo", "wmic", "msiexec", "regedit", "regedt32", "forfiles",
+                            "bitsadmin", "pcalua", "explorer", "conhost", "hh", "msbuild", "installutil", "regasm",
+                            "regsvcs", "cmstp", "odbcconf", "mavinject", "presentationhost", "at", "runonce",
+                            "scriptrunner", "syncappvpublishingserver", "control", "msdt", "certreq",
+                            "invoke-command", "start-scheduledtask", "new-pssession")},
+    "netsh": "la red no se toca con administrador", "route": "la red no se toca con administrador",
+    "bcdedit": "el arranque de Windows no se toca", "bootrec": "el arranque de Windows no se toca",
+    "bcdboot": "el arranque de Windows no se toca", "reagentc": "el arranque de Windows no se toca",
+    "diskpart": "los discos no se borran ni se formatean desde aquí",
+    "format": "los discos no se borran ni se formatean desde aquí",
+    "vssadmin": "los puntos de restauración no se tocan: son lo que deshace esto",
+    "manage-bde": "BitLocker no se toca", "certutil": "los certificados no se tocan",
+    "restart-computer": "reiniciar o apagar la PC no lo decide una orden", "shutdown": "reiniciar o apagar la PC no lo decide una orden",
+    "stop-computer": "reiniciar o apagar la PC no lo decide una orden",
+    "mpcmdrun": "Defender no se toca", "winrm": "el acceso remoto a la PC no se abre",
+}
+#: Lo mismo, por lo escrito en la orden (minúsculas, con `/` como `\\`): una
+#: regla y por qué. Es una red, no una garantía (regla dura 22).
+VETOS_ADMIN = (
+    (r"\b(set|new|remove|disable|enable|rename|restart)-net\w*", "la red no se toca con administrador"),
+    (r"drivers\\etc|\\etc\\hosts", "el archivo hosts no se toca"),
+    (r"firewall|mpssvc", "el cortafuegos no se toca desde aquí"),
+    (r"mppreference|windefend|mpcmdrun|windows defender|\bsense\b", "Defender no se toca"),
+    (r"policies\\system|enablelua|consentpromptbehavior|promptonsecuredesktop", "el control de cuentas (UAC) no se toca"),
+    (r"-localuser\b|-localgroup(member)?\b", "las cuentas de Windows no se tocan"),
+    (r"bcdedit|bootrec|reagentc|bcdboot", "el arranque de Windows no se toca"),
+    (r"clear-disk|format-volume|initialize-disk|remove-partition|diskpart|set-disk|resize-partition",
+     "los discos no se borran ni se formatean desde aquí"),
+    (r"vssadmin|shadowcopy|disable-computerrestore|systemrestore|remove-computerrestorepoint|\bsrclient\b",
+     "los puntos de restauración no se tocan: son lo que deshace esto"),
+    (r"bitlocker|manage-bde", "BitLocker no se toca"),
+    (r"wslservice|lxssmanager|vmcompute|ext4\.vhdx|\bhns\b|vmms", "lo que hace correr WSL no se toca"),
+    (r"register-scheduledtask|set-scheduledtask|new-scheduledtask|new-service|set-service\s.*-startuptype"
+     r"|currentversion\\run|winlogon|image file execution options|\\startup\b|register-wmievent"
+     r"|register-cimindicationevent|set-wmiinstance|new-ciminstance|__eventfilter|currentcontrolset\\services\\[^\s]*"
+     r"(imagepath|servicedll)|imagepath|servicedll|\bicacls\b|takeown|set-acl",
+     "algo que se quede corriendo solo (tareas, servicios, arranque) no se deja con administrador"),
+    (r"\bcert:|import-certificate|import-pfxcertificate|certutil", "los certificados no se tocan"),
+    (r"set-executionpolicy|enable-psremoting|winrm|set-pssessionconfiguration", "la ejecución de guiones y el acceso remoto no se tocan"),
+    (r"restart-computer|stop-computer|shutdown|/reboot\b|\\reboot\b", "reiniciar o apagar la PC no lo decide una orden"),
+    (r"\.(ps1|psm1|bat|cmd|vbs|js|wsf|hta)\b", _LANZA),
+)
+#: Donde puede estar un programa que se llama por su ruta con administrador:
+#: ESTAS carpetas exactas de Windows, o Archivos de programa. No `C:\\Windows`
+#: entero: en `Temp`, `Tasks` o `spool\\drivers\\color` escribe cualquier
+#: usuario sin administrador (revisor de C-0575).
+CARPETAS_DE_SISTEMA = ("c:\\windows", "c:\\windows\\system32", "c:\\windows\\system32\\wbem",
+                       "c:\\windows\\system32\\windowspowershell\\v1.0", "c:\\windows\\syswow64")
+ARCHIVOS_DE_PROGRAMA = ("c:\\program files\\", "c:\\program files (x86)\\")
+
+
+def _nunca_admin(hechos: dict, comando: str) -> str | None:
+    """Lo que además no se acepta con administrador. Puro."""
+    if _lista(hechos.get("comentarios")):
+        # El revisor sólo lee la orden: un comentario sería el modelo
+        # hablándole al revisor al margen de lo que corre.
+        return "lleva comentarios (#): con administrador, la orden va sin nada escrito al margen"
+    if _lista(hechos.get("metodos")):
+        return "llama a métodos (.Algo()): con administrador, sólo comandos que se lean"
+    if _lista(hechos.get("tipos")):
+        return "usa tipos de .NET ([Algo]): con administrador, sólo comandos que se lean"
+    for c in _lista(hechos.get("comandos")):
+        crudo = str(c.get("nombre") or "").strip().lower().replace("/", "\\")
+        n = _nombre(crudo)
+        for nombre in (n, n.rsplit(".", 1)[0]):
+            if nombre in NUNCA_COMANDOS_ADMIN:
+                return NUNCA_COMANDOS_ADMIN[nombre]
+        if "\\" in crudo or crudo.startswith("."):
+            carpeta_prog = ntpath.dirname(crudo)
+            if ".." in crudo or not (carpeta_prog in CARPETAS_DE_SISTEMA or crudo.startswith(ARCHIVOS_DE_PROGRAMA)):
+                return f"«{c.get('nombre')}» no está en una carpeta del sistema: con administrador, sólo programas de Windows"
+        args = [str(e.get("texto") or "").lower() for e in _lista(c.get("elementos"))]
+        if n in ("net", "net1") and any(a in ("user", "localgroup", "users", "group") for a in args):
+            return "las cuentas de Windows no se tocan"
+        if n == "sc" and any(a in ("create", "config", "delete", "failure") for a in args):
+            return "algo que se quede corriendo solo (tareas, servicios, arranque) no se deja con administrador"
+        if n == "schtasks" and any(a in ("/create", "/change") for a in args):
+            return "algo que se quede corriendo solo (tareas, servicios, arranque) no se deja con administrador"
+        if n == "reg" and any(a in ("import", "load", "restore") for a in args):
+            return "importar o cargar un registro entero no se lee antes de aprobarlo"
+        if n == "cipher" and any(a.startswith("/w") for a in args):
+            return "los discos no se borran ni se formatean desde aquí"
+    texto = " ".join([comando, *_valores(hechos)]).lower().replace("/", "\\")
+    for patron, porque in VETOS_ADMIN:
+        if re.search(patron, texto):
+            return porque
+    return None
+
+
+def veredicto(hechos: dict, comando: str, vetadas: list[str] | None = None, *, admin: bool = False) -> Veredicto:
     """Qué es una orden, a partir de lo que vio el analizador. Puro: los tests
-    lo prueban sin Windows."""
+    lo prueban sin Windows. `admin`: si se va a correr con administrador
+    (`administrar`), con las reglas de más de `_nunca_admin`; una orden con
+    administrador nunca es «lectura»."""
     motivos, nativo = _motivos_lectura(hechos)
-    lectura = not motivos and not _lista(hechos.get("errores"))
+    lectura = not motivos and not _lista(hechos.get("errores")) and not admin
     sin_vetadas = None
     if vetadas is None:
         # Sólo cambiar las necesita: mirar no llega a los archivos y sigue
@@ -710,6 +830,8 @@ def veredicto(hechos: dict, comando: str, vetadas: list[str] | None = None) -> V
         except SinVetadas as exc:
             vetadas, sin_vetadas = [], str(exc)
     nunca = _nunca(hechos, comando, lectura, vetadas) or sin_vetadas
+    if admin and not nunca:
+        nunca = _nunca_admin(hechos, comando)
     nombres = [str(c.get("nombre") or "") for c in _lista(hechos.get("comandos"))]
     return Veredicto(lectura=lectura and not nunca, nunca=nunca, motivos=motivos, comandos=nombres, nativo=nativo)
 
@@ -737,10 +859,22 @@ def analizar(comando: str, fin: float | None = None) -> dict:
     return _lanzar_guion(_datos("analizar", _validar(comando)), fin).get("hechos") or {}
 
 
-def clasificar(comando: str) -> Veredicto:
-    """Sólo analiza: qué es y por qué. No ejecuta nada."""
+def clasificar(comando: str, *, admin: bool = False) -> Veredicto:
+    """Sólo analiza: qué es y por qué. No ejecuta nada. `admin`: con las
+    reglas de una orden con administrador."""
     comando = _validar(comando)
-    return veredicto(analizar(comando), comando)
+    return veredicto(analizar(comando), comando, admin=admin)
+
+
+def huella(comando: str) -> str:
+    """El SHA-256 de la orden tal como se correría (`_validar`), en hex. Es lo
+    que el dueño aprueba (Pendientes la lleva) y lo que el guion elevado
+    vuelve a calcular sobre los bytes que ejecuta (508)."""
+    return hashlib.sha256(_validar(comando).encode("utf-8")).hexdigest()
+
+
+#: Para `administrar`, cuyo parámetro se llama como la función.
+_huella_de = huella
 
 
 def _nativo(nombre: str, args: tuple[str, ...], fin: float, t0: float) -> Resultado:
@@ -790,6 +924,372 @@ def cambiar(comando: str) -> Resultado:
     if v.nunca:
         raise Prohibida(v.nunca)
     return _resultado(_lanzar_guion(_datos("cambiar", comando), fin), t0)
+
+
+# ─────────────────────────── con administrador (508) ───────────────────────────
+#
+# Dos guiones fijos. El LANZADOR corre sin elevar: lee por la entrada el id y
+# la línea ya codificada del elevado, y pide a Windows que la corra como
+# administrador (`Start-Process -Verb RunAs`). Windows enseña entonces su
+# diálogo de UAC en la pantalla del dueño; si dice que no (1223) lo apunta él.
+# 🔴 Ni tarea programada ni servicio con administrador: cada vez, el diálogo.
+#
+# El ELEVADO es fijo salvo una primera línea de datos que sólo lleva base64,
+# hex, números y el id —`$o` la orden en UTF-8 y base64, `$h` su SHA-256, `$l`
+# la hora límite (segundos UNIX), `$t` el tope, `$i` el id—, así que nada de lo
+# que trae puede cambiar lo que hace. Calcula la huella SOBRE LOS MISMOS BYTES
+# que luego ejecuta, sin releer nada, y no corre si no casa o si ya pasó la
+# hora: un diálogo aceptado media hora después actuaría sobre otra máquina.
+GUION_LANZADOR = r"""
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$d = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd().Trim())) | ConvertFrom-Json
+$id = [string]$d.id
+if ($id -notmatch '^[0-9a-f]{16}$') { exit 2 }
+$carpeta = Join-Path ([IO.Path]::GetTempPath()) 'hub-admin'
+[void][IO.Directory]::CreateDirectory($carpeta)
+$archivo = Join-Path $carpeta ($id + '.json')
+# Ya administrador, RunAs no enseña el diálogo: no se lanza nada (C-0579).
+if (([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+  $r = [pscustomobject]@{ uac = 'sin_aviso'; codigo = 0; salida = ''; errores = @([string]$d.sin_aviso); punto = $null; recortada = $false }
+  [IO.File]::WriteAllText($archivo + '.tmp', ($r | ConvertTo-Json -Compress -Depth 4), [Text.Encoding]::UTF8)
+  Move-Item -LiteralPath ($archivo + '.tmp') -Destination $archivo -Force
+  exit 7
+}
+$ps = Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0\powershell.exe'
+try {
+  Start-Process -FilePath $ps -Verb RunAs -WindowStyle Hidden -ArgumentList @('-NoProfile', '-NonInteractive', '-EncodedCommand', [string]$d.linea) | Out-Null
+} catch {
+  $n = 0; $e = $_.Exception
+  while ($e) { if ($e -is [ComponentModel.Win32Exception]) { $n = $e.NativeErrorCode }; $e = $e.InnerException }
+  $uac = 'fallo'; if ($n -eq 1223) { $uac = 'rechazado' }
+  $r = [pscustomobject]@{ uac = $uac; codigo = $n; salida = ''; errores = @($_.Exception.Message); punto = $null; recortada = $false }
+  [IO.File]::WriteAllText($archivo + '.tmp', ($r | ConvertTo-Json -Compress -Depth 4), [Text.Encoding]::UTF8)
+  Move-Item -LiteralPath ($archivo + '.tmp') -Destination $archivo -Force
+}
+"""
+# El elevado, en cuatro trozos fijos: el entorno (PATH, módulos y dónde deja
+# el resultado), las comprobaciones (huella, hora, que se entienda), el punto
+# de restauración y correrla. Separados para que un test pueda leer y probar
+# las comprobaciones sin crear un punto ni correr nada (C-0575).
+_ELEVADO_ENTORNO = r"""
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+# Sólo programas y módulos del sistema: lo de Documentos o del PATH del
+# usuario lo puede escribir cualquier proceso suyo sin administrador.
+$sis = [Environment]::GetFolderPath('System')
+$env:PATH = $sis + ';' + (Join-Path $sis 'Wbem') + ';' + $PSHOME
+$env:PSModulePath = Join-Path $PSHOME 'Modules'
+$carpeta = Join-Path ([IO.Path]::GetTempPath()) 'hub-admin'
+[void][IO.Directory]::CreateDirectory($carpeta)
+$archivo = Join-Path $carpeta ($i + '.json')
+function Dejar($r) {
+  [IO.File]::WriteAllText($archivo + '.tmp', ($r | ConvertTo-Json -Compress -Depth 4), [Text.Encoding]::UTF8)
+  Move-Item -LiteralPath ($archivo + '.tmp') -Destination $archivo -Force
+}
+function Fallo($uac, $codigo, $porque, $punto) {
+  Dejar ([pscustomobject]@{ uac = $uac; codigo = $codigo; salida = ''; errores = @($porque); punto = $punto; recortada = $false })
+}
+"""
+_ELEVADO_COMPROBAR = r"""
+$bytes = [Convert]::FromBase64String($o)
+$calculada = -join ([Security.Cryptography.SHA256]::Create().ComputeHash($bytes) | ForEach-Object { $_.ToString('x2') })
+if ($calculada -cne $h) { Fallo 'aceptado' (-3) 'no la corro: la orden no es la que aprobaste (su huella no casa)' $null; exit 3 }
+if ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds() -gt $l) { Fallo 'caducado' (-4) 'no la corro: aceptaste el diálogo pasada la hora límite' $null; exit 4 }
+$texto = [Text.Encoding]::UTF8.GetString($bytes)
+try { [void][ScriptBlock]::Create($texto) } catch { $porque = 'no se entiende la orden: ' + $_.Exception.Message; Fallo 'aceptado' (-6) $porque $null; exit 6 }
+Dejar ([pscustomobject]@{ estado = 'corriendo'; uac = 'aceptado' })
+"""
+_ELEVADO_PUNTO = r"""
+function Ultimo { try { Get-ComputerRestorePoint -ErrorAction Stop | Sort-Object SequenceNumber | Select-Object -Last 1 } catch { $null } }
+# Sólo vale uno de las últimas 24 h: es lo que Windows no deja repetir. Uno
+# más viejo no deshace lo de hoy, y si no se sabe su fecha, no vale.
+function Reciente($p) { try { [Management.ManagementDateTimeConverter]::ToDateTime($p.CreationTime) -gt (Get-Date).AddHours(-24) } catch { $false } }
+function Fecha($p) { try { [Management.ManagementDateTimeConverter]::ToDateTime($p.CreationTime).ToString('yyyy-MM-dd HH:mm') } catch { [string]$p.CreationTime } }
+$antes = Ultimo
+$avisos = $null; $porque = ''
+try { Checkpoint-Computer -Description ('hub ' + $i) -RestorePointType 'MODIFY_SETTINGS' -WarningVariable avisos -WarningAction SilentlyContinue } catch { $porque = $_.Exception.Message }
+$despues = Ultimo
+if ($despues -and (-not $antes -or $despues.SequenceNumber -ne $antes.SequenceNumber)) {
+  $punto = [pscustomobject]@{ nuevo = $true; fecha = (Fecha $despues); descripcion = [string]$despues.Description; aviso = '' }
+} elseif ($despues -and (Reciente $despues)) {
+  $punto = [pscustomobject]@{ nuevo = $false; fecha = (Fecha $despues); descripcion = [string]$despues.Description; aviso = ((@($avisos) + $porque) -join ' ').Trim() }
+} else {
+  $porque = ('no la corro: no pude crear un punto de restauración y no hay uno de las últimas 24 horas. ' + ((@($avisos) + $porque) -join ' ')).Trim()
+  Fallo 'aceptado' (-5) $porque $null; exit 5
+}
+"""
+_ELEVADO_CORRER = r"""
+# Donde arranca la orden: un programa con administrador busca ahí las DLL que
+# le falten, así que no puede ser una carpeta que escriba el usuario. Se crea
+# de una vez con permisos sólo de administradores y SYSTEM, y si ya existía
+# (alguien la preparó), no se corre.
+$trabajo = Join-Path (Join-Path ([Environment]::GetFolderPath('Windows')) 'Temp') ('hub-admin-' + $i)
+if (Test-Path -LiteralPath $trabajo) { Fallo 'aceptado' (-8) 'no la corro: su carpeta de trabajo ya existía' $punto; exit 8 }
+$permisos = New-Object Security.AccessControl.DirectorySecurity
+$permisos.SetAccessRuleProtection($true, $false)
+foreach ($sid in 'S-1-5-32-544', 'S-1-5-18') {
+  $permisos.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier($sid)), 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
+}
+[void][IO.Directory]::CreateDirectory($trabajo, $permisos)
+$rs = [System.Management.Automation.Runspaces.RunspaceFactory]::CreateRunspace()
+$rs.Open()
+$rs.SessionStateProxy.Path.SetLocation($trabajo) | Out-Null
+$ps = [PowerShell]::Create(); $ps.Runspace = $rs
+[void]$ps.AddScript($texto).AddCommand('Out-String').AddParameter('Width', 160)
+$salida = ''; $err = @(); $codigo = 0
+$espera = $ps.BeginInvoke()
+if ($espera.AsyncWaitHandle.WaitOne([int]$t * 1000)) {
+  try { $salida = (@($ps.EndInvoke($espera)) -join '') } catch { $err += $_.Exception.Message }
+} else {
+  $ps.Stop(); $err += ('no terminó en ' + $t + ' s: la paré'); $codigo = -7
+}
+foreach ($x in $ps.Streams.Error) { $err += $x.ToString() }
+$nativo = $rs.SessionStateProxy.GetVariable('LASTEXITCODE')
+if ($codigo -eq 0 -and $nativo) { $codigo = [int]$nativo } elseif ($codigo -eq 0 -and $err.Count) { $codigo = 1 }
+try { $rs.Close(); Remove-Item -LiteralPath $trabajo -Recurse -Force -ErrorAction Stop } catch { }
+$recortada = $salida.Length -gt [int]$m
+if ($recortada) { $salida = $salida.Substring(0, [int]$m) }
+Dejar ([pscustomobject]@{ uac = 'aceptado'; codigo = $codigo; salida = $salida; errores = $err; punto = $punto; recortada = $recortada })
+"""
+GUION_ELEVADO = _ELEVADO_ENTORNO + _ELEVADO_COMPROBAR + _ELEVADO_PUNTO + _ELEVADO_CORRER
+_LANZADOR_CODIFICADO = base64.b64encode(GUION_LANZADOR.encode("utf-16-le")).decode()
+#: Lo más larga que puede ser la línea de órdenes del elevado (la de Windows
+#: son 32 767 caracteres, con el programa delante). Medido el 11-dic: por
+#: `ShellExecuteEx`, una de 24 360 pasa entera.
+LINEA_MAX = 30_000
+#: Lo que espera el diálogo de UAC, y el tope de una orden elevada.
+ESPERA_UAC_S = 180
+TOPE_ADMIN_S = 1200
+#: Lo que se deja de más al recoger, sobre la espera y el tope: crear el
+#: punto de restauración tarda (medio minuto, a veces más).
+MARGEN_RECOGER_S = 300
+#: Lo que se deja de más tras la espera del aviso antes de darlo por no
+#: contestado: lanzar PowerShell y que el elevado deje su «corriendo».
+MARGEN_UAC_S = 60
+_ID = re.compile(r"[0-9a-f]{16}")
+#: Los lanzadores que siguen vivos, para recogerlos (sin esto quedarían
+#: zombis en un servicio que no se reinicia en días).
+_LANZADOS: list[subprocess.Popen] = []
+
+
+#: Lo que se dice si lo que sale de WSL ya es administrador (C-0579): con
+#: él, `Start-Process -Verb RunAs` no enseña el aviso de Windows, y la 508
+#: sólo vale con ese aviso. Medido el 11-dic: `whoami /groups` desde WSL daba
+#: «High Mandatory Level».
+SIN_AVISO = ("Tu WSL arranca como administrador, así que sin el aviso de Windows no lo hago. Hay que arrancar "
+             "WSL sin administrador (ficha C-0579).")
+#: Cuánto vale lo medido: no cambia sin reiniciar WSL, y medirlo lanza PowerShell.
+ADMIN_VALE_S = 300
+_ADMIN_MEDIDO: tuple[float, bool] | None = None
+_GUION_TOKEN = base64.b64encode(
+    "([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent())"
+    ".IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)".encode("utf-16-le")).decode()
+
+
+class SinAvisoDeWindows(RuntimeError):
+    """Lo que sale de WSL ya es administrador: no habría diálogo de UAC."""
+
+
+def wsl_es_administrador(*, refrescar: bool = False) -> bool:
+    """Si lo que este WSL lanza en Windows corre ya como administrador.
+    Medido en vivo (sólo mira su propio token) y recordado `ADMIN_VALE_S`.
+    Si no se puede medir, lanza: «no sé» no es «no»."""
+    global _ADMIN_MEDIDO
+    if not refrescar and _ADMIN_MEDIDO and time.monotonic() - _ADMIN_MEDIDO[0] < ADMIN_VALE_S:
+        return _ADMIN_MEDIDO[1]
+    ps = maquina.encontrar("powershell.exe")
+    if not ps:
+        raise diagnostico.SinWindows("No encuentro Windows debajo de esta máquina (falta powershell.exe).")
+    # Tope corto: lo mide también la pantalla Máquina, dentro de la petición.
+    r = subprocess.run([ps, "-NoProfile", "-NonInteractive", "-EncodedCommand", _GUION_TOKEN], capture_output=True,
+                       timeout=10, cwd=str(Path(ps).parent), stdin=subprocess.DEVNULL)
+    texto = diagnostico.texto_consola(r.stdout).strip().lower()
+    if texto not in ("true", "false"):
+        raise RuntimeError(f"no pude saber si WSL corre como administrador ({texto[:80] or 'sin salida'})")
+    _ADMIN_MEDIDO = (time.monotonic(), texto == "true")
+    return _ADMIN_MEDIDO[1]
+
+
+@dataclass
+class Lanzada:
+    id: str
+    archivo: str
+    #: Hasta cuándo puede tardar en dejar su resultado, corriendo ya.
+    fin: float
+    #: Hasta cuándo puede faltar del todo: pasado esto sin nada, nadie
+    #: aceptó el aviso (el elevado deja «corriendo» nada más arrancar).
+    fin_uac: float | None = None
+
+
+@dataclass
+class ResultadoAdmin:
+    #: `aceptado`, `rechazado` (dijo que no en el diálogo: 1223), `caducado`
+    #: (no contestó a tiempo, o aceptó tarde), `sin_aviso` (el lanzador ya era
+    #: administrador: no se pidió nada, C-0579) o `fallo` (Windows no lanzó nada).
+    uac: str
+    codigo: int | None
+    salida: str
+    errores: list[str]
+    #: El punto de restauración: `{nuevo, fecha, descripcion, aviso}`, o None.
+    punto: dict | None
+    recortada: bool = False
+
+
+def linea_elevada(comando: str, huella_: str, limite: float, id_: str, tope_s: int = TOPE_ADMIN_S) -> str:
+    """El `-EncodedCommand` del guion elevado: la línea de datos y el guion
+    fijo, en UTF-16 y base64. Puro (lo leen los tests). `ValueError` si no
+    cabe en la línea de órdenes de Windows."""
+    if not _ID.fullmatch(id_ or "") or not re.fullmatch(r"[0-9a-f]{64}", huella_ or ""):
+        raise ValueError("id o huella mal formados")
+    datos = (f"$o='{base64.b64encode(_validar(comando).encode('utf-8')).decode()}';$h='{huella_}';"
+             f"$l={int(limite)};$t={int(tope_s)};$m={SALIDA_MAX};$i='{id_}'")
+    linea = base64.b64encode((datos + "\n" + GUION_ELEVADO).encode("utf-16-le")).decode()
+    if len(linea) > LINEA_MAX:
+        raise ValueError("la orden es demasiado larga para pedirla con administrador: pártela en pasos")
+    return linea
+
+
+def _temp_windows() -> Path:
+    """La carpeta temporal de Windows del dueño, vista desde WSL. La misma
+    que `[IO.Path]::GetTempPath()` en sus PowerShell: el elevado corre con su
+    usuario y su sesión."""
+    global _TEMP
+    if _TEMP is None:
+        ps = maquina.encontrar("powershell.exe")
+        if not ps:
+            raise diagnostico.SinWindows("No encuentro Windows debajo de esta máquina (falta powershell.exe).")
+        guion = base64.b64encode("[IO.Path]::GetTempPath()".encode("utf-16-le")).decode()
+        r = subprocess.run([ps, "-NoProfile", "-NonInteractive", "-EncodedCommand", guion], capture_output=True,
+                           timeout=30, cwd=str(Path(ps).parent), stdin=subprocess.DEVNULL)
+        _TEMP = desde_windows(diagnostico.texto_consola(r.stdout).strip())
+    return _TEMP
+
+
+_TEMP: Path | None = None
+
+
+def desde_windows(ruta: str) -> Path:
+    """`C:\\Users\\x` → `/mnt/c/Users/x`. `ValueError` si no es una ruta de un disco."""
+    m = re.fullmatch(r"([A-Za-z]):\\(.*)", (ruta or "").strip().rstrip("\\"))
+    if not m:
+        raise ValueError(f"no es una ruta de Windows: {ruta!r}")
+    return Path(f"/mnt/{m.group(1).lower()}") / m.group(2).replace("\\", "/")
+
+
+def _carpeta_admin() -> Path:
+    return _temp_windows() / "hub-admin"
+
+
+def administrar(comando: str, *, huella: str, tope_s: int = TOPE_ADMIN_S, espera_uac_s: int = ESPERA_UAC_S) -> Lanzada:
+    """Pide correr `comando` como administrador. No espera: Windows enseña su
+    diálogo y el resultado lo recoge `recoger`. La única puerta que eleva (508).
+
+    🔴 `huella` es la que el dueño aprobó: si la orden ya no es ésa, no se
+    lanza nada. `Prohibida` si `veredicto(admin=True)` la veta."""
+    comando = _validar(comando)
+    if huella != _huella_de(comando):
+        raise Prohibida("la orden no es la que aprobaste: su huella no casa")
+    v = veredicto(analizar(comando), comando, admin=True)
+    if v.nunca:
+        raise Prohibida(v.nunca)
+    # Antes de nada que pida administrador: sin el aviso de Windows, no (508).
+    # El lanzador lo vuelve a mirar en su propio proceso.
+    if wsl_es_administrador():
+        raise SinAvisoDeWindows(SIN_AVISO)
+    ps = maquina.encontrar("powershell.exe")
+    if not ps:
+        raise diagnostico.SinWindows("No encuentro Windows debajo de esta máquina (falta powershell.exe).")
+    id_ = secrets.token_hex(8)
+    linea = linea_elevada(comando, huella, time.time() + espera_uac_s, id_, tope_s)
+    archivo = _carpeta_admin() / f"{id_}.json"
+    _recoger_lanzadores()
+    proc = subprocess.Popen([ps, "-NoProfile", "-NonInteractive", "-EncodedCommand", _LANZADOR_CODIFICADO],
+                            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            cwd=str(Path(ps).parent))
+    try:
+        proc.stdin.write(_entrada({"id": id_, "linea": linea, "sin_aviso": SIN_AVISO}))
+        proc.stdin.close()
+    except OSError:
+        proc.kill()
+        raise RuntimeError("no pude pasarle la orden a PowerShell") from None
+    _LANZADOS.append(proc)
+    ahora = time.time()
+    return Lanzada(id_, str(archivo), ahora + espera_uac_s + tope_s + MARGEN_RECOGER_S,
+                   ahora + espera_uac_s + MARGEN_UAC_S)
+
+
+def _recoger_lanzadores() -> None:
+    _LANZADOS[:] = [p for p in _LANZADOS if p.poll() is None]
+
+
+def recoger(id_: str, *, fin: float | None = None, fin_uac: float | None = None) -> ResultadoAdmin | None:
+    """El resultado de una orden lanzada con `administrar`, o None si aún no
+    lo hay. Con `fin_uac` (el de su `Lanzada`), pasado sin que haya nada es
+    `caducado`: nadie contestó el diálogo. Con `fin`, pasado sin resultado
+    final, también se da por acabado. Lo leído se borra."""
+    if not _ID.fullmatch(id_ or ""):
+        raise ValueError("id mal formado")
+    _recoger_lanzadores()
+    carpeta = _carpeta_admin()
+    archivo = carpeta / f"{id_}.json"
+    try:
+        datos = json.loads(archivo.read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        datos = None
+    except ValueError:
+        datos = None            # a medio escribir no queda: se escribe aparte y se mueve
+    ahora = time.time()
+    vencido = (fin is not None and ahora > fin) or (not isinstance(datos, dict) and fin_uac is not None
+                                                     and ahora > fin_uac)
+    if not isinstance(datos, dict) or datos.get("estado") == "corriendo":
+        if not vencido:
+            return None
+        aceptado = isinstance(datos, dict)
+        _borrar(carpeta, id_)
+        return ResultadoAdmin("aceptado" if aceptado else "caducado", None, "",
+                              ["aceptaste el diálogo pero no dejó resultado a tiempo: míralo en la PC"
+                               if aceptado else "nadie aceptó el diálogo de Windows a tiempo: no se corrió nada"],
+                              None)
+    _borrar(carpeta, id_)
+    punto = datos.get("punto") if isinstance(datos.get("punto"), dict) else None
+    codigo = datos.get("codigo")
+    return ResultadoAdmin(str(datos.get("uac") or "fallo"), int(codigo) if isinstance(codigo, int) else None,
+                          str(datos.get("salida") or "").replace("\r", ""),
+                          [str(e) for e in _lista(datos.get("errores"))], punto, bool(datos.get("recortada")))
+
+
+def _borrar(carpeta: Path, id_: str) -> None:
+    import shutil
+    (carpeta / f"{id_}.json").unlink(missing_ok=True)
+    shutil.rmtree(carpeta / f"{id_}.d", ignore_errors=True)
+
+
+def legible_admin(r: ResultadoAdmin) -> str:
+    """Para el chat: si lo aceptó, el punto de restauración y lo que salió."""
+    if r.uac == "sin_aviso":
+        return SIN_AVISO
+    if r.uac == "rechazado":
+        return "No lo aceptaste en el diálogo de Windows: no se corrió nada."
+    if r.uac == "caducado":
+        return "No se corrió nada: " + ("; ".join(r.errores) or "el diálogo de Windows caducó") + "."
+    if r.uac != "aceptado":
+        return "Windows no lanzó la orden: " + ("; ".join(r.errores) or "sin más detalle")
+    partes = []
+    if r.punto:
+        if r.punto.get("nuevo"):
+            partes.append(f"Punto de restauración creado ({r.punto.get('fecha')}).")
+        else:
+            partes.append(f"Ya había un punto de restauración de las últimas 24 horas ({r.punto.get('fecha')}, "
+                          f"«{r.punto.get('descripcion')}»): Windows no crea otro, uso ése.")
+    partes.append(r.salida.rstrip() or "(no escribió nada)")
+    if r.recortada:
+        partes.append(f"[recortado a {SALIDA_MAX} caracteres]")
+    if r.errores:
+        partes.append("Errores: " + " | ".join(r.errores)[:1500])
+    if r.codigo not in (None, 0):
+        partes.append(f"(código {r.codigo})")
+    return "\n".join(partes)
 
 
 def legible(r: Resultado) -> str:

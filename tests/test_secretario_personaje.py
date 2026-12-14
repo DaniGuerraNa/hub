@@ -310,7 +310,7 @@ def test_el_personaje_es_la_pestana_que_sigue_por_todas_las_pantallas(cliente):
     # cuenta de sus asuntos para el globo, C-0201).
     assert json.loads(re.search(r"data-espera='([^']*)'", pestana).group(1)) == {
         "solicitudes": 0, "resumenes": 0, "resumiendo": 0, "encargos": [], "investigaciones": 0, "investigando": 0,
-        "asuntos": {"nuevas": 0, "total": 0}}
+        "investigando_avance": "", "asuntos": {"nuevas": 0, "total": 0}}
     assert '<symbol id="acc-buscar"' in html and "/static/avatar-secretario.js" in html
     # Una sola vez: un personaje por pantalla (el otro SVG es la plantilla de un acompañante).
     assert html.count('class="pj-satelites"') == 1

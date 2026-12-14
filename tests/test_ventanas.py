@@ -7,7 +7,6 @@ quien esté atacado en la terminal nativa.
 
 from __future__ import annotations
 
-import os
 
 import pytest
 
@@ -88,18 +87,64 @@ def test_renombrar_apunta_a_la_sesion_real(registro):
 
 def test_cerrar_apunta_al_panel_y_no_al_indice(registro, monkeypatch):
     """Decisión 396: `kill-window -t %N` mata la ventana de ese panel."""
-    monkeypatch.setattr(tmux, "servidor_pid", lambda: 42)
+    monkeypatch.setattr(tmux, "servidor", lambda: 42)
     assert tmux.cerrar_ventana_de("%7", 42) is True
     assert registro[-1] == ["kill-window", "-t", "%7"]
 
 
 def test_con_el_servidor_de_otro_muestreo_no_se_cierra_nada(registro, monkeypatch):
     """Los `%N` se reutilizan al reiniciar tmux."""
-    monkeypatch.setattr(tmux, "servidor_pid", lambda: 43)
+    monkeypatch.setattr(tmux, "servidor", lambda: 43)
     for servidor in (42, None, "", "x"):
         with pytest.raises(tmux.ServidorDistinto):
             tmux.cerrar_ventana_de("%7", servidor)
     assert registro == []
+
+
+def test_cerrar_ventana_con_el_mismo_pid_de_otro_arranque_no_mata_nada(registro, monkeypatch):
+    """C-0581: tras reiniciar WSL el servidor nuevo puede tener el pid del de
+    antes. Una página pintada con aquél llevaba el mismo número y mataba una
+    ventana ajena; con la época, «317:100» no es «317:200»."""
+    monkeypatch.setattr(tmux, "servidor", lambda: "317:200")
+    for servidor in ("317:100", "317", 317):
+        with pytest.raises(tmux.ServidorDistinto):
+            tmux.cerrar_ventana_de("%4", servidor)
+    assert registro == []
+    assert tmux.cerrar_ventana_de("%4", "317:200") is True
+    assert registro[-1] == ["kill-window", "-t", "%4"]
+
+
+def test_la_epoca_es_pid_e_inicio_y_sin_servidor_no_hay(monkeypatch):
+    respuestas = iter(["317:1797218507\n", "317\n", "\n"])
+    monkeypatch.setattr(tmux, "_correr", lambda args, entrada=None: next(respuestas))
+    assert tmux.servidor() == "317:1797218507"
+    assert tmux.servidor() is None, "un tmux que no da el arranque no da una época"
+    assert tmux.servidor() is None
+
+    def sin_servidor(args, entrada=None):
+        raise tmux.TmuxNoDisponible("no server running")
+    monkeypatch.setattr(tmux, "_correr", sin_servidor)
+    assert tmux.servidor() is None
+
+
+def test_la_epoca_de_servidor_y_la_de_listar_ventanas_son_la_misma_con_tmux_de_verdad(tmp_path, monkeypatch):
+    """Dos lecturas de la época: la de la puerta y la de cada ventana. Si
+    dieran valores distintos, ninguna ventana se podría cerrar (C-0581)."""
+    import os
+    zocalo = arnes_tmux.nombre("epoca")
+    monkeypatch.setenv("HUB_TMUX_SOCKET", zocalo)
+    try:
+        tmux._correr(["new-session", "-d", "-s", "epoca", "-c", str(tmp_path)])
+        epoca = tmux.servidor()
+        pid, inicio = epoca.split(":")
+        assert os.path.exists(f"/proc/{pid}"), "el pid es el del servidor de verdad"
+        assert tmux._correr(["display-message", "-p", "#{start_time}"]).strip() == inicio
+        assert [v["servidor"] for v in tmux.listar_ventanas("epoca")] == [epoca]
+        with pytest.raises(tmux.ServidorDistinto):
+            tmux.cerrar_ventana_de(tmux.listar_ventanas("epoca")[0]["pane_id"], f"{pid}:{int(inicio) - 1}")
+        assert [v["nombre"] for v in tmux.listar_ventanas("epoca")], "no se cerró nada"
+    finally:
+        arnes_tmux.apagar(zocalo)
 
 
 @pytest.mark.parametrize("malicioso", ["work; kill-server", "$(whoami)", "a b", "../x"])
@@ -230,8 +275,7 @@ def test_una_ventana_nueva_va_detras_de_la_ultima_aunque_haya_un_hueco(tmp_path)
 def test_cerrar_por_el_panel_con_tmux_de_verdad(tmp_path, monkeypatch):
     """Con un servidor propio: la ventana del panel muere, las otras no, y el
     segundo clic dice «ya estaba cerrada» en vez de matar otra (C-0227)."""
-    # Con el pid y no con el nombre del test, que es el mismo en dos pasadas a la vez.
-    zocalo = f"cerrar-panel-{os.getpid()}"
+    zocalo = arnes_tmux.nombre("cerrar-panel")
     monkeypatch.setenv("HUB_TMUX_SOCKET", zocalo)
     sesion = "cerrar-prueba"
     tmux._correr(["new-session", "-d", "-s", sesion, "-n", "a", "-c", str(tmp_path)])
@@ -240,7 +284,7 @@ def test_cerrar_por_el_panel_con_tmux_de_verdad(tmp_path, monkeypatch):
         tmux.nueva_ventana(sesion, str(tmp_path), "c")
         ventanas = tmux.listar_ventanas(sesion)
         b = next(v for v in ventanas if v["nombre"] == "b")
-        assert b["pane_id"].startswith("%") and b["servidor"] == tmux.servidor_pid()
+        assert b["pane_id"].startswith("%") and b["servidor"] == tmux.servidor()
 
         assert tmux.cerrar_ventana_de(b["pane_id"], b["servidor"]) is True
         assert [v["nombre"] for v in tmux.listar_ventanas(sesion)] == ["a", "c"]
@@ -259,7 +303,7 @@ def test_cerrar_la_ultima_ventana_no_se_anuncia_como_una_sesion_perdida(tmp_path
     (arquitecto, C-0227). Con tmux de verdad en su propio servidor."""
     from hub import api, snapshotter, web
 
-    zocalo = f"cerrar-ultima-{os.getpid()}"
+    zocalo = arnes_tmux.nombre("cerrar-ultima")
     monkeypatch.setenv("HUB_TMUX_SOCKET", zocalo)
     tmux._correr(["new-session", "-d", "-s", "sola", "-c", str(tmp_path)])
     try:
@@ -270,7 +314,7 @@ def test_cerrar_la_ultima_ventana_no_se_anuncia_como_una_sesion_perdida(tmp_path
 
         assert web._cerrar_ventana(panel["pane_id"], servidor) == (True, "")
 
-        assert tmux.servidor_pid() is None
+        assert tmux.servidor() is None
         assert api.paneles_abiertos(con) == []
         assert api.recuperacion_pendiente(con) is None
         # Y sigue así en la vuelta siguiente del demonio, con tmux apagado: la

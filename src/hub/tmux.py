@@ -203,16 +203,31 @@ def version() -> str | None:
     return m.group(1) if m else ""
 
 
-def servidor_pid() -> int | None:
-    """Identifica el 'epoch' del servidor de tmux.
+# La época del servidor, para las dos lecturas que la sacan: `servidor` y el
+# último campo de `listar_ventanas`. Tienen que dar el mismo valor, y por eso
+# es una sola cadena (C-0581).
+_FORMATO_EPOCA = "#{pid}:#{start_time}"
+_EPOCA_VALIDA = re.compile(r"\d+:\d+")
+
+
+def servidor() -> str | None:
+    """La época del servidor de tmux, «pid:inicio»; sin servidor, None.
 
     Si cambia entre dos snapshots, hubo un reinicio: es como se detecta que se
-    perdió una sesión de trabajo sin depender de ningún hook.
+    perdió una sesión de trabajo sin depender de ningún hook. Y con ella van
+    `binding` y `descartado`, porque un `%N` sólo es la misma ventana mientras
+    viva su servidor.
+
+    🔴 No basta el pid (C-0581, decisión 511): tras reiniciar WSL los pid
+    vuelven a empezar, y el servidor nuevo tuvo el mismo que uno anterior. El
+    corte no se vio y adoptó los vínculos de aquél, cuyos `%N` eran otras
+    ventanas. El arranque (`#{start_time}`, en segundos) los distingue.
     """
     try:
-        return int(_correr(["display-message", "-p", "#{pid}"]).strip())
-    except (TmuxNoDisponible, ValueError):
+        epoca = _correr(["display-message", "-p", _FORMATO_EPOCA]).strip()
+    except TmuxNoDisponible:
         return None
+    return epoca if _EPOCA_VALIDA.fullmatch(epoca) else None
 
 
 def _titulo_por_defecto() -> set[str]:
@@ -338,8 +353,8 @@ _FORMATO_VENTANA = (
     "#{window_width}\t"
     # El panel activo y el servidor: con ellos se cierra la ventana (396), y
     # salen de la misma llamada que el índice. Al final, para no mover los de
-    # antes.
-    "#{pane_id}\t#{pid}"
+    # antes. El servidor es su época, la misma cadena que `servidor()` (C-0581).
+    "#{pane_id}\t" + _FORMATO_EPOCA
 )
 
 
@@ -427,7 +442,8 @@ def listar_ventanas(session: str, dados: dict[int, Iterable[str]] | None = None)
                 "ancho": int(campos[8]) if len(campos) > 8 and campos[8].isdigit() else None,
                 "cwd": cwd,
                 "pane_id": campos[9] if len(campos) > 9 else "",
-                "servidor": int(campos[10]) if len(campos) > 10 and campos[10].isdigit() else None,
+                "servidor": (campos[10] if len(campos) > 10 and _EPOCA_VALIDA.fullmatch(campos[10])
+                             else None),
             }
         )
     return ventanas
@@ -683,25 +699,23 @@ class ServidorDistinto(RuntimeError):
     ahora: su `%N` puede ser hoy otra ventana."""
 
 
-def cerrar_ventana_de(pane_id: str, servidor: int | str | None) -> bool:
+def cerrar_ventana_de(pane_id: str, epoca: str | None) -> bool:
     """Mata la ventana que contiene `pane_id` y todo lo que corra dentro.
     Acción destructiva (decisión 396).
 
     Por el panel y no por `sesión:índice`: tmux reasigna los índices libres,
     y el segundo clic sobre una fila vieja mataba otra ventana. Con `%N`, si
     el panel ya no existe tmux falla en vez de elegir otra: devuelve False
-    («ya estaba cerrada»). `servidor` es el `server_pid` del muestreo con el
-    que se pintó lo que se pulsó; los `%N` se reutilizan al reiniciar tmux, y
-    si no coincide no se cierra nada (`ServidorDistinto`)."""
+    («ya estaba cerrada»). `epoca` es la del servidor del muestreo con el
+    que se pintó lo que se pulsó (`servidor()`); los `%N` se reutilizan al
+    reiniciar tmux, y si no coincide no se cierra nada (`ServidorDistinto`).
+    Se compara como texto: con el pid a secas, una página pintada antes de
+    reiniciar WSL pasaba con el mismo pid y mataba otra ventana (C-0581)."""
     validar_panel(pane_id)
-    try:
-        esperado = int(servidor) if servidor is not None else None
-    except (TypeError, ValueError):
-        esperado = None
-    actual = servidor_pid()
+    actual = servidor()
     if actual is None:
         return False  # sin servidor no queda ninguna ventana abierta
-    if esperado != actual:
+    if epoca is None or str(epoca) != str(actual):
         raise ServidorDistinto("tmux se reinició desde que se pintó esta página")
     try:
         _correr(["kill-window", "-t", pane_id])

@@ -418,6 +418,30 @@ def test_si_otra_sesion_echa_al_puente_lo_que_sabia_del_mac_se_olvida():
     correr(prueba())
 
 
+def test_con_la_0_5_12_despertar_sin_usb_lo_dice_con_lo_que_trajo_el_evento():
+    """La 0.5.12 quitó `getUSBState`: la comprobación de «sin USB» se saltaba y
+    decía «ya despierto» sin mandar nada (C-0582 del hub, revisión)."""
+    async def prueba():
+        falso = JetKVMFalso(Simulador(lineas=["x"]))
+        falso.sin_get_usb = True
+        url = await falso.arrancar()
+        kvm = JetKVM(url, "secreta")
+        try:
+            await kvm.conectar()
+            falso.poner_usb("not attached")
+            fin = time.monotonic() + 5
+            while kvm.usb != "not attached" and time.monotonic() < fin:
+                await asyncio.sleep(0.05)
+            with pytest.raises(AparatoNoDisponible, match="por USB"):
+                await kvm.despertar()
+            assert falso.despertares == 0
+        finally:
+            await kvm.cerrar()
+            await falso.parar()
+
+    correr(prueba())
+
+
 def test_un_firmware_que_empuja_el_usb_pero_no_contesta_a_preguntarlo_no_lo_pierde():
     async def prueba():
         falso = JetKVMFalso(Simulador(lineas=["x"]))

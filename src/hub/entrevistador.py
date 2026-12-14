@@ -441,7 +441,7 @@ def panel_vivo(con: sqlite3.Connection, slot_id: int) -> dict | None:
     from . import api, tmux
 
     candidatos: list[dict] = []
-    pid = tmux.servidor_pid()
+    pid = tmux.servidor()
     # 🔴 El snapshot sólo vale si es de ESTE servidor de tmux. Los `pane_id` se
     # reciclan al reiniciar —`%1` vuelve a ser el primer panel de otra cosa—, así
     # que un snapshot del epoch anterior puede señalar un identificador que hoy

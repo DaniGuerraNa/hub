@@ -16,7 +16,7 @@ from hub.registry import Atribuidor
 @pytest.fixture
 def escena(con, monkeypatch):
     con.execute("INSERT INTO proyecto (id, nombre, asiento) VALUES ('demo','Demo','/tmp/demo')")
-    monkeypatch.setattr(tmux, "servidor_pid", lambda: 100)
+    monkeypatch.setattr(tmux, "servidor", lambda: 100)
     monkeypatch.setattr(tmux, "rama_git", lambda cwd: None)
     monkeypatch.setattr(
         tmux,

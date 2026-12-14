@@ -26,7 +26,6 @@ marca. Es el aviso de que el invariante ya se sostiene.
 
 from __future__ import annotations
 
-import os
 import shutil
 
 import pytest
@@ -112,7 +111,7 @@ class Escena:
 def escena(tmp_path, monkeypatch):
     # Un servidor propio colgado del de la pasada: que lo de otros tests no
     # cuente aquí, y que al acabar no quede ni el servidor ni su socket.
-    zocalo = f"{os.environ['HUB_TMUX_SOCKET']}-inv"
+    zocalo = arnes_tmux.nombre("inv")
     monkeypatch.setenv("HUB_TMUX_SOCKET", zocalo)
     monkeypatch.delenv("TMUX", raising=False)
     # Las ventanas sin comando abren la shell de `SHELL`: una sin perfil.
@@ -353,6 +352,17 @@ def test_lanzar_desde_la_web_muestrea_una_vez_y_no_dos(escena, monkeypatch):
 # --------------------------------------------------------------------------- #
 
 
+def _dentro_de_quince_dias(monkeypatch) -> int:
+    """`api.ventanas_sin_uso` mirando desde quince días después: lo que acaba
+    de nacer ya lleva dos semanas sin uso (C-0565). También para la ruta que
+    cierra, que vuelve a mirar con ella."""
+    import functools
+    import time
+    futuro = int(time.time()) + 15 * 86400
+    monkeypatch.setattr(api, "ventanas_sin_uso", functools.partial(api.ventanas_sin_uso, ahora=futuro))
+    return futuro
+
+
 def test_las_shells_recien_nacidas_se_ofrecen_y_cerrar_las_marcadas_quita_solo_esas(escena, monkeypatch):
     """Con tmux de verdad: cada ventana nace con el servidor y, sin tocar,
     se ofrece. La del slot se da por usada (su actividad, después del
@@ -372,16 +382,18 @@ def test_las_shells_recien_nacidas_se_ofrecen_y_cerrar_las_marcadas_quita_solo_e
     leer = tmux.actividad_de_ventanas
     arranque, en_vivo = leer()
     assert arranque and set(en_vivo) == {("estudio", i) for i in por_nombre.values()}
-    assert all(arranque <= v["actividad"] <= arranque + api.MARGEN_DEL_ARRANQUE for v in en_vivo.values())
+    assert all(arranque <= v["actividad"] for v in en_vivo.values())
     assert all(p["pid"] > 0 and p["pane_id"].startswith("%") for v in en_vivo.values() for p in v["paneles"])
     usada = ("estudio", por_nombre["notas"])
 
+    futuro = _dentro_de_quince_dias(monkeypatch)
+
     def con_la_del_slot_usada():
         arranque, en_vivo = leer()
-        en_vivo[usada]["actividad"] = arranque + api.MARGEN_DEL_ARRANQUE + 1
+        en_vivo[usada]["actividad"] = futuro
         return arranque, en_vivo
     monkeypatch.setattr(tmux, "actividad_de_ventanas", con_la_del_slot_usada)
-    quietas = api.shells_quietas(escena.con, api.paneles_abiertos(escena.con))["ventanas"]
+    quietas = api.ventanas_sin_uso(escena.con, api.paneles_abiertos(escena.con))["ventanas"]
     assert sorted(v["ventana"] for v in quietas) == sorted([por_nombre["una"], por_nombre["dos"]])
     una = next(v["pane_id"] for v in quietas if v["ventana"] == por_nombre["una"])
     del_slot = api.paneles_de_slot(escena.con, notas)[0]["pane_id"]
@@ -570,7 +582,7 @@ def test_lo_que_usa_la_tarea_en_curso_no_es_resto_de_la_cerrada_ni_se_recoge(esc
     assert api.obtener_slot(escena.con, otro)["status"] == "archivado"
 
 
-def test_una_shell_en_la_que_se_acaba_de_lanzar_algo_no_se_cierra_aunque_llegue_marcada(escena):
+def test_una_shell_en_la_que_se_acaba_de_lanzar_algo_no_se_cierra_aunque_llegue_marcada(escena, monkeypatch):
     """Revisión cruzada de C-0352: al cerrar, «es una shell» salía de la
     muestra (hasta 20 s vieja) y, dentro del margen del arranque, el eco de
     teclear no saca la ventana de la lista. Es justo el momento de uso:
@@ -583,7 +595,8 @@ def test_una_shell_en_la_que_se_acaba_de_lanzar_algo_no_se_cierra_aunque_llegue_
     escena.web.post("/api/sesion/estudio/ventanas", json={"nombre": "una"}, headers=ORIGEN)
     escena.muestrear()
     una = {v["nombre"]: v["indice"] for v in escena.ventanas("estudio")}["una"]
-    [quieta] = [v for v in api.shells_quietas(escena.con, api.paneles_abiertos(escena.con))["ventanas"]
+    _dentro_de_quince_dias(monkeypatch)
+    [quieta] = [v for v in api.ventanas_sin_uso(escena.con, api.paneles_abiertos(escena.con))["ventanas"]
                 if v["ventana"] == una]
     servidor = str(api.snapshot_actual(escena.con)["server_pid"])
 
@@ -600,7 +613,7 @@ def test_una_shell_en_la_que_se_acaba_de_lanzar_algo_no_se_cierra_aunque_llegue_
     assert una in {v["indice"] for v in escena.ventanas("estudio")}
 
 
-def test_una_ventana_que_corre_un_guion_no_cuenta_como_shell_sin_usar(escena):
+def test_una_ventana_que_corre_un_guion_no_cuenta_como_shell_sin_usar(escena, monkeypatch):
     """Revisión cruzada de C-0352: con `sh x.sh` (o un comando compuesto)
     tmux dice `sh`, y dentro del margen la ventana salía como «sin usar»,
     aunque el guion esté esperando algo: la cifra se inflaba (regla 13). Sólo
@@ -615,7 +628,8 @@ def test_una_ventana_que_corre_un_guion_no_cuenta_como_shell_sin_usar(escena):
     por_nombre = {v["nombre"]: v["indice"] for v in escena.ventanas("estudio")}
     assert tmux.comando_de_panel(api.paneles_abiertos(escena.con)[0]["pane_id"]) in tmux.SHELLS
 
-    quietas = {v["ventana"] for v in api.shells_quietas(escena.con, api.paneles_abiertos(escena.con))["ventanas"]}
+    _dentro_de_quince_dias(monkeypatch)
+    quietas = {v["ventana"] for v in api.ventanas_sin_uso(escena.con, api.paneles_abiertos(escena.con))["ventanas"]}
     assert por_nombre["guion"] not in quietas and por_nombre["notas"] not in quietas
     assert quietas == {por_nombre["a secas"]}
 

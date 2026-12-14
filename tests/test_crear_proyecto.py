@@ -38,7 +38,7 @@ def escena(con, tmp_path, monkeypatch):
         tmux, "nueva_ventana",
         lambda s, d, n, c, e=None: (
             lanzados.append({"sesion": s, "ruta": d, "nombre": n, "comando": c}), 3)[1])
-    monkeypatch.setattr(tmux, "servidor_pid", lambda: 100)
+    monkeypatch.setattr(tmux, "servidor", lambda: 100)
     monkeypatch.setattr(tmux, "path_de_usuario", lambda extra=None: "/usr/bin")
     monkeypatch.setattr(tmux, "listar_paneles", lambda: [])
     monkeypatch.setattr(api, "paneles_abiertos", lambda c: [])

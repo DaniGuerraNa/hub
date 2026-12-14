@@ -138,6 +138,33 @@ def shell_en_reposo(pid: int, shells: frozenset[str] | set[str]) -> bool:
             and all(a in _OPCIONES_DE_SHELL for a in argv[1:]))
 
 
+def hijos(pid: int) -> list[int] | None:
+    """Los hijos directos de `pid`, de todos sus hilos (`/proc/pid/task/*/children`);
+    None si no se puede leer (C-0565). Un Claude Code ocioso no tiene ninguno
+    —medido el 10-dic en 2.1.322: 17 de 17 en la máquina del dueño, sin
+    servidores MCP locales—; uno con trabajo de fondo tiene el `bash` de su
+    herramienta."""
+    try:
+        return [int(h) for hilo in Path(f"/proc/{int(pid)}/task").iterdir()
+                for h in (hilo / "children").read_text().split()]
+    except (OSError, ValueError):
+        return None
+
+
+def desciende_de(pid: int, raiz: int, *, hasta: int = 8) -> bool:
+    """Si `pid` es `raiz` o cuelga de ella (subiendo por el padre, `hasta`
+    niveles). Lo que no se puede leer, no."""
+    actual = int(pid)
+    for _ in range(hasta + 1):
+        if actual == int(raiz):
+            return True
+        campos = _stat(actual)
+        if not campos or len(campos) < 2 or not campos[1].isdigit() or int(campos[1]) <= 1:
+            return False
+        actual = int(campos[1])
+    return False
+
+
 def _stat(pid: int) -> list[str] | None:
     """Los campos de /proc/pid/stat a partir del estado (campo 3).
 

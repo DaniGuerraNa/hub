@@ -105,6 +105,11 @@ CREATE TABLE IF NOT EXISTS nota_uso (
 );
 
 -- 🔴 Sólo vive aquí. «Voy a hacer X» (quien = 'yo') o «te pido X» (quien = otro).
+-- `estado`: abierto, hecho, descartado o caducado (sólo lo pone `caducar`,
+-- C-0566). `tocado`: la última vez que alguien lo apuntó, movió, editó o
+-- reabrió, el reloj de la caducidad; NULL en los de antes, que cuentan desde
+-- `creado`. `sugerido`: lo sacó el triaje y el dueño no lo ha validado; está
+-- abierto igual, no es un estado. Ninguna de las dos se reconstruye.
 CREATE TABLE IF NOT EXISTS compromiso (
     id           INTEGER PRIMARY KEY,
     quien        TEXT NOT NULL DEFAULT 'yo',
@@ -118,7 +123,9 @@ CREATE TABLE IF NOT EXISTS compromiso (
     origen       TEXT NOT NULL DEFAULT '',
     calendario   TEXT,
     creado       TEXT NOT NULL,
-    cerrado      TEXT
+    cerrado      TEXT,
+    tocado       TEXT,
+    sugerido     INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS compromiso_abierto ON compromiso (estado, recordar_en);
 
@@ -312,6 +319,19 @@ def conectar(r: Path | str | None = None) -> sqlite3.Connection:
     # copia. Sin `REFERENCES`: si el citado ya no está, la cita se queda vacía.
     if "responde_a" not in {f["name"] for f in con.execute("PRAGMA table_info(turno)")}:
         con.execute("ALTER TABLE turno ADD COLUMN responde_a INTEGER")
+    # La caducidad de los pendientes (C-0566, decisión 503): cuándo se tocó
+    # por última vez (los de antes, desde `creado`) y si lo sacó el triaje
+    # sin que el dueño lo validara (los de antes, validados: no se sabe).
+    columnas = {f["name"] for f in con.execute("PRAGMA table_info(compromiso)")}
+    if "tocado" not in columnas:
+        con.execute("ALTER TABLE compromiso ADD COLUMN tocado TEXT")
+    if "sugerido" not in columnas:
+        con.execute("ALTER TABLE compromiso ADD COLUMN sugerido INTEGER NOT NULL DEFAULT 0")
+    # Desde qué hilo se marca lo leído de terceros (C-0575): los de antes ya
+    # pudieron leer sin marca, y se dan por leídos. Una vez, al abrir la base
+    # con este código; en una base nueva, desde el primero.
+    con.execute("INSERT OR IGNORE INTO estado (clave, valor) SELECT ?, COALESCE(MAX(id), 0) + 1 FROM hilo",
+                (TERCEROS_DESDE,))
     return con
 
 
@@ -1025,9 +1045,15 @@ def _olvidar_nota(con: sqlite3.Connection, nid: int) -> int:
 
 def comprometer(con: sqlite3.Connection, que: str, *, quien: str = "yo", para_quien: str = "",
                 vence: str | None = None, recordar_en: str | None = None, evento: int | None = None,
-                origen: str = "") -> int:
+                origen: str = "", sugerido: bool = False) -> int:
     """Un compromiso nuevo, salvo que ya haya uno abierto igual (el triaje ve el
     mismo «mañana te lo mando» en dos mensajes seguidos).
+
+    `sugerido`: lo saca el triaje solo, sin que el dueño lo pidiera (C-0566,
+    decisión 503). Sólo el triaje lo pasa; lo que apunta él, pide al modelo o
+    deja un proyecto entra validado. Al juntarlo con uno igual, el triaje
+    nunca rebaja uno validado, y una puerta normal valida uno sugerido. El
+    reloj de un sugerido es `creado`: verlo otra vez en un chat no lo alarga.
 
     Si ya había uno igual y llegan fechas, **las fechas nuevas mandan**: «el de
     los PRs, recuérdamelo el lunes» sobre uno que vencía el martes pasado se
@@ -1048,11 +1074,15 @@ def comprometer(con: sqlite3.Connection, que: str, *, quien: str = "yo", para_qu
             reprogramar(con, igual["id"], vence=vence, recordar_en=recordar_en)
         elif vence:
             con.execute("UPDATE compromiso SET vence = ? WHERE id = ?", (vence, igual["id"]))
+        con.execute("UPDATE compromiso SET tocado = ?, sugerido = min(sugerido, ?) WHERE id = ?",
+                    (ahora(), int(sugerido), igual["id"]))
         return igual["id"]
+    momento = ahora()
     return con.execute(
-        "INSERT INTO compromiso (quien, para_quien, que, vence, recordar_en, evento, origen, creado)"
-        " VALUES (?,?,?,?,?,?,?,?)",
-        (quien or "yo", para_quien, que.strip(), vence, recordar_en, evento, origen, ahora())).lastrowid
+        "INSERT INTO compromiso (quien, para_quien, que, vence, recordar_en, evento, origen, creado, tocado,"
+        " sugerido) VALUES (?,?,?,?,?,?,?,?,?,?)",
+        (quien or "yo", para_quien, que.strip(), vence, recordar_en, evento, origen, momento, momento,
+         int(sugerido))).lastrowid
 
 
 #: Sin otra indicación, cuánto antes de un plazo con hora.
@@ -1116,35 +1146,42 @@ def reprogramar(con: sqlite3.Connection, id_: int, *, vence: str | None = None,
             recordar_en = cuando_avisar(vence, con_hora, antelacion_min(f["vence"], f["recordar_en"]) if f else None)
         con.execute("UPDATE compromiso SET vence = ? WHERE id = ?", (vence, id_))
     if recordar_en or vence:
-        con.execute("UPDATE compromiso SET recordar_en = ?, recordado = NULL, estado = 'abierto' WHERE id = ?",
-                    (recordar_en, id_))
+        # Mover uno cerrado lo reabre, también uno caducado: el gesto gana al reloj.
+        con.execute("UPDATE compromiso SET recordar_en = ?, recordado = NULL, estado = 'abierto', cerrado = NULL,"
+                    " tocado = ? WHERE id = ?", (recordar_en, ahora(), id_))
 
 
 def editar_compromiso(con: sqlite3.Connection, id_: int, *, que: str, vence: str | None,
-                      recordar_en: str | None) -> None:
+                      recordar_en: str | None, validar: bool = False) -> None:
     """Lo que el dueño corrige a mano: el texto y las dos fechas (UTC ISO o
-    None para quitarla). Si cambia el aviso, vuelve a quedar pendiente."""
+    None para quitarla). Si cambia el aviso, vuelve a quedar pendiente.
+
+    `validar`: lo pasan sólo los gestos del dueño (su «Editar», «En 1 h»),
+    no el triaje ni un proyecto, que también editan por aquí (C-0566)."""
     que = (que or "").strip()
     if not que:
         raise ValueError("el compromiso necesita texto")
     f = con.execute("SELECT recordar_en FROM compromiso WHERE id = ?", (id_,)).fetchone()
     if not f:
         raise ValueError("ese compromiso ya no existe")
-    con.execute("UPDATE compromiso SET que = ?, vence = ?, recordar_en = ? WHERE id = ?",
-                (que, vence, recordar_en, id_))
+    con.execute("UPDATE compromiso SET que = ?, vence = ?, recordar_en = ?, tocado = ?"
+                + (", sugerido = 0" if validar else "") + " WHERE id = ?",
+                (que, vence, recordar_en, ahora(), id_))
     if recordar_en != f["recordar_en"]:
         con.execute("UPDATE compromiso SET recordado = NULL WHERE id = ?", (id_,))
 
 
 def compromisos(con: sqlite3.Connection, estado: str | None = "abierto", n: int = 200, *,
                 quien: str | None = None, vence_antes: str | None = None,
-                evento: int | None = None) -> list[dict]:
+                evento: int | None = None, sugerido: bool | None = None) -> list[dict]:
     """Los abiertos, el que vence antes primero; los cerrados, el último que
     se cerró primero («¿qué hice esta semana?» no empieza por lo de octubre).
 
     `quien`: «yo» (lo que dijo que haría) u «otros» (lo que le pidieron);
     `vence_antes` (UTC): sólo los que tienen plazo hasta ese instante;
-    `evento`: sólo los que salieron de ese evento (una reunión, C-0380)."""
+    `evento`: sólo los que salieron de ese evento (una reunión, C-0380);
+    `sugerido`: True, sólo los que el triaje sacó y él no validó; False, los
+    demás (C-0566)."""
     filtros, params = [], []
     if estado:
         filtros.append("estado = ?")
@@ -1161,6 +1198,9 @@ def compromisos(con: sqlite3.Connection, estado: str | None = "abierto", n: int 
     if vence_antes:
         filtros.append("vence IS NOT NULL AND vence <= ?")
         params.append(vence_antes)
+    if sugerido is not None:
+        filtros.append("sugerido = ?")
+        params.append(int(sugerido))
     donde = ("WHERE " + " AND ".join(filtros)) if filtros else ""
     orden = ("vence IS NULL, vence, id" if estado == "abierto" else "cerrado DESC, id DESC" if estado
              else "id DESC")
@@ -1191,13 +1231,20 @@ def cerrar_compromiso(con: sqlite3.Connection, id_: int, estado: str = "hecho", 
                       solo_abierto: bool = False) -> None:
     """`solo_abierto`: no toca uno ya cerrado. Lo pide el aviso de un
     recordatorio, que puede ser de antes de cerrarlo: un «Hecho» viejo pasaba
-    un descartado a hecho y le cambiaba la hora de cierre (C-0407)."""
+    un descartado a hecho y le cambiaba la hora de cierre (C-0407). Uno
+    caducado sí pasa a hecho: caducar no es una decisión suya (C-0566).
+
+    «abierto» es reabrir: el reloj de la caducidad vuelve a cero y, si era
+    sugerido, queda validado (lo reabre él). «caducado» no se pone aquí:
+    sólo lo pone `caducar`."""
     if estado not in ("hecho", "descartado", "abierto"):
         raise ValueError("estado no válido")
+    abrir = estado == "abierto"
     # Uno que no existe se dice: «Hecho» desde un aviso viejo contestaba que sí (C-0407).
-    if not con.execute("UPDATE compromiso SET estado = ?, cerrado = ? WHERE id = ?"
-                       + (" AND estado = 'abierto'" if solo_abierto else ""),
-                       (estado, None if estado == "abierto" else ahora(), id_)).rowcount:
+    if not con.execute("UPDATE compromiso SET estado = ?, cerrado = ?"
+                       + (", tocado = ?, sugerido = 0" if abrir else "") + " WHERE id = ?"
+                       + (" AND estado IN ('abierto', 'caducado')" if solo_abierto else ""),
+                       (estado, None, ahora(), id_) if abrir else (estado, ahora(), id_)).rowcount:
         existe = con.execute("SELECT 1 FROM compromiso WHERE id = ?", (id_,)).fetchone()
         raise ValueError("ese compromiso ya está cerrado" if existe else "ese compromiso ya no existe")
 
@@ -1205,15 +1252,97 @@ def cerrar_compromiso(con: sqlite3.Connection, id_: int, estado: str = "hecho", 
 def aplazar_aviso(con: sqlite3.Connection, id_: int, minutos: int) -> str:
     """«En 1 h» desde el aviso de un recordatorio (C-0407): sólo la hora del
     aviso, por la misma puerta que «Editar» en Pendientes; el texto y el plazo
-    no se tocan. Uno ya cerrado no se vuelve a avisar. Devuelve la hora nueva (UTC)."""
+    no se tocan. Uno ya cerrado no se vuelve a avisar, salvo uno caducado: lo
+    pide él, y el gesto gana al reloj (C-0566); queda abierto y validado.
+    Devuelve la hora nueva (UTC)."""
     f = con.execute("SELECT que, vence, estado FROM compromiso WHERE id = ?", (id_,)).fetchone()
     if not f:
         raise ValueError("ese compromiso ya no existe")
-    if f["estado"] != "abierto":
+    if f["estado"] not in ("abierto", "caducado"):
         raise ValueError("ese compromiso ya está cerrado")
     nuevo = (datetime.fromisoformat(ahora()) + timedelta(minutes=minutos)).isoformat(timespec="seconds")
-    editar_compromiso(con, id_, que=f["que"], vence=f["vence"], recordar_en=nuevo)
+    with transaccion(con):
+        if f["estado"] == "caducado":
+            cerrar_compromiso(con, id_, "abierto")
+        editar_compromiso(con, id_, que=f["que"], vence=f["vence"], recordar_en=nuevo, validar=True)
     return nuevo
+
+
+def validar_compromiso(con: sqlite3.Connection, id_: int) -> None:
+    """«Quedármelo» (C-0566, decisión 503): uno que sacó el triaje pasa a ser
+    suyo, como si lo hubiera apuntado él, y su reloj vuelve a cero. Uno que
+    caducó mientras tanto se reabre: lo pide él. Uno hecho o descartado, no."""
+    f = con.execute("SELECT estado FROM compromiso WHERE id = ?", (id_,)).fetchone()
+    if not f:
+        raise ValueError("ese compromiso ya no existe")
+    if f["estado"] not in ("abierto", "caducado"):
+        raise ValueError("ese compromiso ya está cerrado")
+    con.execute("UPDATE compromiso SET sugerido = 0, tocado = ?, estado = 'abierto', cerrado = NULL WHERE id = ?",
+                (ahora(), id_))
+
+
+#: Días que un pendiente con plazo o aviso sigue abierto después del último
+#: de su plazo, su aviso y la última vez que se tocó (C-0566, decisión 503).
+CADUCA_VENCIDO_DIAS = 7
+#: Días sin tocarse que aguanta uno sin plazo ni aviso.
+CADUCA_SIN_FECHA_DIAS = 30
+#: Días que espera uno sugerido a que el dueño lo valide, desde que se creó.
+CADUCA_SUGERIDO_DIAS = 3
+
+
+def caducar(con: sqlite3.Connection, momento: str | None = None) -> list[int]:
+    """Pasa a «caducado» lo que ya no tiene sentido tener abierto (C-0566,
+    decisión 503; precisa el principio 9). Devuelve los ids.
+
+    - Con plazo o aviso: 7 días después del último de `vence`, `recordar_en`
+      y `tocado`. Del último: moverlo o editarlo lo alarga.
+    - Sin ninguno: 30 días sin tocarse (`tocado`, o `creado` en los de antes).
+    - 🔴 **Nunca uno con el aviso por salir** (`recordar_en` sin `recordado`):
+      `recordatorios.revisar` lo reintenta mientras no haya canal, y caducarlo
+      antes sería perder un aviso que él pidió.
+    - Sugerido (lo sacó el triaje y no lo validó): a los 3 días de `creado`,
+      salvo que su aviso caiga dentro de esos 3 días y no haya salido: «quedé
+      hoy a las diez» avisa igual. Se queda `sugerido`, para poder decir «sin
+      confirmar».
+
+    No se borra, no avisa ni sale en el parte: Pendientes lo enseña plegado
+    y «Reabrir» lo devuelve. Una sola sentencia: atómica por sí misma, sin
+    `transaccion`, que se niega dentro de otra. Todo en UTC, como se guarda;
+    la comparación es de texto ISO, que ordena igual que las fechas."""
+    instante = datetime.fromisoformat(momento or ahora())
+    instante = instante if instante.tzinfo else instante.replace(tzinfo=timezone.utc)
+    instante = instante.astimezone(timezone.utc)
+
+    def antes(dias: int) -> str:
+        return (instante - timedelta(days=dias)).isoformat(timespec="seconds")
+
+    filas = con.execute(
+        "UPDATE compromiso SET estado = 'caducado', cerrado = :ahora WHERE estado = 'abierto' AND ("
+        # Lo general: nunca con el aviso por salir.
+        " (NOT (recordar_en IS NOT NULL AND recordado IS NULL) AND ("
+        "   ((vence IS NOT NULL OR recordar_en IS NOT NULL)"
+        "    AND max(COALESCE(vence, ''), COALESCE(recordar_en, ''), COALESCE(tocado, creado)) < :vencido)"
+        "   OR (vence IS NULL AND recordar_en IS NULL AND COALESCE(tocado, creado) < :sin_fecha)))"
+        # Lo sugerido: desde que se creó, salvo un aviso suyo por salir dentro del plazo.
+        " OR (sugerido = 1 AND creado < :sugerido AND NOT (recordar_en IS NOT NULL AND recordado IS NULL"
+        "   AND recordar_en <= strftime('%Y-%m-%dT%H:%M:%S+00:00', creado, :plazo_sugerido))))"
+        " RETURNING id",
+        {"ahora": instante.isoformat(timespec="seconds"), "vencido": antes(CADUCA_VENCIDO_DIAS),
+         "sin_fecha": antes(CADUCA_SIN_FECHA_DIAS), "sugerido": antes(CADUCA_SUGERIDO_DIAS),
+         "plazo_sugerido": f"+{CADUCA_SUGERIDO_DIAS} days"}).fetchall()
+    return sorted(f[0] for f in filas)
+
+
+def marca_sugerido(compromiso, *, para_modelo: bool = False) -> str:
+    """Lo que se pone detrás de uno sugerido (C-0566), o "". Al dueño, corto;
+    al modelo, que no lo dé por suyo: lo detectó él mismo y nadie lo confirmó."""
+    try:
+        sugerido = compromiso["sugerido"]
+    except (KeyError, IndexError):
+        return ""
+    if not sugerido:
+        return ""
+    return " [sugerido: lo detectaste tú y él no lo confirmó; no lo des por suyo]" if para_modelo else " (sugerido)"
 
 
 def id_evento(con: sqlite3.Connection, fuente: str, id_externo: str) -> int | None:
@@ -1317,6 +1446,36 @@ def estados_fuentes(con: sqlite3.Connection) -> dict[str, dict]:
 def leer(con: sqlite3.Connection, clave: str, defecto=None):
     f = con.execute("SELECT valor FROM estado WHERE clave = ?", (clave,)).fetchone()
     return json.loads(f["valor"]) if f else defecto
+
+
+#: La marca de un hilo cuyo modelo ya leyó texto de terceros (C-0575, 508):
+#: en `estado`, sin tabla nueva. Sólo vive aquí y no se rehace (regla dura 1),
+#: pero perderla sólo le quita una red a `administrar_en_pc`, que sigue
+#: pidiendo su sí, la huella y el aviso de Windows.
+TERCEROS = "terceros:{}"
+TERCEROS_DESDE = "terceros_desde_hilo"
+
+
+def marcar_terceros(con: sqlite3.Connection, hilo: int | str | None, de: str = "") -> None:
+    """Apunta que el modelo de ese hilo leyó algo escrito por otros: una
+    herramienta de fuentes, un adjunto, una cita, lo que se le dijo sin él.
+    No se desmarca: el hilo entero queda así hasta que se cierra."""
+    if hilo in (None, ""):
+        return
+    clave = TERCEROS.format(int(hilo))
+    if leer(con, clave) is None:
+        poner(con, clave, {"desde": ahora(), "de": str(de)[:80]})
+
+
+def leyo_terceros(con: sqlite3.Connection, hilo: int | str | None) -> bool:
+    """Si en ese hilo el modelo leyó texto de terceros. Sin hilo, sí: no se
+    sabe de dónde viene, y «no sé» cierra."""
+    if hilo in (None, ""):
+        return True
+    desde = leer(con, TERCEROS_DESDE)
+    if desde is None or int(hilo) < int(desde):
+        return True              # nació antes de que se marcara: no se sabe
+    return leer(con, TERCEROS.format(int(hilo))) is not None
 
 
 def leer_sin_abrir(clave: str, defecto=None):

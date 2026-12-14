@@ -91,7 +91,7 @@ def vincular(con: sqlite3.Connection, pane_id: str, slot_id: int) -> None:
     que hace que la vista de trabajo lo enseñe atado **sin esperar 20 s**.
     """
     actual = api.snapshot_actual(con)
-    pid = tmux.servidor_pid()
+    pid = tmux.servidor()
     if pid is None:
         # Sin tmux alcanzable se usa el último epoch conocido. No es adivinar:
         # es exactamente lo que se hacía antes, y sigue siendo lo correcto

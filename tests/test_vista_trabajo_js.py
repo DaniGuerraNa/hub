@@ -1360,6 +1360,18 @@ def test_con_otro_servidor_de_tmux_no_se_toca_nada(tmp_path):
     assert _quitadas(_latido(tmp_path, ["%9"], 5151)) == []
 
 
+def test_con_la_epoca_de_la_pagina_el_latido_suelta_las_muertas(tmp_path):
+    """C-0581: la época es «pid:inicio». Con `Number` daba NaN y no se soltaba
+    nunca ninguna."""
+    r = _latido(tmp_path, ["%4", "%3"], "317:200", servidor_pagina="317:200")
+    assert r["errores"] == []
+    assert _quitadas(r) == ["quitada:0"]
+
+
+def test_con_el_mismo_pid_de_otro_arranque_no_se_toca_nada(tmp_path):
+    assert _quitadas(_latido(tmp_path, ["%9"], "317:200", servidor_pagina="317:100")) == []
+
+
 def test_sin_datos_del_muestreo_no_se_toca_nada(tmp_path):
     assert _quitadas(_latido(tmp_path, None, None)) == []
 

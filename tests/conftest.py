@@ -28,11 +28,39 @@ def _tmux_aparte():
     compartido no se podía limpiar —dos pasadas a la vez con el mismo
     `HUB_TMUX_SOCKET` se habrían tumbado las sesiones la una a la otra— y cada
     nombre dejaba su socket muerto en `/tmp/tmux-<uid>`.
+
+    🔴 Siempre con el prefijo `hub-tests-` (C-0564): con
+    `HUB_TMUX_SOCKET=revisor556` el nombre lo perdía y ningún barrido lo
+    reconocía. Y antes de nada se barren los de pasadas muertas, que una
+    matada con SIGKILL no apaga los suyos.
     """
-    zocalo = f"{os.environ.get('HUB_TMUX_SOCKET') or 'hub-tests'}-{os.getpid()}"
+    arnes_tmux.barrer_huerfanos()
+    zocalo = arnes_tmux.nombre(os.environ.get("HUB_TMUX_SOCKET") or "")
     os.environ["HUB_TMUX_SOCKET"] = zocalo
     yield
     arnes_tmux.apagar(zocalo)
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_sessionfinish(session, exitstatus):
+    """La suite falla si deja un tmux suyo (C-0564).
+
+    Corre después de los finalizadores de sesión: lo que siga aquí con el pid
+    de esta pasada lo creó un test que no lo apagó. Se dice cuál, se apaga para
+    que no se acumule, y la pasada sale en rojo aunque todo lo demás pasara."""
+    restos = arnes_tmux.de_esta_pasada()
+    if not restos:
+        return
+    for zocalo in restos:
+        arnes_tmux.apagar(zocalo)
+    informe = session.config.pluginmanager.get_plugin("terminalreporter")
+    texto = ("tmux de pruebas sin apagar al acabar (C-0564): " + ", ".join(restos)
+             + ". Registra su apagado con un finalizador en cuanto lo crees.")
+    if informe:
+        informe.write_line(texto, red=True)
+    else:
+        print(texto)
+    session.exitstatus = 1
 
 
 @pytest.fixture(autouse=True)
@@ -181,6 +209,9 @@ def _datos_aparte(tmp_path, monkeypatch):
     monkeypatch.setenv("HUB_SECRETARIO_CORREO", str(tmp_path / "secretos" / "correo"))
     # Y la llave del alta de los informes de fallos (C-0510): vive en `~/.secretos/`.
     monkeypatch.setenv("HUB_INFORMES_LLAVE", str(tmp_path / "secretos" / "hub-informes.env"))
+    # Y los lugares de la PC del secretario (decisión 506): sin esto, un test
+    # preguntaría a Windows y leería los Documentos de quien ejecuta.
+    monkeypatch.setenv("HUB_PERFIL_WINDOWS", str(tmp_path / "perfil-windows-que-no-existe"))
     # Telegram fija su carpeta al importarse: se mueve el atributo, no sólo la variable.
     from hub.secretario.fuentes import telegram as _telegram
     monkeypatch.setattr(_telegram, "POR_OMISION", tmp_path / "secretos" / "telegram")

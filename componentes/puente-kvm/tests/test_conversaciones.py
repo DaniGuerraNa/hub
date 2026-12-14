@@ -14,7 +14,6 @@ escribió, arranca de nuevo con el mismo id; si se usó, el segundo falla y no p
 import shlex
 import subprocess
 import time
-import uuid
 
 import pytest
 from fastapi.testclient import TestClient
@@ -23,6 +22,7 @@ from puente_kvm import config, conversaciones, terminal
 from puente_kvm.app import crear_app
 from puente_kvm.simulador import Simulador
 
+from . import tmux_pruebas
 from .ayuda import PERSONA
 
 FABLE = "claude-fable-5-2"
@@ -135,7 +135,7 @@ def claude_falso(carpeta, version: str = "2.1.322"):
 
 
 @pytest.fixture
-def puente(tmp_path, monkeypatch):
+def puente(tmp_path, monkeypatch, request):
     """El puente con un `claude` de mentira en las carpetas de una persona de mentira.
 
     La casa es de mentira a propósito: las carpetas de la persona van delante en
@@ -143,7 +143,7 @@ def puente(tmp_path, monkeypatch):
     """
     casa = tmp_path / "casa"
     claude_falso(casa / ".local" / "bin")
-    socket = f"puente-pruebas-{uuid.uuid4().hex[:6]}"
+    socket = tmux_pruebas.propio(request)
     monkeypatch.setenv("HOME", str(casa))
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
     monkeypatch.setenv("PUENTE_TMUX_SOCKET", socket)
@@ -151,7 +151,6 @@ def puente(tmp_path, monkeypatch):
     monkeypatch.delenv("PUENTE_TERMINAL_ORDEN", raising=False)
     with TestClient(crear_app(Simulador(lineas=["x"]), hosts={"testserver"})) as c:
         yield c, tmp_path
-    subprocess.run(["tmux", "-L", socket, "kill-server"], capture_output=True)
 
 
 def pantalla(texto: str, tope: float = 10) -> str:

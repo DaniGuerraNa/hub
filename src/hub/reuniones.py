@@ -317,14 +317,93 @@ def latido(datos: dict) -> dict:
 RUTA_DEL_HUB = re.compile(r"^/(?!/)[\w\-./?=&%#:+~@!,;]*$")
 
 
-def pedir_abrir(ruta: str) -> str:
-    """Encola una pantalla para que el agente la abra. Devuelve su id."""
-    if not RUTA_DEL_HUB.match(ruta or "") or "\\" in ruta:
-        raise ValueError(f"sólo se abren pantallas del hub («/trabajo», «/reuniones/…»), no «{ruta}»")
+# Desde la 0.4.0 del agente (decisión 505, enmienda la 313) abre además una
+# página http(s) y un archivo o carpeta de los lugares de la PC (C-0573).
+# 🔴 Se valida aquí y otra vez en el agente: `os.startfile` sobre un archivo
+# es EJECUTARLO, así que sólo extensiones de ver. La misma lista que
+# `EXTENSIONES_DE_VER` del agente (lo compara un test). Fuera: ejecutables,
+# guiones, accesos directos, instaladores, Office con macros y el viejo (que
+# también las lleva), HTML y todo lo que no esté.
+TIPOS_ABRIR = ("hub", "web", "archivo")
+EXTENSIONES_DE_VER = frozenset({
+    ".pdf", ".txt", ".md", ".csv", ".log",
+    ".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp",
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".heic",
+    ".mp3", ".wav", ".m4a", ".ogg", ".flac",
+    ".mp4", ".mkv", ".mov", ".avi", ".webm",
+})
+#: La versión del agente que sabe abrir web y archivos: a una anterior el
+#: pedido le llega y lo rechaza sin decir por qué.
+AGENTE_ABRE_MAS = (0, 4, 0)
+
+
+def abre_mas(latido: dict | None = None) -> bool:
+    corre = _tupla((latido if latido is not None else agente()).get("agente") or "")
+    return corre is not None and corre >= AGENTE_ABRE_MAS
+
+
+def url_valida(url: str) -> bool:
+    """Sólo `http`/`https` con su sitio, sin `usuario@`, espacios, `\\` ni
+    caracteres de control. Lo demás (`ms-settings:`, `file:`, `search-ms:`…)
+    lo abriría Windows con el programa que tenga asociado."""
+    from urllib.parse import urlsplit
+    import unicodedata
+    # Ni espacios, ni de control, ni invisibles (U+202E, de ancho cero): la
+    # dirección que se aprueba tiene que decir lo que parece.
+    if not url or len(url) > 2000 or any(unicodedata.category(c)[0] in "CZ" for c in url):
+        return False
+    try:
+        u = urlsplit(url)
+    except ValueError:
+        return False
+    # El sitio, en ASCII (un nombre internacional, en punycode): uno con
+    # letras de otro alfabeto puede imitar a otro.
+    return (u.scheme in ("http", "https") and bool(u.hostname) and u.netloc.isascii() and "@" not in u.netloc
+            and "\\" not in url)
+
+
+_RUTA_WINDOWS = re.compile(r"[A-Za-z]:\\[^:/\x00-\x1f]*")
+
+
+def archivo_valido(ruta: str) -> bool:
+    """Una ruta absoluta de un disco de Windows, sin flujos ni `..`, que acaba
+    en `\\` (una carpeta) o en una extensión de ver."""
+    if not ruta or len(ruta) > 1000 or not _RUTA_WINDOWS.fullmatch(ruta) or "\\..\\" in ruta + "\\":
+        return False
+    if ruta.endswith("\\"):
+        return True
+    nombre = ruta.rsplit("\\", 1)[-1]
+    return "." in nombre and "." + nombre.rsplit(".", 1)[-1].lower() in EXTENSIONES_DE_VER
+
+
+def a_windows(ruta: Path, carpeta_: bool = False) -> str:
+    """`/mnt/c/Users/x` → `C:\\Users\\x` (con `\\` al final si es carpeta).
+    `ValueError` si no está en un disco de Windows."""
+    m = re.fullmatch(r"/mnt/([a-zA-Z])(/.*)?", str(ruta).rstrip("/"))
+    if not m:
+        raise ValueError("eso no está en un disco de Windows: el agente sólo abre lo de la PC")
+    w = f"{m.group(1).upper()}:" + (m.group(2) or "").replace("/", "\\")
+    w = w if len(w) > 2 else w + "\\"
+    return w.rstrip("\\") + "\\" if carpeta_ else w
+
+
+def pedir_abrir(destino: str, tipo: str = "hub") -> str:
+    """Encola algo para que el agente lo abra en la PC. Devuelve su id.
+    `tipo`: «hub» (una pantalla del hub, la de siempre), «web» (una página
+    http o https) o «archivo» (una ruta de Windows, de `a_windows`)."""
+    if tipo not in TIPOS_ABRIR:
+        raise ValueError(f"no sé abrir «{tipo}»: sólo {', '.join(TIPOS_ABRIR)}")
+    if tipo == "hub" and (not RUTA_DEL_HUB.match(destino or "") or "\\" in destino):
+        raise ValueError(f"sólo se abren pantallas del hub («/trabajo», «/reuniones/…»), no «{destino}»")
+    if tipo == "web" and not url_valida(destino):
+        raise ValueError("sólo se abren páginas http o https, sin usuario ni espacios")
+    if tipo == "archivo" and not archivo_valido(destino):
+        raise ValueError("sólo se abren carpetas y archivos de ver (pdf, texto, Office sin macros, imágenes, "
+                         "audio, vídeo) de un disco de la PC")
     import uuid
     pedidos = _leer(carpeta() / "abrir.json") or []
     pid = uuid.uuid4().hex[:12]
-    pedidos.append({"id": pid, "ruta": ruta, "t": time.time()})
+    pedidos.append({"id": pid, "ruta": destino, "tipo": tipo, "t": time.time()})
     _escribir(carpeta() / "abrir.json", pedidos[-10:])
     return pid
 
@@ -336,7 +415,8 @@ def _por_abrir() -> list[dict]:
     if not pedidos:
         return []
     f.unlink(missing_ok=True)
-    return [{"id": p["id"], "ruta": p["ruta"]} for p in pedidos if time.time() - p.get("t", 0) < 60]
+    return [{"id": p["id"], "ruta": p["ruta"], "tipo": p.get("tipo") or "hub"} for p in pedidos
+            if time.time() - p.get("t", 0) < 60]
 
 
 def _confirmar_abiertas(ids) -> None:

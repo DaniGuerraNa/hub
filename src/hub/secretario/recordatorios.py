@@ -29,7 +29,9 @@ def revisar(con: sqlite3.Connection, momento: str | None = None) -> int:
         quien = "" if c["quien"] in ("yo", "Yo", "") else f" (te lo pidió {c['quien']})"
         vence = f" — vence {a_local(c['vence'])}" if c.get("vence") and c["vence"] != c["recordar_en"] else ""
         try:
-            canal = avisos.mandar(f"{c['que']}{quien}{vence}", titulo="⏰ Recordatorio",
+            # Lo sugerido avisa igual (C-0566): «quedé hoy a las diez» le sirve
+            # aunque no lo haya validado; la marca dice que no lo apuntó él.
+            canal = avisos.mandar(f"{c['que']}{memoria.marca_sugerido(c)}{quien}{vence}", titulo="⏰ Recordatorio",
                                   enlace="/secretario?p=pendientes", compromiso=c["id"])
         except (avisos.SinCanal, LookupError) as exc:
             if memoria.leer(con, "avisos_error") != str(exc):

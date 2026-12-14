@@ -14,7 +14,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import sqlite3
+from datetime import date, timedelta
 
 from ... import api, config, db, reuniones
 from ..piezas import Evento, Fuente
@@ -28,7 +30,27 @@ def _lista(valor) -> list:
     return valor if isinstance(valor, list) else []
 
 
-def _texto_reunion(det: dict) -> str:
+def _cuando_absoluto(cuando: str, dia: date | None) -> str:
+    """«hoy» y «mañana» de una tarea, con su fecha (C-0566): el triaje lee la
+    reunión días después, y «(Hoy)» sin más se volvía un pendiente sin plazo
+    o con el plazo del día en que lo leía. Lo demás, tal cual."""
+    if dia is None:
+        return cuando
+    bajo = cuando.lower()
+    if re.search(r"\bhoy\b", bajo):
+        fecha = dia
+    elif re.search(r"\bpasado mañana\b", bajo):
+        fecha = dia + timedelta(days=2)
+    elif re.match(r"\s*mañana\b", bajo):
+        fecha = dia + timedelta(days=1)
+    else:
+        return cuando
+    return f"{cuando}, {fecha.isoformat()}"
+
+
+def _texto_reunion(det: dict, dia: date | None = None) -> str:
+    """`dia`: el de la reunión, en su hora local, para escribir «hoy» y
+    «mañana» como fecha antes de que lo lea el modelo."""
     res = det.get("resumen") or {}
     partes = [res.get("titulo") or "", res.get("resumen") or ""]
     if _lista(res.get("decisiones")):
@@ -37,7 +59,7 @@ def _texto_reunion(det: dict) -> str:
     for t in _lista(res.get("tareas")):
         if isinstance(t, dict):
             tareas.append(f"{t.get('quien') or '?'}: {t.get('que') or ''}"
-                          + (f" ({t['cuando']})" if t.get("cuando") else ""))
+                          + (f" ({_cuando_absoluto(str(t['cuando']), dia)})" if t.get("cuando") else ""))
     if tareas:
         partes.append("Tareas: " + "; ".join(tareas))
     if _lista(res.get("para_mi")):
@@ -63,6 +85,15 @@ def _fecha_de_id(id_: str) -> str:
     # en la memoria todo va en UTC para poder ordenar fuentes distintas juntas.
     from ..tiempo import a_utc
     return a_utc(f"{id_[0:4]}-{id_[4:6]}-{id_[6:8]}T{id_[9:11]}:{id_[11:13]}:{id_[13:15]}")
+
+
+def _dia_de_id(id_: str) -> date | None:
+    """El día de la reunión en la hora de quien graba (su id empieza por
+    `AAAAMMDD`), o None si el id no lo trae."""
+    try:
+        return date(int(id_[0:4]), int(id_[4:6]), int(id_[6:8]))
+    except (TypeError, ValueError):
+        return None
 
 
 class FuenteHub(Fuente):
@@ -111,7 +142,7 @@ class FuenteHub(Fuente):
                 continue
             out.append(Evento(fuente=self.id, id_externo=clave_reunion(r["id"]), fecha=_fecha_de_id(r["id"]),
                               conversacion="reuniones", autor="Reunión",
-                              texto=_texto_reunion(det), enlace=f"/reuniones/{r['id']}"))
+                              texto=_texto_reunion(det, _dia_de_id(r["id"])), enlace=f"/reuniones/{r['id']}"))
             vistas.add(r["id"])
         return out
 

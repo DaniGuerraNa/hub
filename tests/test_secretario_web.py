@@ -270,6 +270,45 @@ def test_una_tarjeta_sin_columnas_de_enlaces_no_enlaza_nada(tmp_path):
     assert "<a " not in html and "<td>https://ejemplo.gob/a</td>" in html
 
 
+def _fichas_con_etiqueta(tmp_path, tarjetas: list[dict]) -> list[list]:
+    """Como `_fichas`, con la etiqueta y la clase de cada una: plegada o no se
+    ve en qué elemento la crea `ficha()` (C-0568)."""
+    previo = ("const _crear2 = document.createElement; global.CREADOS = [];"
+              "document.createElement = (t) => { const e = _crear2(t); e.etiqueta = t; CREADOS.push(e); return e; };"
+              "nodo('sec-chat').dataset.cargar = '1';")
+    turnos = {"hilo": 1, "turnos": [{"id": 2, "rol": "secretario", "texto": "Sí, se puede.", "estado": "listo",
+                                      "tarjetas": tarjetas}]}
+    accion = ("setTimeout(() => registro.valores.push(['fichas', CREADOS.filter(e => /\\bficha\\b/.test(e.className))"
+              ".map(e => [e.etiqueta, e.className, !!e.open, e.innerHTML])]), 5);")
+    r = ejecutar(GUION, tmp_path, {"/api/secretario/turnos": turnos}, previo=PREVIO + previo, accion=accion)
+    assert r["errores"] == []
+    return [v[1] for v in r["valores"] if isinstance(v, list) and v[0] == "fichas"][-1]
+
+
+def test_la_tarjeta_plegada_se_pinta_en_un_details_cerrado_con_su_titulo_a_la_vista(tmp_path):
+    """C-0568: la de fuentes era un bloque que en el teléfono tapaba la
+    respuesta. Llega con `plegada` y sale cerrada: sólo el título, en el
+    `summary`; la tabla, con sus enlaces, sigue dentro para quien la abra."""
+    [[etiqueta, clase, abierta, html]] = _fichas_con_etiqueta(tmp_path, [
+        {"titulo": "Fuentes (consultadas el 2026-12-10)", "tipo": "tabla", "plegada": True,
+         "columnas": ["#", "Fuente", "Fecha", "Qué dice"], "enlaces": [1],
+         "filas": [["1", "https://ejemplo.org/hdmi", "2025-01", "<b>Hace falta</b> un adaptador"]]}])
+    assert etiqueta == "details" and clase == "ficha plegada" and abierta is False
+    assert html.startswith("<summary>Fuentes (consultadas el 2026-12-10)</summary><table>")
+    assert "<strong>" not in html, "el título va en el summary, no repetido"
+    assert 'class="fuente" href="https://ejemplo.org/hdmi"' in html
+    assert "&lt;b&gt;Hace falta&lt;/b&gt;" in html and "<b>" not in html
+
+
+def test_una_tarjeta_sin_plegada_sigue_abierta_como_antes(tmp_path):
+    """Las tarjetas de antes —y las que arma el modelo con `tarjeta`, que no
+    pueden declararla— no la llevan: se pintan abiertas, en su `div`."""
+    [[etiqueta, clase, _, html]] = _fichas_con_etiqueta(tmp_path, [
+        {"titulo": "Monitores", "tipo": "tabla", "columnas": ["Cuál"], "filas": [["El de la izquierda"]]}])
+    assert etiqueta == "div" and clase == "ficha"
+    assert html.startswith("<strong>Monitores</strong><table>") and "<summary>" not in html
+
+
 def test_un_bloque_de_codigo_de_la_respuesta_se_copia_con_su_boton(tmp_path):
     """C-0306: una orden o una ruta en un bloque sale aparte y «Copiar» la
     deja en el portapapeles tal cual se ve, sin las comillas ni las marcas."""

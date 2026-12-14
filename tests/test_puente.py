@@ -10,7 +10,6 @@ abrirlo sólo se ofrezca desde la PC donde corre.
 from __future__ import annotations
 
 import json
-import os
 import re
 import socket
 import threading
@@ -20,7 +19,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 from fastapi.testclient import TestClient
 
-import arnes_tmux
 from hub import acceso, api, componentes, interfaz, opcionales, puente, recorrido, web
 
 ORIGEN = {"origin": "http://127.0.0.1:8787"}
@@ -214,12 +212,11 @@ def _junto(texto: str) -> str:
 
 
 @pytest.fixture
-def hub_sembrado(tmp_path, monkeypatch):
+def hub_sembrado(tmp_path, monkeypatch, request):
     from test_pantallas_navegador import _sembrar
-    _sembrar(tmp_path, monkeypatch)
+    _sembrar(tmp_path, monkeypatch, request)
     monkeypatch.setattr(puente, "estado", lambda *a, **k: pytest.fail("sólo /puente le pregunta"))
     yield tmp_path
-    arnes_tmux.apagar(os.environ["HUB_TMUX_SOCKET"])
 
 
 def test_apagada_ninguna_pantalla_lo_nombra_y_encendida_solo_suma_su_entrada_del_rail(hub_sembrado):

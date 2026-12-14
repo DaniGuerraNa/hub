@@ -230,7 +230,10 @@ def preguntar(texto: str) -> None:
         print(f"[{r['modelo']} · {r['segundos']} s]\n{r['texto']}")
         for tj in r["tarjetas"]:
             print(f"\n▣ {tj['titulo']}")
-            for fila in tj["filas"]:
+            if tj.get("plegada"):
+                # Como en el chat (C-0568): sólo el título; lo entero está en su nota.
+                continue
+            for fila in tj.get("filas") or []:
                 print("  · " + " | ".join(fila))
 
 

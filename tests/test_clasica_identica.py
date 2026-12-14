@@ -15,12 +15,10 @@ Cuando la interfaz de siempre se retire, este archivo se va con ella.
 
 from __future__ import annotations
 
-import os
 
 import pytest
 from fastapi.testclient import TestClient
 
-import arnes_tmux
 from hub import interfaz, recorrido, web
 
 #: Lo que se pinta además de las rutas sin parámetros: el detalle de lo
@@ -44,13 +42,12 @@ def _rutas() -> list[str]:
 
 
 @pytest.fixture
-def hub_sembrado_sin_servidor(tmp_path, monkeypatch):
-    """Lo mismo que siembra el recorrido en navegador, sin arrancar nada."""
+def hub_sembrado_sin_servidor(tmp_path, monkeypatch, request):
+    """Lo mismo que siembra el recorrido en navegador, sin arrancar nada; el
+    tmux de `_sembrar` lo apaga el finalizador que registra al crearlo."""
     from test_pantallas_navegador import _sembrar
-    _sembrar(tmp_path, monkeypatch)
+    _sembrar(tmp_path, monkeypatch, request)
     yield tmp_path
-    # El servidor de `_sembrar` y su socket, que `kill-server` solo dejaba (C-0325).
-    arnes_tmux.apagar(os.environ["HUB_TMUX_SOCKET"])
 
 
 def _pintar(ruta: str, cookies: dict[str, str]) -> tuple[int, str]:

@@ -8,7 +8,6 @@ import json
 import shlex
 import subprocess
 import time
-import uuid
 
 import pytest
 from fastapi.testclient import TestClient
@@ -17,18 +16,19 @@ from starlette.websockets import WebSocketDisconnect
 from puente_kvm.app import crear_app
 from puente_kvm.simulador import Simulador
 
+from . import tmux_pruebas
+
 PERSONA = {"Origin": "http://testserver"}
 
 
 @pytest.fixture
-def cliente(monkeypatch, tmp_path):
-    socket = f"puente-pruebas-{uuid.uuid4().hex[:6]}"
+def cliente(monkeypatch, tmp_path, request):
+    socket = tmux_pruebas.propio(request)
     monkeypatch.setenv("PUENTE_TMUX_SOCKET", socket)
     monkeypatch.setenv("PUENTE_TERMINAL_ORDEN", "exec bash --norc --noprofile")
     monkeypatch.setenv("JETKVM_CLAVE", "secreto-de-prueba")
     with TestClient(crear_app(Simulador(lineas=["x"]), hosts={"testserver"})) as c:
         yield c, tmp_path
-    subprocess.run(["tmux", "-L", socket, "kill-server"], capture_output=True)
 
 
 def leer_hasta(ws, texto: str, tope: float = 10) -> str:
@@ -125,27 +125,24 @@ def test_la_sesion_sabe_donde_esta_el_codigo_y_el_puerto_del_puente(cliente):
         leer_hasta(ws, "si-42")
 
 
-def test_con_un_espacio_de_trabajo_aparte_claude_arranca_alli_con_lo_que_necesita(monkeypatch, tmp_path):
+def test_con_un_espacio_de_trabajo_aparte_claude_arranca_alli_con_lo_que_necesita(monkeypatch, tmp_path, request):
     from puente_kvm import config
     espacio = tmp_path / "espacio"
-    socket = f"puente-pruebas-{uuid.uuid4().hex[:6]}"
+    socket = tmux_pruebas.propio(request)
     monkeypatch.setenv("PUENTE_TRABAJO", str(espacio))
     monkeypatch.setenv("PUENTE_TMUX_SOCKET", socket)
     monkeypatch.setenv("PUENTE_TERMINAL_ORDEN", "exec bash --norc --noprofile")
-    try:
-        with TestClient(crear_app(Simulador(lineas=["x"]), hosts={"testserver"})) as c:
-            with c.websocket_connect("/ws/terminal", headers=PERSONA) as ws:
-                ws.send_bytes(f'test "$(pwd -P)" = {shlex.quote(str(espacio.resolve()))} && echo "si-$((2+2))"\r'
-                              .encode())
-                leer_hasta(ws, "si-4")
-        assert (espacio / "trabajo").is_dir()
-        assert (espacio / "CLAUDE.md").resolve() == config.CODIGO / "CLAUDE.md"
-        assert (espacio / ".claude" / "skills").resolve() == config.CODIGO / ".claude" / "skills"
-        assert (espacio / ".claude" / "settings.json").resolve() == config.CODIGO / ".claude" / "settings.json"
-        mcp = json.loads((espacio / ".mcp.json").read_text())["mcpServers"]["puente-kvm"]
-        assert str(config.CODIGO) in mcp["args"]
-    finally:
-        subprocess.run(["tmux", "-L", socket, "kill-server"], capture_output=True)
+    with TestClient(crear_app(Simulador(lineas=["x"]), hosts={"testserver"})) as c:
+        with c.websocket_connect("/ws/terminal", headers=PERSONA) as ws:
+            ws.send_bytes(f'test "$(pwd -P)" = {shlex.quote(str(espacio.resolve()))} && echo "si-$((2+2))"\r'
+                          .encode())
+            leer_hasta(ws, "si-4")
+    assert (espacio / "trabajo").is_dir()
+    assert (espacio / "CLAUDE.md").resolve() == config.CODIGO / "CLAUDE.md"
+    assert (espacio / ".claude" / "skills").resolve() == config.CODIGO / ".claude" / "skills"
+    assert (espacio / ".claude" / "settings.json").resolve() == config.CODIGO / ".claude" / "settings.json"
+    mcp = json.loads((espacio / ".mcp.json").read_text())["mcpServers"]["puente-kvm"]
+    assert str(config.CODIGO) in mcp["args"]
 
 
 def test_el_espacio_aparte_es_un_repositorio_que_no_guarda_nada(tmp_path, monkeypatch):

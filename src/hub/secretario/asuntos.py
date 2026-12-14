@@ -330,13 +330,14 @@ def _de_los_proyectos(con, hub, momento):
 
 def _de_los_compromisos(con, hub, momento):
     """Los suyos abiertos que vencieron o son de hoy: el mismo corte que el
-    resumen del día."""
+    resumen del día. Lo sugerido no (C-0566, decisión 503): no lo pidió él, y
+    «Te espera» es lo que sólo se mueve si hace algo; está en Pendientes."""
     hoy = momento.replace(hour=0, minute=0, second=0, microsecond=0)
     fin_hoy = (hoy + timedelta(days=1)).astimezone(timezone.utc).isoformat(timespec="seconds")
     ya = momento.astimezone(timezone.utc).isoformat(timespec="seconds")
     out = []
     for c in memoria.compromisos(con, "abierto"):
-        if (c.get("quien") or "yo") != "yo":
+        if (c.get("quien") or "yo") != "yo" or c.get("sugerido"):
             continue
         vence, recordar = c.get("vence"), c.get("recordar_en")
         vencido = bool(vence and vence < ya)

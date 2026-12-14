@@ -76,7 +76,7 @@ def test_el_slot_trae_su_ruta_corta(con):
 def escena(con, monkeypatch):
     """Una sesión con dos ventanas y otra con una, como la máquina real."""
     con.execute("INSERT INTO proyecto (id, nombre, asiento) VALUES ('demo','Demo','/tmp/demo')")
-    monkeypatch.setattr(tmux, "servidor_pid", lambda: 100)
+    monkeypatch.setattr(tmux, "servidor", lambda: 100)
     monkeypatch.setattr(tmux, "rama_git", lambda cwd: None)
     monkeypatch.setattr(
         tmux, "listar_paneles",
@@ -294,7 +294,7 @@ def test_el_glifo_tiene_una_sola_definicion():
 def escena_con_estados(con, monkeypatch):
     """Dos slots del mismo proyecto: uno pensando y otro quieto."""
     con.execute("INSERT INTO proyecto (id, nombre, asiento) VALUES ('demo','Demo','/tmp/demo')")
-    monkeypatch.setattr(tmux, "servidor_pid", lambda: 100)
+    monkeypatch.setattr(tmux, "servidor", lambda: 100)
     monkeypatch.setattr(tmux, "rama_git", lambda cwd: None)
     monkeypatch.setattr(
         tmux, "listar_paneles",
@@ -434,7 +434,7 @@ def escena_ajena(con, monkeypatch):
     """Dos proyectos, y una ventana en una carpeta que no es de ninguno."""
     con.execute("INSERT INTO proyecto (id, nombre, asiento) VALUES ('demo','Demo','/tmp/demo')")
     con.execute("INSERT INTO proyecto (id, nombre, asiento) VALUES ('hub','Hub','/tmp/hub')")
-    monkeypatch.setattr(tmux, "servidor_pid", lambda: 100)
+    monkeypatch.setattr(tmux, "servidor", lambda: 100)
     monkeypatch.setattr(tmux, "rama_git", lambda cwd: None)
     monkeypatch.setattr(
         tmux, "listar_paneles",
@@ -638,7 +638,7 @@ def test_cada_fila_lleva_todos_los_paneles_de_su_ventana(con, monkeypatch):
     """Una ventana partida que pierde su primer panel sigue viva con el otro:
     con un solo `pane_id` por fila, el latido la quitaría estando viva."""
     con.execute("INSERT INTO proyecto (id, nombre, asiento) VALUES ('demo','Demo','/tmp/demo')")
-    monkeypatch.setattr(tmux, "servidor_pid", lambda: 100)
+    monkeypatch.setattr(tmux, "servidor", lambda: 100)
     monkeypatch.setattr(tmux, "rama_git", lambda cwd: None)
     monkeypatch.setattr(tmux, "listar_paneles", lambda *a, **k: [
         {"session": "work", "window_idx": 0, "pane_idx": 0, "pane_id": "%1",
@@ -684,7 +684,7 @@ def test_la_pagina_abre_la_ventana_pulsada_del_slot_aunque_viva_en_otra_sesion(c
     from fastapi.testclient import TestClient
     from hub import db, web
     con.execute("INSERT INTO proyecto (id, nombre, asiento) VALUES ('demo','Demo','/tmp/demo')")
-    monkeypatch.setattr(tmux, "servidor_pid", lambda: 100)
+    monkeypatch.setattr(tmux, "servidor", lambda: 100)
     monkeypatch.setattr(tmux, "rama_git", lambda cwd: None)
     monkeypatch.setattr(tmux, "listar_paneles", lambda *a, **k: [
         {"session": "mesa", "window_idx": 0, "pane_idx": 0, "pane_id": "%55",
@@ -843,10 +843,13 @@ def test_un_slot_sin_ventana_que_se_esta_mirando_sale_marcado(escena, monkeypatc
         == ["aa cerrado · Demo"]
 
 
-# ── las shells sin usar desde el arranque (C-0352) ───────────────────────────
+# ── lo que lleva 14 días sin uso (C-0352, C-0565) ─────────────────────────────
+# Lo de los Claude, con su conversación, está en `test_ventanas_sin_uso.py`.
 
 # Lo que corre AHORA en cada panel de `escena`, como lo diría tmux.
 _EN_VIVO = {("work", 0): [("%1", "claude")], ("work", 1): [("%2", "claude")], ("suelta", 0): [("%3", "bash")]}
+#: Un «ahora» de las pruebas: tmux arrancó en el segundo 1000, y esto es 15 días después.
+_AHORA = 1000 + 15 * 86400
 
 
 def _actividad(monkeypatch, comandos=None, reposo=True, **por_sitio):
@@ -864,55 +867,63 @@ def _actividad(monkeypatch, comandos=None, reposo=True, **por_sitio):
     monkeypatch.setattr(tmux, "actividad_de_ventanas", lambda: (1000, ventanas))
 
 
-def test_se_ofrece_cerrar_las_shells_sin_actividad_desde_que_arranco_tmux(escena, monkeypatch):
-    """HER-30: tras la restauración vuelven como `bash` las ventanas de todo
-    lo que había. Sólo las que son shell y no han tenido salida desde el
-    arranque: un agente no, y una shell que se usó tampoco."""
-    _actividad(monkeypatch, work_0=1000, work_1=1003, suelta_0=1004)
-    quietas = api.shells_quietas(escena, api.paneles_abiertos(escena))
-    assert [(v["session"], v["ventana"], v["pane_id"]) for v in quietas["ventanas"]] == [("suelta", 0, "%3")]
-    assert quietas["arranque"]
+def _sin_uso(con):
+    return api.ventanas_sin_uso(con, api.paneles_abiertos(con), ahora=_AHORA)
 
-    _actividad(monkeypatch, work_0=1000, work_1=1003, suelta_0=1000 + api.MARGEN_DEL_ARRANQUE + 1)
-    assert api.shells_quietas(escena, api.paneles_abiertos(escena))["ventanas"] == []
+
+def test_se_ofrece_cerrar_las_shells_sin_actividad_en_catorce_dias(escena, monkeypatch):
+    """HER-30: tras la restauración vuelven como `bash` las ventanas de todo
+    lo que había. Sólo las shells sin salida en 14 días: un agente sin
+    conversación conocida no, y una shell que se usó tampoco."""
+    _actividad(monkeypatch, work_0=1000, work_1=1003, suelta_0=1004)
+    quietas = _sin_uso(escena)
+    assert [(v["session"], v["ventana"], v["pane_id"], v["tipo"]) for v in quietas["ventanas"]] == [
+        ("suelta", 0, "%3", "shell")]
+    assert quietas["dias"] == 14 and quietas["ventanas"][0]["desde"]
+
+    _actividad(monkeypatch, work_0=1000, work_1=1003, suelta_0=_AHORA - 13 * 86400)
+    assert _sin_uso(escena)["ventanas"] == []
 
 
 def test_lo_que_corre_ahora_manda_sobre_lo_que_dijo_la_muestra(escena, monkeypatch):
     """Revisión cruzada: la muestra decía `bash`, pero tmux dice ahora que
-    corre otra cosa; dentro del margen, la actividad no lo delata."""
+    corre otra cosa; la actividad vieja no basta."""
     _actividad(monkeypatch, {("suelta", 0): [("%3", "sleep")]}, suelta_0=1004)
-    assert api.shells_quietas(escena, api.paneles_abiertos(escena))["ventanas"] == []
+    assert _sin_uso(escena)["ventanas"] == []
 
 
 def test_una_shell_que_no_esta_en_reposo_no_se_ofrece(escena, monkeypatch):
     """tmux dice `bash`, pero ejecuta un guion o tiene algo debajo."""
     _actividad(monkeypatch, reposo=False, suelta_0=1004)
-    assert api.shells_quietas(escena, api.paneles_abiertos(escena))["ventanas"] == []
+    assert _sin_uso(escena)["ventanas"] == []
 
 
 def test_una_shell_oculta_a_mano_no_se_ofrece(escena, monkeypatch):
     _actividad(monkeypatch, suelta_0=1000)
     slots.ocultar(escena, "suelta", 0)
-    assert api.shells_quietas(escena, api.paneles_abiertos(escena))["ventanas"] == []
+    assert _sin_uso(escena)["ventanas"] == []
 
 
 def test_sin_servidor_de_tmux_no_se_ofrece_nada(escena, monkeypatch):
     monkeypatch.setattr(tmux, "actividad_de_ventanas", lambda: (None, {}))
-    assert api.shells_quietas(escena, api.paneles_abiertos(escena)) == {"ventanas": [], "arranque": ""}
+    assert _sin_uso(escena) == {"dias": 14, "ventanas": []}
 
 
-def test_trabajo_ofrece_las_shells_quietas_con_casillas_y_confirmacion(escena, monkeypatch):
+def test_trabajo_ofrece_lo_que_lleva_dos_semanas_sin_uso_con_casillas_y_confirmacion(escena, monkeypatch):
     """Ofrecer, no hacer (regla dura 3): ninguna va marcada, el botón pide
-    confirmación y lleva el servidor de la muestra (396)."""
+    confirmación, dice que cerrar un Claude termina su proceso, y lleva el
+    servidor de la muestra (396)."""
+    import time
     _actividad(monkeypatch, work_0=1000, suelta_0=1000)
     html = _trabajo_html(escena, monkeypatch, "/trabajo?session=work")
     grupo = html[html.index('<details class="quietas">'):]
     grupo = grupo[:grupo.index("</details>")]
-    assert "1 shell sin usar desde el arranque" in grupo
+    assert "1 ventana sin usar en 14 días" in grupo
     assert '<form method="post" action="/trabajo/cerrar-quietas"' in grupo and "data-confirmar=" in grupo
+    assert "Cerrar un Claude termina el proceso: la conversación queda y se puede reanudar" in grupo
     assert '<input type="checkbox" name="pane_id" value="%3">' in grupo
     assert "checked" not in grupo
     assert 'name="servidor" value="100"' in grupo
 
-    _actividad(monkeypatch, work_0=1000, suelta_0=2000)
+    _actividad(monkeypatch, work_0=1000, suelta_0=int(time.time()))
     assert '<details class="quietas">' not in _trabajo_html(escena, monkeypatch, "/trabajo?session=work")

@@ -83,11 +83,17 @@ de la pantalla **Actualizaciones** (`/actualizaciones`), que hace lo mismo que
    la acción es del usuario. La única excepción son unos pocos avisos por
    Telegram de una lista cerrada, y sólo si el usuario activa el canal.
    Lo que sugiere el secretario no es un aviso: espera en su pantalla hasta que
-   el usuario lo abre.
+   el usuario lo abre. Y lo que lleva 14 días sin uso sólo se ofrece cerrar en
+   un plegable de Trabajo, con su botón y su confirmación: nunca un aviso, una
+   cifra en el raíl ni un cierre solo.
 
 ## Si te piden cambiar el código
 
 - **Los tests se corren antes de cerrar nada:** `uv run pytest`.
+- **Un test que levanta un tmux propio lo nombra con el pid de pytest y lo
+  apaga** —servidor y socket— en un finalizador registrado al crearlo
+  (`tests/arnes_tmux.py`: `nombre()` y `apagar`). La suite barre al empezar los
+  de pasadas muertas y falla al acabar si deja uno suyo.
 - **El registro del usuario es `~/.local/share/hub/projects.yml`**, fuera del
   repo. No lo edites para «probar»: son sus datos.
 - **La base de datos es sobre todo un índice**: lo que se mide se reconstruye

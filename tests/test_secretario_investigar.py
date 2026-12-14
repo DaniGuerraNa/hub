@@ -274,6 +274,8 @@ def test_una_investigacion_vuelve_al_hilo_con_sus_fuentes_y_enmarcada(falso, con
     assert "Descarté 2 puntos sin fuente" in t["texto"]
     [tarjeta] = t["tarjetas"]
     assert tarjeta["tipo"] == "tabla" and tarjeta["titulo"].startswith("Fuentes")
+    # Llega plegada (C-0568): es la prueba, no la respuesta.
+    assert tarjeta["plegada"] is True
     assert [f[1:3] for f in tarjeta["filas"]] == [["https://ejemplo.gob/norma/art30", "2025-01-01"],
                                                 ["https://ejemplo.gob/norma/art28", "sin fecha"]]
     [nota] = [n for n in memoria.notas(con) if n["tema"] == "investigación"]
@@ -973,11 +975,11 @@ def test_si_todo_lo_que_trae_ya_estaba_dice_que_no_hay_nada_nuevo():
     sigue = {"ref": "0123456789ab", "pregunta": "¿Cuánto se conserva?",
              "ya": [{"texto": "Vale en formato electrónico.", "url": "https://ejemplo.gob/norma/art28",
                      "fecha": "sin fecha"}]}
-    texto, tarjeta, nota = investigar._redactar("¿Y en papel?", {"resumen": "Igual.", "no_encontrado": [],
+    texto, tarjetas, nota = investigar._redactar("¿Y en papel?", {"resumen": "Igual.", "no_encontrado": [],
                                                  "afirmaciones": sigue["ya"]}, "2026-11-13", ident="ba9876543210",
                                                  sigue=sigue)
     assert "No encontré nada nuevo" in texto and "1 ya estaba en la anterior" in texto
-    assert tarjeta is None and nota == "" and "ref." not in texto, "sin nota, no hay de dónde seguir"
+    assert tarjetas == [] and nota == "" and "ref." not in texto, "sin nota, no hay de dónde seguir"
 
 
 def test_sigue_a_una_que_no_existe_no_se_encarga(con):
@@ -1492,7 +1494,7 @@ def test_el_resumen_del_hilo_lee_la_investigacion_con_su_marco(con, monkeypatch)
 
 
 def test_los_numeros_de_las_citas_se_reajustan_al_descartar_afirmaciones():
-    texto, tarjeta, _ = investigar._redactar("¿Cuánto se conserva?", _digerida(), "2026-11-16")
+    texto, [tarjeta], _ = investigar._redactar("¿Cuánto se conserva?", _digerida(), "2026-11-16")
     # La 3 y la 4 del modelo son la 2 y la 3 de lo que se enseña: la 2 no traía URL.
     assert "- Se puede guardar en electrónico desde 2014; en el plan anual son 10 años. [2][3]" in texto
     assert "[4]" not in texto
@@ -1568,7 +1570,7 @@ def test_se_vuelve_al_formato_de_antes_si_faltan_los_campos_nuevos(cambios):
     """Nunca se pierde una investigación por el formato nuevo: sin al menos
     un punto que pase, se pinta como antes, con la lista y sus direcciones."""
     d = {k: v for k, v in _digerida(**cambios).items() if v is not None}
-    texto, tarjeta, nota = investigar._redactar("¿Cuánto se conserva?", d, "2026-11-16", ident="0123456789ab")
+    texto, [tarjeta], nota = investigar._redactar("¿Cuánto se conserva?", d, "2026-11-16", ident="0123456789ab")
     assert "- Se conserva 5 años desde la última declaración. — https://ejemplo.gob/norma/art30 (2025-01-01)" in texto
     assert "Lo que deduzco" not in texto and "[1]" not in texto
     assert texto.splitlines()[3] == DIGERIDA["resumen"]
@@ -1580,7 +1582,7 @@ def test_toda_celda_de_la_tarjeta_es_texto_y_declara_su_columna_de_enlaces():
     """La terminal la pinta con `" | ".join(fila)` (`secretario.__main__`): un
     número suelto la rompería."""
     for d in (_digerida(), ENCONTRADO):
-        _, tarjeta, _ = investigar._redactar("¿Cuánto se conserva?", d, "2026-11-16")
+        _, [tarjeta], _ = investigar._redactar("¿Cuánto se conserva?", d, "2026-11-16")
         assert tarjeta["columnas"][:2] == ["#", "Fuente"] and tarjeta["enlaces"] == [1]
         assert all(isinstance(x, str) for fila in tarjeta["filas"] for x in fila)
         assert all(isinstance(x, str) for x in tarjeta["columnas"])
@@ -1656,3 +1658,29 @@ def test_la_tarjeta_que_arma_el_modelo_no_puede_declarar_enlaces(con, monkeypatc
 def test_el_marco_sigue_reconociendose_en_la_bitacora_antigua():
     assert investigar.MARCO.startswith("(De la web, investig")
     assert investigar.desenlace({}, investigar.MARCO + "\nInvestigué «x»") == "hecha"
+
+
+# ── la tarjeta de fuentes no tapa la respuesta (C-0568) ──────────────────────
+
+def test_en_la_tarjeta_que_dice_cada_fuente_se_corta_a_160_y_la_nota_lo_guarda_entero():
+    """La tarjeta se lee de un vistazo: lo largo se corta con «…». La nota,
+    que es de donde se pide más, lo lleva entero."""
+    largo = "Se conserva cinco años desde la última declaración, " + "y así sigue " * 40 + "hasta el final."
+    d = {**ENCONTRADO, "afirmaciones": [{"texto": largo, "url": "https://ejemplo.gob/norma/art30",
+                                         "fecha": "2025-01-01"},
+                                        {"texto": "Vale en formato electrónico.", "url": "https://ejemplo.gob/a",
+                                         "fecha": "sin fecha"}]}
+    _, [tarjeta], nota = investigar._redactar("¿Cuánto se conserva?", d, "2026-12-10")
+    corto, entero = tarjeta["filas"][0][3], tarjeta["filas"][1][3]
+    assert len(corto) <= 160 and corto.endswith("…") and corto.startswith("Se conserva cinco años")
+    assert entero == "Vale en formato electrónico.", "lo que cabe no lleva «…»"
+    assert tarjeta["plegada"] is True
+    assert "hasta el final." in nota
+
+
+def test_el_investigador_no_rellena_puntos_a_una_pregunta_puntual():
+    """Pedía «de 3 a 6» puntos siempre: a «¿se puede…?» le sobraban dos."""
+    p = investigar.prompt("¿Se puede conectar un monitor USB-C a un HDMI?", "2026-12-10")
+    assert "de 3 a" not in p
+    assert "a una pregunta puntual, uno o dos" in p
+    assert "una o dos frases cortas que contestan lo que pidió" in p, "la respuesta, primero, como antes"

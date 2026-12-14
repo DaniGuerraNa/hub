@@ -6,7 +6,7 @@ delante: «leído del código» quiere decir que el código dice eso, no que se 
 medido. Lo que el cliente del puente (`src/puente_kvm/jetkvm.py`) usa de todo
 esto está marcado con ▸.
 
-## Versiones contrastadas (13-nov-2026)
+## Versiones contrastadas (13-nov-2026; 0.5.12, 14-dic)
 
 El repositorio publica las versiones como etiquetas `release/X.Y.Z`; la rama
 `main` está parada en 0.4.8 (2025) y no cuenta.
@@ -16,12 +16,15 @@ El repositorio publica las versiones como etiquetas `release/X.Y.Z`; la rama
 | 0.5.9 | etiqueta `release/0.5.9` | `36c008f` | 2026-09-08 |
 | **0.5.10, la última estable** | etiqueta `release/0.5.10` | `f152581` | 2026-10-30 |
 | 0.5.11, sin publicar | rama `dev` | `e9d88d4` (lectura original) → `dba810d` | 2026-11-03 → 11-11 |
+| 0.5.11 | etiqueta `release/0.5.11` | `1de15d1` | 2026-12-03 |
+| **0.5.12** | etiqueta `release/0.5.12` | `9d44c27` | 2026-12-10 |
 
 La primera versión de este documento se escribió leyendo `dev` en `e9d88d4`
-(«chore: bump to 0.5.11»), y sus números de línea son de ese commit. **No
-existe una etiqueta 0.5.11**: lo que tendrá un aparato al día es la 0.5.10.
+(«chore: bump to 0.5.11»), y sus números de línea son de ese commit. Cuando
+se escribió no existía la etiqueta 0.5.11; hoy (14-dic) las hay de 0.5.11 y
+0.5.12, y un aparato al día tiene la 0.5.12.
 
-**Lo que usa el cliente es igual en las tres.** Comparados `web.go`,
+**Lo que usa el cliente es igual en 0.5.9, 0.5.10 y 0.5.11; la 0.5.12 cambia lo que se dice abajo.** Comparados `web.go`,
 `webrtc.go`, `cloud.go`, `jsonrpc.go`, `usb.go`, `hidrpc.go`,
 `internal/hidrpc/`, `internal/usbgadget/hid_keyboard.go` y
 `hid_mouse_absolute.go`:
@@ -33,12 +36,35 @@ existe una etiqueta 0.5.11**: lo que tendrá un aparato al día es la 0.5.10.
   `setVideoStreamPaused`; la ruta de los dispositivos HID se resuelve por
   nombre (`hidDevicePath`) y un intento de recuperar la enumeración USB. En
   0.5.10 nada de eso existe, y el cliente no lo necesita.
+- 0.5.11 → 0.5.12 (14-dic, C-0582 del hub; mismos archivos y además
+  `internal/native/cgo/video.c` y `video_keyframe.go`). Lo que toca al cliente:
+  - **El vídeo: una clave cada 10 s, y otra si se pide** (§f). Es lo único que
+    obligó a cambiar el cliente.
+  - `POST` con un `Origin` que no sea el del aparato → 403, y
+    `/auth/login-local` exige `Content-Type: application/json`; la señalización
+    por WebSocket ya no se salta la comprobación de origen. Sin `Origin` pasa,
+    y el cliente no lo manda (aiohttp no lo pone).
+  - Con TLS, la cookie se llama `__Secure-authToken`; el cliente la guarda en
+    su tarro sin mirar el nombre.
+  - **`getUSBState` ya no está en JSON-RPC.** El estado del USB sigue llegando
+    como evento `usbState` (al abrir el canal y cuando cambia); el cliente lo
+    pide por si acaso y, si el método no existe, se queda con el del evento
+    (`_usb`), y «Despertar el Mac» comprueba el «sin USB» con lo del evento.
+  - **La pista de audio se añade siempre** que la oferta trae G722, con el
+    audio encendido o no; sólo lleva muestras con él encendido, y encenderlo
+    arranca la captura en la conexión abierta (`syncAudioCapture`). El cliente
+    sigue funcionando: al conectar apaga el audio que se quedó encendido, y al
+    grabar una reunión reconecta una vez de más.
+  - HID-RPC: los informes 0x01-0x05 no cambian; añade 0x0A (escribir texto),
+    que el cliente no usa. `wheelReport` vuelve a JSON-RPC (la rueda se prueba
+    igual, `_rueda_por_binario`). `otherSessionConnected` sigue igual
+    (`session_input.go`).
 - 0.5.8: ya tiene la señalización por WebSocket, `device-metadata` y HID-RPC,
   pero su `webrtc.go` cambia mucho hacia 0.5.9 y no se ha comparado línea a
   línea. Queda **fuera de lo contrastado**.
 
 El cliente dice qué firmware ve (`estado()` → `firmware`,
-`firmware_contrastado`) y, si no es 0.5.9, 0.5.10 ni 0.5.11, lo apunta en la
+`firmware_contrastado`) y, si no es 0.5.9, 0.5.10, 0.5.11 ni 0.5.12, lo apunta en la
 bitácora como aviso (`jetkvm.FIRMWARE_CONTRASTADO`). `puente-kvm comprobar`
 también lo dice.
 
@@ -282,10 +308,28 @@ Por eso el puente no soporta la española.
 - ▸ Una pista H.264 (o H.265, ver §b), perfil **High**, VBR. El SDP no casa con
   el perfil que ofrece aiortc (42e01f), pero PyAV decodifica a partir del SPS.
   **NO VERIFICADO** con un aparato; contra el JetKVM falso de las pruebas, sí.
-- Fotogramas clave: GOP = fps/2, un IDR cada ~0,5 s. El aparato **lee y tira el
-  RTCP**, así que pedir un fotograma clave (PLI/FIR) no hace nada según el
-  código. Un cliente de la comunidad dice que necesitó PLI: **NO VERIFICADO**.
-  El puente espera hasta 5 s al primer fotograma decodificable.
+- ▸ Fotogramas clave (C-0582 del hub):
+  - **Hasta 0.5.11**: GOP = fps/2, un IDR cada ~0,5 s. El aparato lee y tira
+    el RTCP: pedir un fotograma clave (PLI/FIR) no hace nada.
+  - **Desde 0.5.12**: GOP = fps × 10 (`KEYFRAME_INTERVAL_SECONDS 10`,
+    `internal/native/cgo/video.c`), un IDR cada 10 s. A cambio, una **PLI o una
+    FIR** por RTCP pide uno en el acto (`webrtc.go:267`, `drainRTCP` →
+    `requestVideoKeyframe` → `RK_MPI_VENC_RequestIDR`), con un tope de 300 ms
+    entre peticiones que junta las que lleguen antes (`video_keyframe.go`).
+    También pide uno al conectar.
+  - ▸ El puente pide una clave con PLI (`JetKVM.pedir_clave`, con su propio
+    tope de 300 ms) cuando alguien empieza a mirar el directo, cuando a quien
+    mira se le llena la cola y cuando la página la pide por `/ws/pantalla`
+    (tiró tramas o reconfiguró su decodificador); y la vuelve a pedir cada
+    segundo mientras alguien la espera y llegan tramas sin ella. Sin eso, con
+    la 0.5.12, cada una de esas esperas congelaba la vista hasta 10 s. aiortc
+    no tiene una forma pública de mandar una PLI: se usa
+    `RTCRtpReceiver._send_rtcp_pli`, privado, con la versión fijada.
+  - Contra el JetKVM falso (que imita la 0.5.12 con `gop=300` y
+    `clave_si_pli`), la PLI sale por RTCP de verdad y la clave llega en menos
+    de 1,5 s. **NO VERIFICADO** con un aparato: que la 0.5.12 conteste a la PLI
+    del puente como a la del navegador.
+  - El puente espera hasta 5 s al primer fotograma decodificable.
 - El vídeo sólo corre mientras hay al menos una sesión conectada.
 - ▸ Resolución: `getVideoState` →
   `{"ready","streaming":0|1|2,"error":"no_signal|no_lock|out_of_range","width","height","fps"}`;
@@ -322,7 +366,7 @@ Por eso el puente no soporta la española.
 - **Vídeo / EDID**: ▸ `getVideoState`, `get/setStreamQualityFactor`,
   `get/setVideoCodecPreference`, `getEDID`, `setEDID`; sólo 0.5.11:
   `setVideoStreamPaused`.
-- **USB / medio virtual**: ▸ `getUSBState`, `get/setUsbEmulationState`,
+- **USB / medio virtual**: ▸ `getUSBState` (hasta 0.5.11), `get/setUsbEmulationState`,
   `setUsbDeviceState`, `mountWithHTTP`, `unmountImage`…
 - **Alimentación, serie, Wake-on-LAN, audio**: `setATXPowerAction`,
   `get/setSerialSettings`, `sendWOLMagicPacket`, ▸ `get/setAudioConfig`…
@@ -362,6 +406,8 @@ candidatos casa con el código), `tfyl/jkvm` (Go/pion, «requiere 0.5.9+»),
 | Negociación H.265 | 0.5.5 o 0.5.6 | `webrtc.go` |
 | `POST /webrtc/session` **quitado** | **0.5.9** | rutas de `web.go` (está en 0.5.8) |
 | GOP 60 → 30 → fps/2 | 0.5.4 → 0.5.8 → 0.5.11 | `video.c` |
+| GOP fps × 10 (una clave cada 10 s) y la PLI/FIR pide una | **0.5.12** | `internal/native/cgo/video.c`, `webrtc.go:267`, `video_keyframe.go` |
+| `getUSBState` quitado de JSON-RPC | **0.5.12** | `rpcHandlers` |
 | Métodos de entrada JSON-RPC | sin cambios desde 0.4.8 | `rpcHandlers` |
 | Sin cambios en lo que usa el cliente | 0.5.9 → 0.5.10 → 0.5.11 | diff de los archivos de arriba (13-nov) |
 

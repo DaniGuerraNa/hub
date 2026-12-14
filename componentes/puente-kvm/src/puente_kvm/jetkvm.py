@@ -1,9 +1,9 @@
 """El JetKVM de verdad: WebRTC como su propia web, sin navegador de por medio.
 
 Sacado del código del firmware (ver `docs/protocolo-jetkvm.md`) y contrastado
-con 0.5.9, 0.5.10 (la última estable) y 0.5.11 (la rama de desarrollo): en lo
-que usa este cliente, las tres son iguales. **No probado aún contra un
-aparato.** Lo que hace, en orden:
+con 0.5.9, 0.5.10, 0.5.11 y 0.5.12. Lo que cambia entre ellas para este
+cliente, y cómo lo lleva, está en ese documento: la rueda (abajo) y, en 0.5.12,
+una clave cada 10 s que hay que pedir (`pedir_clave`). Lo que hace, en orden:
 
 1. Entra con la contraseña (`POST /auth/login-local` → cookie `authToken`).
    🔴 El JetKVM guarda **un solo** token: entrar aquí echa a cualquier
@@ -45,10 +45,16 @@ from . import mediciones
 from . import video as video_directo
 from .dispositivo import AparatoNoDisponible, Dispositivo
 
-# Las versiones del firmware cuyo código se leyó y en las que casa todo lo que
-# usa este cliente (inicio de sesión, señalización, canales, HID-RPC, rueda).
-# Otra puede funcionar, pero nadie la ha leído: se dice al conectar.
-FIRMWARE_CONTRASTADO = ("0.5.9", "0.5.10", "0.5.11")
+# Las versiones del firmware cuyo código se leyó y cuyas diferencias en lo que
+# usa este cliente (inicio de sesión, señalización, canales, HID-RPC, rueda,
+# vídeo, USB) están en `docs/protocolo-jetkvm.md` y el cliente las lleva: la
+# rueda, la clave cada 10 s y `getUSBState` quitado (0.5.12). Otra puede
+# funcionar, pero nadie la ha leído: se dice al conectar.
+FIRMWARE_CONTRASTADO = ("0.5.9", "0.5.10", "0.5.11", "0.5.12")
+# Lo menos que pasa entre dos peticiones de clave (PLI) al aparato. La 0.5.12
+# junta las suyas con el mismo tope (`video_keyframe.go`): pedir más a menudo
+# no da más claves, sólo más paquetes.
+TOPE_PLI_S = 0.3
 
 
 def mac_de_usb(usb: str | None) -> str | None:
@@ -91,8 +97,16 @@ class JetKVM(Dispositivo):
         self._botones = 0
         # El vídeo directo del navegador: vive lo que vive este aparato, no cada
         # conexión, para que quien lo mira siga al reconectar (una reunión reconecta).
-        self.derivacion = video_directo.Derivacion()
+        self.derivacion = video_directo.Derivacion(pedir_clave=self.pedir_clave)
         self._derivado = False
+        # Pedir una clave (C-0582 del hub): el receptor de vídeo de esta conexión,
+        # cuándo se pidió la última, y las peticiones en vuelo (una tarea sin
+        # referencia la puede recoger el recolector antes de acabar).
+        self._receptor_video = None
+        self._reloj = time.monotonic
+        self._pli_t = float("-inf")
+        self._plis: set[asyncio.Task] = set()
+        self._sin_pli_dicho = False
         self.ancho, self.alto = 1920, 1080
         self.version = ""
         self.conectado = False
@@ -139,14 +153,16 @@ class JetKVM(Dispositivo):
         # Sólo H.264: es lo que manda el aparato, y así un JetKVM falso tampoco puede elegir otro.
         video.setCodecPreferences([c for c in RTCRtpReceiver.getCapabilities("video").codecs
                                    if c.mimeType in ("video/H264", "video/rtx")])
+        self._receptor_video = video.receiver
         if not self.derivacion.apagada:
             self.derivacion.nueva_conexion()
             self._derivado = video_directo.enganchar(video.receiver, self.derivacion.alimentar,
                                                      self._sin_video_directo)
         # El sonido, para grabar una reunión (C-0461). Sólo G722: 16 kHz, lo que
         # pide la transcripción (su PCMU es de 8). Ofrecerlo no le cuesta nada al
-        # aparato con su audio apagado, que es como viene: contesta con la línea
-        # inactiva y no captura (`attachAudioTrack`, firmware 0.5.9-0.5.11).
+        # aparato con su audio apagado, que es como viene: hasta 0.5.11 contesta
+        # con la línea inactiva, y desde 0.5.12 añade la pista igual pero sin
+        # muestras (`attachAudioTrack`).
         sonido = pc.addTransceiver("audio", direction="recvonly")
         sonido.setCodecPreferences([c for c in RTCRtpReceiver.getCapabilities("audio").codecs
                                     if c.mimeType == "audio/G722"])
@@ -160,7 +176,7 @@ class JetKVM(Dispositivo):
         def _pista(t):
             if t.kind == "video" and not pista.done():
                 pista.set_result(t)
-            elif t.kind == "audio":  # sólo si el aparato la añadió: con su audio apagado no llega
+            elif t.kind == "audio":  # si el aparato la añadió (hasta 0.5.11, sólo con su audio encendido)
                 self._pista_audio = t
                 self._tareas.append(asyncio.create_task(self._recibir_audio(t)))
 
@@ -297,6 +313,67 @@ class JetKVM(Dispositivo):
         if self.avisar is not None:
             self.avisar(motivo)
 
+    def pedir_clave(self) -> bool:
+        """Pide al aparato un fotograma clave: una PLI por RTCP a cada fuente de vídeo.
+
+        Con el firmware 0.5.12 el aparato manda una clave cada 10 s y otra en
+        cuanto recibe una PLI o una FIR (`webrtc.go:267`); hasta 0.5.11 mandaba
+        una cada ~0,5 s y la PLI no hacía nada, así que pedirla no le cuesta nada
+        a un firmware anterior. La llama la derivación del directo
+        (`video.Derivacion`) cuando alguien espera una clave (C-0582 del hub).
+
+        aiortc no tiene una forma pública de mandar una PLI: se usa
+        `RTCRtpReceiver._send_rtcp_pli(media_ssrc)`, privado, la misma que usa él
+        al perder paquetes. Como con su cola privada (`video.enganchar`), vale
+        porque aiortc va fijada (`video.AIORTC_FIJADA`) y una prueba falla si
+        desaparece; si falta, se dice una vez y el directo sigue sin pedirlas.
+        Los ssrc salen de `getSynchronizationSources()`, que es pública.
+
+        Nunca lanza: corre dentro del reparto de tramas. True si salió la petición;
+        False si es pronto (`TOPE_PLI_S`), no hay conexión o no se puede.
+        """
+        try:
+            receptor = self._receptor_video
+            if receptor is None:
+                return False
+            ahora = self._reloj()
+            if ahora - self._pli_t < TOPE_PLI_S:
+                return False
+            enviar = getattr(receptor, "_send_rtcp_pli", None)
+            if not callable(enviar):
+                self._sin_pli("aiortc no tiene «_send_rtcp_pli»: el directo no puede pedir fotogramas clave "
+                              "y con el firmware 0.5.12 se puede quedar quieto hasta 10 s")
+                return False
+            fuentes = [f.source for f in receptor.getSynchronizationSources()]
+            if not fuentes:  # aún no llegó vídeo: no hay a quién pedírsela
+                return False
+            bucle = asyncio.get_running_loop()
+            self._pli_t = ahora
+            for ssrc in fuentes:
+                tarea = bucle.create_task(self._mandar_pli(enviar, ssrc))
+                self._plis.add(tarea)
+                tarea.add_done_callback(self._plis.discard)
+            mediciones.SUMAS.sumar("claves_pedidas")
+            return True
+        except Exception as e:
+            self._sin_pli(f"no se pudo pedir un fotograma clave ({type(e).__name__}: {e})")
+            return False
+
+    async def _mandar_pli(self, enviar, ssrc: int) -> None:
+        try:
+            await enviar(ssrc)
+        except Exception as e:  # una tarea suelta: si lanza, nadie recoge su excepción
+            self._sin_pli(f"no se pudo pedir un fotograma clave ({type(e).__name__}: {e})")
+
+    def _sin_pli(self, motivo: str) -> None:
+        """Una vez por aparato: lo mismo cada segundo no diría nada nuevo."""
+        if self._sin_pli_dicho:
+            return
+        self._sin_pli_dicho = True
+        with contextlib.suppress(Exception):
+            if self.avisar is not None:
+                self.avisar(motivo)
+
     async def _esperar_abiertos(self, tope: float) -> None:
         fin = time.monotonic() + tope
         while time.monotonic() < fin:
@@ -365,6 +442,9 @@ class JetKVM(Dispositivo):
         for t in self._tareas:
             t.cancel()
         self._tareas = []
+        for t in self._plis:  # una PLI en vuelo no sobrevive a su conexión
+            t.cancel()
+        self._plis.clear()
         for cerrar in (lambda: self._pc and self._pc.close(), lambda: self._ws and self._ws.close(),
                        lambda: self._http and self._http.close()):
             with contextlib.suppress(Exception):
@@ -372,6 +452,7 @@ class JetKVM(Dispositivo):
                 if asyncio.iscoroutine(r):
                     await r
         self._pc = self._ws = self._http = None
+        self._receptor_video = None
         self._trama = None
         self._pista_audio = None
         self.jiggler = None  # se vuelve a leer al conectar: lo de antes puede no ser de este aparato
@@ -555,7 +636,8 @@ class JetKVM(Dispositivo):
 
     async def despertar(self, tope: float = 8.0) -> dict:
         self._rpc_listo()
-        antes = await self._usb()
+        # La 0.5.12 ya no contesta `getUSBState`: entonces vale lo que trajo el evento.
+        antes = await self._usb() or self.usb
         # Sin el USB conectado, `wakeHost` contesta bien sin hacer nada (su usb.go,
         # `IsUSBStateAttached`: ni «not attached» ni «unknown»).
         if antes in ("not attached", "unknown", ""):
@@ -569,7 +651,7 @@ class JetKVM(Dispositivo):
         despues, fin = antes, time.monotonic() + tope
         while time.monotonic() < fin:
             await asyncio.sleep(0.5)
-            despues = await self._usb()
+            despues = await self._usb() or self.usb
             if self._trama_t > t0 + 0.2 and despues != "suspended":
                 return {"antes": antes, "despues": despues, "imagen": True}
         return {"antes": antes, "despues": despues, "imagen": self._trama_t > t0 + 0.2}

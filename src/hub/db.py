@@ -52,6 +52,12 @@ CREATE TABLE IF NOT EXISTS slot (
 );
 CREATE INDEX IF NOT EXISTS idx_slot_proyecto ON slot(proyecto_id, status);
 
+-- `server_pid` en snapshot, binding y descartado guarda la ÉPOCA del servidor
+-- de tmux, «pid:inicio» (`tmux.servidor`, C-0581), y conserva su nombre y su
+-- tipo declarado por historia: SQLite la guarda como TEXT porque no parece un
+-- número. Las filas viejas llevan el pid como entero y ya no casan con nada;
+-- el pid solo se repite al reiniciar WSL. Reconstruir `snapshot` para cambiar
+-- el tipo borraría los paneles (ON DELETE CASCADE): no se hace.
 CREATE TABLE IF NOT EXISTS snapshot (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     tomado_en   TEXT NOT NULL,
@@ -76,7 +82,8 @@ CREATE TABLE IF NOT EXISTS panel (
 CREATE INDEX IF NOT EXISTS idx_panel_snapshot ON panel(snapshot_id);
 
 -- Binding explícito panel -> slot. Efímero por naturaleza: el pane_id de tmux
--- sólo es estable mientras viva el servidor, por eso se guarda con su epoch.
+-- sólo es estable mientras viva el servidor, por eso se guarda con su época
+-- («pid:inicio»; con el pid a secas, uno repetido heredaba vínculos ajenos).
 CREATE TABLE IF NOT EXISTS binding (
     pane_id    TEXT NOT NULL,
     server_pid INTEGER NOT NULL,
@@ -124,7 +131,8 @@ CREATE TABLE IF NOT EXISTS divergencia (
     PRIMARY KEY (kit_id, consumidor_id, archivo)
 );
 
--- Paneles que el usuario descartó explícitamente de la bandeja de entrada.
+-- Paneles que el usuario descartó explícitamente de la bandeja de entrada, con
+-- la época del servidor de tmux, como `binding`.
 CREATE TABLE IF NOT EXISTS descartado (
     pane_id    TEXT NOT NULL,
     server_pid INTEGER NOT NULL,

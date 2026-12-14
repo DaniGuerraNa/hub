@@ -24,7 +24,7 @@ import yaml
 from typing import get_args
 
 from . import config, db, recordar, tiempos
-from .models import Conexion, Dominio, Proyecto, Ruta
+from .models import Conexion, Dominio, EstadoProyecto, Proyecto, Ruta
 
 
 @contextlib.contextmanager
@@ -567,6 +567,104 @@ def _insertar_bajo_cerrojo(
         raise YamlInvalido("El bloque no habría quedado donde debe. No se escribió.")
 
     _escribir_atomico(ruta, nuevo)
+
+
+def poner_estado(id: str, estado: EstadoProyecto, ruta: Path | None = None) -> None:
+    """Cambia el `status` de un proyecto en `projects.yml`, y nada más (C-0567).
+
+    Es el botón «Archivar»/«Desarchivar» del dueño. Archivar sólo esconde: la
+    entrada se queda, y con ella su guardrail, sus rutas y su confín (un
+    `never` archivado sigue siendo `never`); quitarla borraría en cascada sus
+    slots y los datos del canal.
+
+    Edita el TEXTO, como las altas, por la misma razón (decisión 7): cambia el
+    valor de la línea `status:` o, si no la hay, añade una con la sangría de
+    `id:`. Antes de escribir comprueba con el lector estricto que el documento
+    nuevo es el viejo salvo ese campo; si no, no escribe. Un registro ilegible
+    no se pisa, y una entrada escrita en una línea (`{id: …}`) no se reescribe:
+    las dos cosas se dicen con `YamlInvalido`. Si ya tiene ese estado, no se
+    toca el archivo.
+    """
+    if estado not in get_args(EstadoProyecto):
+        raise YamlInvalido(f"«{estado}» no es un estado de proyecto.")
+    ruta = ruta or config.projects_yml()
+    with _en_exclusiva(ruta):
+        if not ruta.exists():
+            raise YamlInvalido(f"No encuentro `{ruta}`.")
+        viejo = _leer(ruta)
+        crudos = viejo.get("proyectos") if isinstance(viejo, dict) else None
+        if not isinstance(crudos, list):
+            raise YamlInvalido("`projects.yml` no tiene una lista `proyectos:`.")
+        i = next((n for n, c in enumerate(crudos)
+                  if isinstance(c, dict) and str(c.get("id") or "") == id), None)
+        if i is None:
+            raise YamlInvalido(f"No hay ningún proyecto «{id}» en `projects.yml`.")
+        if crudos[i].get("status", "activo") == estado:
+            return
+
+        texto = ruta.read_text(encoding="utf-8")
+        nuevo = _texto_con_estado(texto, i, id, estado)
+
+        esperado = {**viejo, "proyectos": list(crudos)}
+        esperado["proyectos"][i] = {**crudos[i], "status": estado}
+        try:
+            comprobado = yaml.load(nuevo, _SinDuplicados) or {}
+        except yaml.YAMLError as exc:
+            raise YamlInvalido(f"El resultado no sería YAML válido: {exc}") from exc
+        if comprobado != esperado:
+            raise YamlInvalido(
+                f"Cambiar el estado de «{id}» habría tocado algo más que su línea "
+                "`status:`. No se escribió: cámbialo a mano en `projects.yml`."
+            )
+        _escribir_atomico(ruta, nuevo)
+
+
+def _texto_con_estado(texto: str, i: int, id: str, estado: str) -> str:
+    """`texto` con la línea `status:` del proyecto `i` puesta a `estado`.
+
+    Las posiciones salen de `yaml.compose` con el cargador de Python puro: sus
+    columnas cuentan caracteres, y aquí se corta por columna. Sólo se acepta
+    `status:` con su valor en la misma línea; un valor en otra (un bloque, un
+    alias que apunta a otro sitio) haría cortar donde no es."""
+    raiz = yaml.compose(texto, Loader=yaml.SafeLoader)
+    lista = None
+    if isinstance(raiz, yaml.MappingNode):
+        lista = next((v for k, v in raiz.value if k.value == "proyectos"), None)
+    if not isinstance(lista, yaml.SequenceNode) or i >= len(lista.value):
+        raise YamlInvalido("No encuentro la lista `proyectos:` en el texto.")
+    entrada = lista.value[i]
+    if lista.flow_style or not isinstance(entrada, yaml.MappingNode) or entrada.flow_style:
+        raise YamlInvalido(
+            f"«{id}» está escrito en una sola línea (`{{id: …}}`) y aquí no se "
+            "reescribe a ciegas. Pásalo a la forma de bloque, un campo por "
+            "línea, o cambia su `status:` a mano."
+        )
+    filas = texto.splitlines(keepends=True)
+    campos = {k.value: (k, v) for k, v in entrada.value if isinstance(k, yaml.ScalarNode)}
+
+    if "status" in campos:
+        clave, valor = campos["status"]
+        if (not isinstance(valor, yaml.ScalarNode)
+                or valor.start_mark.line != clave.start_mark.line
+                or valor.end_mark.line != clave.start_mark.line):
+            raise YamlInvalido(
+                f"El `status:` de «{id}» no está escrito en una sola línea, así "
+                "que no se toca. Cámbialo a mano en `projects.yml`."
+            )
+        n = clave.start_mark.line
+        fila = filas[n]
+        filas[n] = fila[:valor.start_mark.column] + estado + fila[valor.end_mark.column:]
+        return "".join(filas)
+
+    clave, valor = campos["id"]
+    if valor.end_mark.line != clave.start_mark.line:
+        raise YamlInvalido(f"El `id:` de «{id}» ocupa más de una línea: no sé dónde añadir `status:`.")
+    n = clave.start_mark.line
+    fin = "\r\n" if filas[n].endswith("\r\n") else "\n"
+    if not filas[n].endswith("\n"):
+        filas[n] += fin
+    filas.insert(n + 1, " " * clave.start_mark.column + f"status: {estado}{fin}")
+    return "".join(filas)
 
 
 def _normalizar(ruta: str) -> str:

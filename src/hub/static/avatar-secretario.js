@@ -54,6 +54,14 @@
   const ESTADO_TAREA = { activa: 'trabajando', 'esperando-sesion': 'trabajando', 'en-cola': 'en-cola',
                          'esperando-dueno': 'esperando', 'esperando-secretario': 'esperando' };
 
+  /* Lo que lleva la investigación que corre, si el servidor lo sabe (C-0577):
+   * «Investigando en la web · 3 búsquedas y 5 páginas leídas». El texto lo
+   * redacta el servidor (`investigar.avance`); aquí sólo se pega. */
+  function investigandoEnLaWeb(espera) {
+    const avance = espera && typeof espera.investigando_avance === 'string' ? espera.investigando_avance : '';
+    return avance ? `Investigando en la web · ${avance}` : 'Investigando en la web';
+  }
+
   function acompanantes(espera, experto) {
     const lista = [];
     if (experto) lista.push({ rol: 'experto', que: 'El modelo mayor, con este turno', estado: 'trabajando' });
@@ -79,8 +87,9 @@
     // Lo que investiga en la web (385): igual, sólo trabaja la que se hace.
     const investigaciones = (espera && espera.investigaciones) || 0;
     const investigando = (espera && espera.investigando) || 0;
+    const enLaWeb = investigandoEnLaWeb(espera);
     for (let i = 0; i < investigaciones; i += 1) {
-      lista.push(i < investigando ? { rol: 'investigador', que: 'Investigando en la web', estado: 'trabajando' }
+      lista.push(i < investigando ? { rol: 'investigador', que: enLaWeb, estado: 'trabajando' }
                                   : { rol: 'investigador', que: 'Una investigación en cola', estado: 'en-cola' });
     }
     return lista;
@@ -124,7 +133,7 @@
       const subagentes = encargos.reduce((n, e) => n + (e.sesiones || []).reduce(
         (m, s) => m + (s.subagentes || []).length, 0), 0);
       const aparte = espera.resumiendo ? 'Resumiendo una sesión aparte'
-        : espera.investigando ? 'Investigando en la web'
+        : espera.investigando ? investigandoEnLaWeb(espera)
           : espera.resumenes ? 'Un resumen en cola' : 'Una investigación en cola';
       const rotulo = encargos.length
         ? (encargos.some(e => ESTADO_TAREA[e.estado] === 'trabajando')

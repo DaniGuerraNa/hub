@@ -124,9 +124,11 @@ ESQUEMA: dict[str, dict[str, object]] = {
     "teclado": {"s": NUMERO, "pulsaciones": NUMERO, "ms_tecleando": NUMERO},
     "raton": {"s": NUMERO, "movimientos": NUMERO, "clics": NUMERO, "ruedas": NUMERO},
     # El vídeo del último minuto: fotogramas decodificados, tramas H.264 que
-    # llegaron, tramas tiradas porque el navegador no daba abasto, cortes, e
-    # imágenes hechas para el directo de imágenes.
+    # llegaron, tramas tiradas porque el navegador no daba abasto, claves
+    # pedidas al aparato (C-0582 del hub), cortes, e imágenes hechas para el
+    # directo de imágenes.
     "video": {"s": NUMERO, "fotogramas": NUMERO, "fps": NUMERO, "tramas": NUMERO, "descartes": NUMERO,
+              "claves_pedidas": NUMERO,
               "cortes": NUMERO, "imagenes": NUMERO, "modo": frozenset({"h264", "mjpeg"}), "conectado": SI_NO},
     "conexion": {"evento": frozenset({"conectado", "fallo", "vuelta", "corte"}),
                  "por": frozenset({"arranque", "reconectar", "ajustes", "reunion", "sola"}), "ms": NUMERO,
@@ -548,7 +550,8 @@ def resumir(ruta_zip: Path) -> str:
         fps = [l.get("fps") for l in v if l.get("conectado") and l.get("fps") is not None]
         s.append(f"\nVídeo: fps por minuto conectado p50 {percentil(fps, 50)}, mínimo "
                  f"{min(fps) if fps else None}; cortes {sum(l.get('cortes') or 0 for l in v)}, tramas tiradas "
-                 f"{sum(l.get('descartes') or 0 for l in v)}.")
+                 f"{sum(l.get('descartes') or 0 for l in v)}, claves pedidas "
+                 f"{sum(l.get('claves_pedidas') or 0 for l in v)}.")
     cx = por_tipo["conexion"]
     if cx:
         s.append(f"Conexiones: {_cuenta(Counter(l.get('evento') for l in cx))}; motivos de fallo o corte: "
@@ -577,7 +580,7 @@ def resumir(ruta_zip: Path) -> str:
 
 # ── lo que pasa muchas veces por segundo ────────────────────────────────────
 GRUPOS = {
-    "video": ("fotogramas", "tramas", "descartes", "cortes", "imagenes"),
+    "video": ("fotogramas", "tramas", "descartes", "claves_pedidas", "cortes", "imagenes"),
     "teclado": ("pulsaciones", "ms_tecleando"),
     "raton": ("movimientos", "clics", "ruedas"),
 }

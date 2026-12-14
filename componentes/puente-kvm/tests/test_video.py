@@ -113,6 +113,49 @@ def test_la_captura_sigue_al_dia_con_alguien_mirando_que_no_lee_nada():
     correr(prueba())
 
 
+# ── con el firmware 0.5.12: una clave cada 10 s, y otra si se pide (C-0582 del hub) ──
+COMO_0_5_12 = {"gop": 300, "clave_si_pli": True}
+
+
+async def primera(s: video.Suscripcion, tope: float) -> tuple[video.Trama, float]:
+    t0 = time.monotonic()
+    t = await asyncio.wait_for(s.siguiente(), tope)
+    return t, time.monotonic() - t0
+
+
+def test_con_claves_cada_10_s_quien_empieza_a_mirar_recibe_la_suya_enseguida():
+    """Sin pedirla, quien llega tras la primera clave esperaba hasta la siguiente:
+    con la 0.5.12, hasta 10 s de pantalla congelada."""
+    async def prueba():
+        async with conectado(**COMO_0_5_12) as (kvm, falso):
+            await asyncio.sleep(1.2)  # ya pasó la clave del principio
+            s = kvm.video_codificado()
+            t, tardo = await primera(s, 3)
+            assert t.clave and tipos_nal(t.datos)[:2] == [7, 8] and tardo < 1.5
+            assert falso.plis >= 1
+            assert decodificables([t, *await recibir(s, 5)]) == 6
+
+    correr(prueba())
+
+
+def test_una_suscripcion_que_se_llena_pide_su_clave_y_la_recibe_enseguida():
+    async def prueba():
+        async with conectado(**COMO_0_5_12) as (kvm, falso):
+            await asyncio.sleep(1.2)
+            lento = kvm.video_codificado()  # su primera clave, y después nadie lee
+            fin = time.monotonic() + 5
+            while not lento.descartes and time.monotonic() < fin:
+                await asyncio.sleep(0.05)
+            lleno = time.monotonic()
+            assert lento.descartes and lento.esperando_clave
+            # Lo que tiene ahora empieza por la clave pedida al llenarse, no por la de dentro de 10 s.
+            t = await asyncio.wait_for(lento.siguiente(), 3)
+            assert t.clave and time.monotonic() - lleno < 1.5
+            assert falso.plis >= 2  # la de empezar a mirar y la de llenarse
+
+    correr(prueba())
+
+
 def test_si_derivar_falla_se_apaga_lo_dice_y_el_decodificador_sigue_intacto(monkeypatch):
     avisos = []
 
@@ -171,6 +214,10 @@ def test_aiortc_sigue_teniendo_la_cola_del_decodificador_que_se_envuelve():
 
     assert aiortc.__version__.startswith(video.AIORTC_FIJADA)
     assert list(inspect.signature(decoder_worker).parameters)[:2] == ["loop", "input_q"]
+    # Y la PLI privada con la que se pide una clave al aparato (C-0582 del hub).
+    from aiortc import RTCRtpReceiver
+    assert inspect.iscoroutinefunction(RTCRtpReceiver._send_rtcp_pli)
+    assert list(inspect.signature(RTCRtpReceiver._send_rtcp_pli).parameters) == ["self", "media_ssrc"]
 
     async def prueba():
         pc = RTCPeerConnection()
@@ -223,6 +270,157 @@ def test_al_reconectar_quien_mira_espera_la_primera_clave_de_la_conexion_nueva()
         d.apagar("se acabó")
         assert await s.siguiente() is None and s.motivo == "se acabó"
         assert d.suscribir() is None
+
+    correr(prueba())
+
+
+# ── pedir la clave, sin red (C-0582 del hub) ────────────────────────────────
+class Reloj:
+    def __init__(self):
+        self.t = 100.0
+
+    def __call__(self):
+        return self.t
+
+
+class ReceptorFalso:
+    """Lo que `JetKVM.pedir_clave` usa del receptor de aiortc: sus fuentes y la PLI."""
+
+    def __init__(self, fuentes=(1234,), falla=False):
+        self.fuentes, self.falla, self.plis = list(fuentes), falla, []
+
+    def getSynchronizationSources(self):
+        from aiortc.rtcrtpreceiver import RTCRtpSynchronizationSource
+        return [RTCRtpSynchronizationSource(timestamp=None, source=f) for f in self.fuentes]
+
+    async def _send_rtcp_pli(self, ssrc):
+        if self.falla:
+            raise ConnectionError("el transporte se cerró")
+        self.plis.append(ssrc)
+
+
+def kvm_con(receptor) -> tuple[JetKVM, Reloj, list[str]]:
+    kvm, reloj, avisos = JetKVM("http://aparato"), Reloj(), []
+    kvm._receptor_video, kvm._reloj, kvm.avisar = receptor, reloj, avisos.append
+    return kvm, reloj, avisos
+
+
+async def vuelta():
+    for _ in range(3):  # que corran las tareas que mandan la PLI
+        await asyncio.sleep(0)
+
+
+def test_una_suscripcion_que_se_llena_manda_una_pli_al_receptor():
+    async def prueba():
+        receptor = ReceptorFalso()
+        kvm, reloj, _ = kvm_con(receptor)
+        s = kvm.derivacion.suscribir(tope=3)
+        kvm.derivacion.alimentar(au(SPS_HIGH, PPS_, b"\x65clave1"), 0)
+        await vuelta()
+        assert receptor.plis == [1234]  # la de empezar a mirar
+        reloj.t += 0.5
+        for i in range(4):  # nadie lee: a la tercera se llena
+            kvm.derivacion.alimentar(au(b"\x41p" + bytes([i])), 3000 * (i + 1))
+        await vuelta()
+        assert s.esperando_clave and s.descartes == 1
+        assert receptor.plis == [1234, 1234]
+
+    correr(prueba())
+
+
+def test_la_pli_lleva_tope_de_frecuencia_y_va_a_cada_fuente():
+    async def prueba():
+        receptor = ReceptorFalso(fuentes=(1, 2))
+        kvm, reloj, _ = kvm_con(receptor)
+        assert kvm.pedir_clave() is True
+        reloj.t += 0.1
+        assert kvm.pedir_clave() is False  # una página que la pide sin parar no satura al aparato
+        reloj.t += 0.25
+        assert kvm.pedir_clave() is True
+        await vuelta()
+        assert receptor.plis == [1, 2, 1, 2]
+
+    correr(prueba())
+
+
+def test_sin_conexion_o_sin_video_no_se_pide_nada_y_no_cuenta_para_el_tope():
+    async def prueba():
+        receptor = ReceptorFalso(fuentes=())
+        kvm, _, _ = kvm_con(None)
+        assert kvm.pedir_clave() is False
+        kvm._receptor_video = receptor
+        assert kvm.pedir_clave() is False  # aún no llegó vídeo: no hay a quién
+        receptor.fuentes = [7]
+        assert kvm.pedir_clave() is True  # en el acto: lo de antes no gastó el tope
+        await vuelta()
+        assert receptor.plis == [7]
+
+    correr(prueba())
+
+
+def test_sin_la_pli_de_aiortc_no_revienta_y_lo_dice_una_vez():
+    class Viejo:
+        def getSynchronizationSources(self):
+            return []
+
+    async def prueba():
+        kvm, reloj, avisos = kvm_con(Viejo())
+        s = kvm.derivacion.suscribir(tope=2)
+        for i in range(10):
+            reloj.t += 1
+            kvm.derivacion.alimentar(au(SPS_HIGH, PPS_, b"\x65c") if i == 0 else au(b"\x41p"), 3000 * i)
+            assert kvm.pedir_clave() is False
+        assert s.descartes and len(avisos) == 1 and "_send_rtcp_pli" in avisos[0]
+
+    correr(prueba())
+
+
+def test_una_pli_que_falla_al_mandarse_no_revienta_y_lo_dice_una_vez():
+    async def prueba():
+        kvm, reloj, avisos = kvm_con(ReceptorFalso(falla=True))
+        for _ in range(3):
+            assert kvm.pedir_clave() is True
+            reloj.t += 1
+        await vuelta()
+        assert not kvm._plis and len(avisos) == 1 and "ConnectionError" in avisos[0]
+
+    correr(prueba())
+
+
+def test_mientras_alguien_espera_la_clave_se_vuelve_a_pedir_cada_segundo_hasta_que_llega():
+    pedidas = []
+    reloj = Reloj()
+    d = video.Derivacion(pedir_clave=lambda: pedidas.append(reloj.t), reloj=reloj)
+    s = d.suscribir(tope=100)  # nadie lee: que no se llene y lo pida por eso
+    assert pedidas == [100.0]
+    d.alimentar(au(SPS_HIGH, PPS_, b"\x65a"), 0)  # su clave: ya no espera
+    for i in range(1, 6):
+        reloj.t += 0.5
+        d.alimentar(au(b"\x41d"), 3000 * i)
+    assert pedidas == [100.0]
+    # La página tiró tramas y la pide: se pide, y se vuelve a pedir mientras sólo lleguen deltas.
+    s.pedir_clave()
+    for i in range(6, 12):
+        reloj.t += 0.5
+        d.alimentar(au(b"\x41d"), 3000 * i)
+    assert pedidas == [100.0, 102.5, 103.5, 104.5, 105.5]
+    d.alimentar(au(b"\x65b"), 3000 * 12)  # llegó: se acabó pedir
+    for i in range(13, 20):
+        reloj.t += 0.5
+        d.alimentar(au(b"\x41d"), 3000 * i)
+    assert len(pedidas) == 5 and not s.espera_clave
+
+
+def test_la_pli_de_la_derivacion_nunca_rompe_el_reparto():
+    def revienta():
+        raise RuntimeError("no")
+
+    async def prueba():
+        d = video.Derivacion(pedir_clave=revienta)
+        s = d.suscribir(tope=2)
+        for i in range(6):
+            d.alimentar(au(SPS_HIGH, PPS_, b"\x65c") if i in (0, 5) else au(b"\x41p"), 3000 * i)
+        assert s.descartes == 1 and (await s.siguiente()).clave
 
     correr(prueba())
 
@@ -303,6 +501,51 @@ def test_la_pantalla_manda_el_codec_y_despues_tramas_que_empiezan_por_una_clave(
             assert marcas == sorted(marcas) and len(set(marcas)) == 10
             d = av.CodecContext.create("h264", "r")
             assert sum(len(d.decode(av.Packet(t[9:]))) for t in tramas) == 10
+    finally:
+        falso.parar()
+
+
+def hasta_la_clave(ws, tope_s: float) -> float:
+    """Lee tramas hasta una clave; cuánto tardó. Falla si pasa `tope_s`."""
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < tope_s:
+        if ws.receive_bytes()[0] & 1:
+            return time.monotonic() - t0
+    raise AssertionError(f"ninguna clave en {tope_s} s")
+
+
+def test_la_pagina_pide_una_clave_por_la_pantalla_y_le_llega_enseguida():
+    falso = FalsoAparte(**COMO_0_5_12)
+    try:
+        with TestClient(crear_app(JetKVM(falso.url, "secreta"), hosts={"testserver"})) as c:
+            with c.websocket_connect("/ws/pantalla", headers=PERSONA) as ws:
+                ws.receive_json()
+                assert ws.receive_bytes()[0] & 1
+                for _ in range(40):  # más de un segundo de deltas: lo pedido al empezar ya pasó
+                    assert not ws.receive_bytes()[0] & 1
+                ws.send_text("clave")
+                assert hasta_la_clave(ws, 3) < 1.5
+    finally:
+        falso.parar()
+
+
+@pytest.mark.parametrize("enviar", [lambda ws: ws.send_text("CLAVE"), lambda ws: ws.send_text('{"clave": 1}'),
+                                    lambda ws: ws.send_text("clave " * 1000), lambda ws: ws.send_bytes(b"clave")],
+                         ids=["mayusculas", "json", "largo", "binario"])
+def test_lo_que_la_pagina_mande_por_la_pantalla_que_no_sea_clave_se_ignora(enviar):
+    falso = FalsoAparte(**COMO_0_5_12)
+    try:
+        with TestClient(crear_app(JetKVM(falso.url, "secreta"), hosts={"testserver"})) as c:
+            with c.websocket_connect("/ws/pantalla", headers=PERSONA) as ws:
+                ws.receive_json()
+                assert ws.receive_bytes()[0] & 1
+                for _ in range(40):
+                    ws.receive_bytes()
+                antes = falso.falso.plis
+                enviar(ws)
+                # Ni una PLI, ni una clave, y la pantalla sigue: 2 s de deltas.
+                assert all(not ws.receive_bytes()[0] & 1 for _ in range(60))
+                assert falso.falso.plis == antes
     finally:
         falso.parar()
 

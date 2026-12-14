@@ -163,6 +163,14 @@ sigue. Si no la encuentra, graba el `monitor` de la orden y lo deja dicho en
 `meta.json` (`monitor_origen: heredado`).
 El arnés con el que se midió está en `agente/pruebas/`.
 
+**Qué abre en la PC** (para el secretario del hub). Desde la 0.2.0, pantallas
+del hub; desde la 0.4.0 (decisión 505 del hub), también una página `http` o
+`https` y un archivo de ver o una carpeta. El agente vuelve a validar lo que le
+llega: sólo `http(s)` sin `usuario@`, invisibles ni sitios fuera de ASCII; sólo
+rutas absolutas de un disco, sin red, flujos ni `..`, resueltas antes de mirar
+la extensión, y sólo extensiones de `EXTENSIONES_DE_VER` (la misma lista que el
+hub). Programas, guiones y accesos directos, nunca.
+
 ## Tests
 
 ```bash

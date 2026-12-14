@@ -166,9 +166,14 @@
   }
 
   function ficha(t) {
-    const caja = document.createElement('div');
-    caja.className = 'ficha';
-    let html = `<strong>${escapar(t.titulo)}</strong>`;
+    /* Una tarjeta con `plegada` (la de fuentes de `investigar`, C-0568) llega
+     * cerrada: es la prueba, no la respuesta, y abierta tapaba en el teléfono
+     * lo que contestó. `<details>` y no JavaScript: se abre con un toque.
+     * Las de antes, sin la propiedad, siguen abiertas. */
+    const plegada = !!t.plegada;
+    const caja = document.createElement(plegada ? 'details' : 'div');
+    caja.className = plegada ? 'ficha plegada' : 'ficha';
+    let html = plegada ? `<summary>${escapar(t.titulo)}</summary>` : `<strong>${escapar(t.titulo)}</strong>`;
     if (t.tipo === 'tabla') {
       // Sólo las columnas que la tarjeta declara de enlaces (la de fuentes de
       // `investigar`); una tarjeta sin `enlaces` se pinta toda escapada.
@@ -691,7 +696,8 @@
     // Cuándo lo pidió (C-0395): para no aprobar a ciegas algo de hace horas.
     if (p.creada_local) nodo.appendChild(crear('span', 'cuando', `Lo pidió el ${p.creada_local}`));
     const fila = crear('div', 'botones');
-    const t = { nodo, botones: [], yendo: false, conservar: false, porQue: null, texto: null, fila };
+    const t = { nodo, botones: [], yendo: false, conservar: false, porQue: null, texto: null, fila,
+      huella: typeof p.huella === 'string' ? p.huella : '' };
     [['Rechazar', 'boton', () => decidirPermiso(sid, 'rechazar', '')],
      ['Rechazar y decir por qué', 'boton', () => abrirPorQue(t, sid)],
      ['Aprobar', 'boton aceptar', () => decidirPermiso(sid, 'aprobar', '')]].forEach(([texto, clase, alPulsar]) => {
@@ -783,6 +789,8 @@
     t.botones.forEach(b => { b.disabled = true; });
     const cuerpo = { decision };
     if (motivo) cuerpo.por_que = motivo;
+    // La huella de lo que la tarjeta enseña (C-0575): aprobar sin ella no vale.
+    if (decision === 'aprobar' && t.huella) cuerpo.huella = t.huella;
     let d;
     try {
       const r = await fetch(`/api/secretario/solicitud/${encodeURIComponent(sid)}`, {

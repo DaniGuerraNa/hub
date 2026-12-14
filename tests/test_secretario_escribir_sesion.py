@@ -31,7 +31,7 @@ def hub(con, tmp_path, monkeypatch):
     monkeypatch.setattr(pc.db, "conectar", lambda *a, **k: real(tmp_path / "hub.db"))
     monkeypatch.setattr(herramientas, "_hub", lambda: real(tmp_path / "hub.db"))
     monkeypatch.setattr(orquestador, "viva", lambda: None)
-    monkeypatch.setattr(pc.tmux, "servidor_pid", lambda: 1)   # el de la muestra
+    monkeypatch.setattr(pc.tmux, "servidor", lambda: 1)   # el de la muestra
     return con
 
 
@@ -96,7 +96,7 @@ def test_si_el_orquestador_espera_a_esa_ventana_no_le_escribe_encima(hub, escrit
 
 def test_con_tmux_reiniciado_desde_el_muestreo_no_escribe(hub, escrito, monkeypatch):
     """Los `%N` se reutilizan: el de la muestra podría ser ya otra sesión."""
-    monkeypatch.setattr(pc.tmux, "servidor_pid", lambda: 999)
+    monkeypatch.setattr(pc.tmux, "servidor", lambda: 999)
     with pytest.raises(RuntimeError, match="tmux se reinició"):
         pc.EscribirEnSesion().ejecutar(None, {"slot": 1, "texto": "hola"})
     assert escrito == []

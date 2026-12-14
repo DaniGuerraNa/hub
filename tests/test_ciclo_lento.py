@@ -427,7 +427,7 @@ def test_cincuenta_muestras_mientras_el_ciclo_lento_reescribe_no_chocan(
 
     lento = snapshotter.CicloLento(trabajo=reescribir,
                                    conectar=lambda: db.conectar(tmp_path / "hub.db"))
-    monkeypatch.setattr(tmux, "servidor_pid", lambda: 100)
+    monkeypatch.setattr(tmux, "servidor", lambda: 100)
     monkeypatch.setattr(tmux, "listar_paneles", lambda: [
         {"session": "demo", "window_idx": i, "pane_idx": 0, "pane_id": f"%{i}", "cwd": str(repo),
          "titulo": f"Tarea {i}", "comando": "bash", "activo": i == 0} for i in range(6)])

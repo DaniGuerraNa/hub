@@ -171,6 +171,53 @@
   #diagnostico ul.limpia li { font-size:var(--letra-3); overflow-wrap:anywhere; }
 </style>
 
+{# ── Arreglos rápidos (C-0575, decisión 508) ─────────────────────────────── #}
+{# Los mismos que usa el secretario (`arreglo_pc`), por el mismo camino
+   (`admin_pc.arreglar`): su toque es su sí. Los de administrador hacen salir
+   el aviso de Windows en la PC; si WSL ya es administrador no lo habría, y
+   entonces no se ofrecen (C-0579). Los que piden elegir un aparato, sólo con
+   el secretario. #}
+{% if arreglos and arreglos.hay %}
+{{ ui.seccion('teclado', 'Arreglos rápidos',
+   'Lo que ya pasó alguna vez: teclas atascadas, teclado o ratón que no responden, audio, impresora…') }}
+<div class="tarjeta" id="arreglos">
+  {% if arreglo_hecho %}
+  <div class="aviso arreglo-hecho">
+    <div><strong>{{ arreglo_hecho.nombre }}</strong>
+      {% if arreglo_hecho.error %}<p class="arreglo-p">No se hizo: {{ arreglo_hecho.error }}</p>
+      {% else %}<pre class="arreglo-p mono">{{ arreglo_hecho.texto }}</pre>{% endif %}</div>
+  </div>
+  {% endif %}
+  {% if arreglos.sin_aviso %}<p class="arreglo-p"><strong>Los de administrador, no por ahora.</strong> {{ arreglos.sin_aviso }}</p>
+  {% elif arreglos.falla %}<p class="arreglo-p tenue">{{ arreglos.falla }}</p>{% endif %}
+  {% for arr in arreglos.lista %}
+  <div class="arreglo-fila">
+    <div class="arreglo-que">
+      <strong>{{ arr.nombre }}</strong>{% if arr.admin %} <span class="insignia">administrador</span>{% endif %}
+      <div class="tenue arreglo-p">{{ arr.para_que }}</div>
+    </div>
+    {% if not arr.boton %}<span class="tenue arreglo-p">Pídeselo al secretario: hay que elegir cuál.</span>
+    {% elif arr.bloqueado %}<button class="boton" disabled>Hacerlo</button>
+    {% else %}
+    <form method="post" action="/maquina/arreglo#arreglos" data-una-vez="Arreglando…"
+          data-confirmar-titulo="{{ arr.nombre }}" data-confirmar-ok="Hacerlo"
+          data-confirmar="{{ arr.para_que }}{% if arr.admin %} Pide administrador: te saldrá el aviso de Windows en la PC y lo aceptas tú; antes se crea un punto de restauración, y el resultado te llega al chat del secretario.{% endif %}">
+      <input type="hidden" name="arreglo" value="{{ arr.id }}">
+      <button class="boton">Hacerlo</button>
+    </form>
+    {% endif %}
+  </div>
+  {% endfor %}
+</div>
+<style>
+  .arreglo-fila { display:flex; gap:12px; align-items:center; padding:8px 0; border-bottom:1px solid var(--borde); }
+  .arreglo-fila:last-child { border-bottom:none; }
+  .arreglo-que { flex:1; min-width:0; }
+  .arreglo-hecho { margin-bottom:12px; }
+  .arreglo-p { margin:4px 0 0; font-size:var(--letra-2); overflow-wrap:anywhere; white-space:pre-wrap; }
+</style>
+{% endif %}
+
 {# ── Las alarmas ─────────────────────────────────────────────────────────── #}
 {{ ui.seccion('aviso', 'Alarmas',
    'Lo único que el hub manda solo sobre la máquina, y sólo al dueño. Se ven aquí

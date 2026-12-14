@@ -521,7 +521,7 @@ def test_no_se_abren_dos_agentes_sobre_la_misma_ficha(escena, tmux_falso, monkey
     )
     # Que ese panel siga vivo lo dice tmux, no la fila: un panel apuntado que ya
     # no existe no cuenta como abierto.
-    monkeypatch.setattr(tmux, "servidor_pid", lambda: 99)   # el del snapshot
+    monkeypatch.setattr(tmux, "servidor", lambda: 99)   # el del snapshot
     monkeypatch.setattr(tmux, "titulo_panel", lambda pane_id: "⠂ encargo-1")
     monkeypatch.setattr(tmux, "listar_paneles", lambda incluir_espejos=False: [
         {"pane_id": "%9", "session": "encargos", "window_idx": 0}])

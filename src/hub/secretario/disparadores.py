@@ -554,7 +554,8 @@ def _antes_de(con: sqlite3.Connection, e: dict, minutos: int) -> str:
         abiertos = memoria.compromisos(con, "abierto")
         rel = [c for c in abiertos if any(p.lower() in c["que"].lower() for p in palabras)]
         if rel:
-            lineas.append("Pendiente que tiene que ver:\n" + "\n".join(f"· {c['que']}" for c in rel[:4]))
+            lineas.append("Pendiente que tiene que ver:\n"
+                          + "\n".join(f"· {c['que']}{memoria.marca_sugerido(c)}" for c in rel[:4]))
         try:
             hallado = memoria.buscar(con, " ".join(palabras[:4]), n=3)
         except Exception:  # noqa: BLE001 — una búsqueda rara no impide el aviso

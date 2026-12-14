@@ -12,7 +12,7 @@ def indice(tmp_path, monkeypatch):
     raiz = tmp_path / "ws"
     proyectos = [Proyecto(id="ws", nombre="Ws", asiento=str(raiz)), Proyecto(id="otro", nombre="Otro")]
     monkeypatch.setattr(registry, "cargar", lambda *a, **k: proyectos)
-    monkeypatch.setattr(archivos, "raices", lambda: {"ws": raiz})
+    monkeypatch.setattr(archivos, "lugares", lambda: {"ws": raiz})
     h = db.conectar()
     db.inicializar(h)
     for pid, status in (("ws", "activo"), ("otro", "activo"), ("viejo", "archivado")):

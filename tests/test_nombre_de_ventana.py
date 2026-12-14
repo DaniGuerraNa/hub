@@ -13,7 +13,6 @@ literal y que `#(` no ejecute nada no se puede ver con un doble.
 
 from __future__ import annotations
 
-import os
 import shutil
 import time
 
@@ -91,7 +90,7 @@ def test_la_franja_no_da_por_renombrada_una_ventana_con_el_nombre_de_su_slot(mon
 @pytest.fixture
 def servidor(monkeypatch):
     """Un servidor de tmux para este test, ni siquiera el de la suite."""
-    zocalo = f"nombre-ventana-{os.getpid()}"
+    zocalo = arnes_tmux.nombre("nombre-ventana")
     monkeypatch.setenv("HUB_TMUX_SOCKET", zocalo)
     yield
     arnes_tmux.apagar(zocalo)

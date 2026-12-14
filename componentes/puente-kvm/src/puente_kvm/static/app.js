@@ -855,7 +855,17 @@
         configurando = null;
         const cola = enCola; enCola = [];
         for (const b of cola) trama(b);
+        // Casi siempre la clave venía en la cola; si no, se pide en vez de esperar la del aparato.
+        if (esperaClave) pedirClave();
       });
+    }
+    // Un fotograma clave al aparato, por el puente (C-0582 del hub): con el
+    // firmware 0.5.12 manda uno cada 10 s, y sin pedirlo la imagen se queda
+    // quieta hasta entonces. El puente pone el tope y lo repite si no llega.
+    function pedirClave() {
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        try { ws.send('clave'); } catch (e) { /* se está cerrando: lo dirá su onclose */ }
+      }
     }
     async function configurarYa(d) {
       const config = { codec: d.codec, optimizeForLatency: true };  // sin description: llega en Annex B
@@ -896,7 +906,7 @@
       const clave = (vista.getUint8(0) & 1) === 1;
       if (esperaClave && !clave) return;
       // Si el decodificador se atrasa, lo que espera ya es viejo: hasta la siguiente clave.
-      if (!clave && decod.decodeQueueSize > 2) { esperaClave = true; medida.descartes++; return; }
+      if (!clave && decod.decodeQueueSize > 2) { esperaClave = true; medida.descartes++; pedirClave(); return; }
       const marca = Number(vista.getBigUint64(1));
       try {
         decod.decode(new EncodedVideoChunk({ type: clave ? 'key' : 'delta', timestamp: Math.round(marca * 1e6 / 90000),
