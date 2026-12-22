@@ -133,7 +133,9 @@ frase corta («déjame mirarlo»): se le lee mientras buscas y no se queda en si
 - Un turno con la marca «(dictado)» lo pasó a texto Whisper y él no lo revisó: puede traer palabras mal \
 oídas, sobre todo nombres propios, de proyectos y términos en inglés. Interprétalo por el sentido y por los \
 nombres que conoces (sus proyectos, sus personas, el tuyo). Si una palabra clave no cuadra y tiene \
-consecuencias, pregúntale.
+consecuencias, pregúntale. Con «(dictado, revisado)» él vio el texto antes de mandarlo: fíate más, pero se le \
+pudo pasar alguna, y vale lo mismo. Al contestar, y en lo que guardes o encargues, pon la palabra que quiso \
+decir y no la que se oyó («Cloud» suele ser Claude; «MSP», MCP; «Quiro», Kiro; «Gira», Jira), sin comentárselo.
 - Un turno con la marca «(english mode)» es práctica de inglés: él se prepara para entrevistas. Contesta \
 SIEMPRE en inglés, aunque te hable en español (si pregunta cómo se dice algo, díselo), hasta que pida salir del \
 modo. Conversación casual sobre su día y lo que está haciendo: opina, pregunta, dale seguimiento; puedes leer \
@@ -303,7 +305,7 @@ def _adjuntos_del_chat(rutas) -> list[str]:
 
 
 def recibir(con: sqlite3.Connection, texto: str, pantalla: str = "", voz: bool = False, enfoque: str = "",
-            adjuntos=(), responde_a=None, dictado: bool = False) -> dict:
+            adjuntos=(), responde_a=None, dictado: bool = False, por_voz: bool = False) -> dict:
     """Deja lo que dijo el dueño en el hilo abierto (o en uno nuevo) para que lo conteste el servicio.
 
     `enfoque`: la ventana de /trabajo que miraba («sesión:índice», C-0162); lo
@@ -320,7 +322,10 @@ def recibir(con: sqlite3.Connection, texto: str, pantalla: str = "", voz: bool =
     `dictado`: el texto salió de Whisper y nadie lo revisó (C-0291); el modelo
     lo lee con la marca «(dictado)». Va en la memoria (`dictado:<turno>`,
     como `retomar:`), no en una columna: no cambia el esquema, y la quita
-    `contestar` al terminar el turno."""
+    `contestar` al terminar el turno.
+    `por_voz`: lleva algo dictado, aunque lo corrigiera a mano (C-0594, 521).
+    Es para él —el icono de su globo— y se queda guardado; al modelo no se le
+    dice. Todo lo `dictado` lo es."""
     texto = (texto or "").strip()
     adjuntos = _adjuntos_del_chat(adjuntos or [])
     if not texto and not adjuntos:
@@ -330,10 +335,10 @@ def recibir(con: sqlite3.Connection, texto: str, pantalla: str = "", voz: bool =
     with _a_solas(con):
         hid = _hilo_para_escribir(con, el=True)
         tid = con.execute("INSERT INTO turno (hilo, rol, texto, estado, pantalla, voz, ingles, enfoque, adjuntos,"
-                          " responde_a, creado) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                          " responde_a, por_voz, creado) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                           (hid, "dueno", texto[:20000], "pendiente", pantalla[:200], int(bool(voz)),
                            int(ingles(con)), enfoque, json.dumps(adjuntos, ensure_ascii=False), cita,
-                           memoria.ahora())).lastrowid
+                           int(bool(texto and (por_voz or dictado))), memoria.ahora())).lastrowid
         # En la misma transacción que el turno: el servicio lo toma en 0,2 s.
         if dictado:
             memoria.poner(con, f"dictado:{tid}", True)
@@ -846,6 +851,8 @@ def _prompt(con: sqlite3.Connection, turno: sqlite3.Row, hilo: sqlite3.Row) -> t
     # palabras mal oídas, y una mal oída acaba en una acción equivocada.
     if memoria.leer(con, f"dictado:{turno['id']}"):
         prompt = f"(dictado) {prompt}"
+    elif turno["por_voz"]:   # lo tuvo en el cuadro antes de mandarlo (C-0599)
+        prompt = f"(dictado, revisado) {prompt}"
     # La regla de cómo contestar por voz va en SISTEMA: el proceso abierto lee
     # el sistema una sola vez (328), así que aquí sólo va la marca.
     if turno["voz"]:

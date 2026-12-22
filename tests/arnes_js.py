@@ -299,6 +299,10 @@ global.Terminal = class {
       },
     };
     globalThis.TERM = this;
+    // La caja donde xterm recibe lo tecleado y lo pegado: el clic derecho le
+    // pone lo que «Copiar» debe llevarse (C-0593).
+    this.textarea = { style: {}, value: '', enfocada: 0, elegida: 0,
+                      focus() { this.enfocada++; }, select() { this.elegida++; } };
   }
   loadAddon() {} open() {} onData() {} write() {} focus() {}
   paste(d) { registro.pegados.push(d); }
@@ -324,13 +328,6 @@ Object.defineProperty(globalThis, 'navigator', {
         registro.portapapeles.push(t);
         return Promise.resolve();
       },
-      // Leer, para el clic derecho (C-0593): `CLIPBOARD_TEXTO` es lo que la
-      // persona tiene copiado, y `CLIPBOARD_FALLA` un permiso denegado.
-      readText() {
-        if (globalThis.CLIPBOARD_FALLA) return Promise.reject(new Error('denegado'));
-        return Promise.resolve(globalThis.CLIPBOARD_TEXTO || '');
-      },
-      read() { return Promise.resolve(globalThis.CLIPBOARD_ELEMENTOS || []); },
     },
   },
 });

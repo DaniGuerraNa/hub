@@ -3419,6 +3419,28 @@ def componentes() -> dict[str, Any]:
 # ───────────────────────────── el Puente KVM ─────────────────────────────
 
 
+def _puente_desde_fuera(nombre: str, movil: dict[str, Any]) -> dict[str, Any]:
+    """Qué se puede abrir del puente desde el aparato que pregunta (472, 522).
+
+    Los enlaces van a su puerto del teléfono, el único publicado, por el mismo
+    nombre por el que se entró aquí (`nombre`, uno de fuera de acceso.yml que
+    valida quien llama). La puerta es la del puente, que vuelve a preguntarle
+    al hub por el aparato: esto sólo decide qué enseñar.
+
+    `ver_el_mac` va también apagado, porque allí mismo se enciende (enmienda
+    de la 472). Ninguno de los dos si ese puerto no escucha: serían enlaces a
+    nada."""
+    from . import acceso as _acceso
+    if movil.get("escucha") is False:
+        return {"escucha": False}
+    base = f"https://{nombre}:{movil['puerto']}"
+    datos: dict[str, Any] = {"escucha": True, "ver_el_mac": f"{base}/movil", "completo": movil.get("completo"),
+                             "terminal": _acceso.terminal_remota()}
+    if movil.get("completo"):
+        datos["abrir"] = f"{base}/"
+    return datos
+
+
 def puente(local: bool, nombre_de_fuera: str | None = None) -> dict[str, Any]:
     """Lo que pinta /puente (decisión 438): si está encendido, cómo está el
     puente y qué le falta.
@@ -3430,10 +3452,9 @@ def puente(local: bool, nombre_de_fuera: str | None = None) -> dict[str, Any]:
     `systemctl` con 5 s de tope cada una), así que pintar esto puede tardar
     bastante más que el sondeo si systemd no contesta.
 
-    `direccion` sólo va si `local` —se entró desde la PC donde corre—: desde
-    otro aparato no se ofrece abrirlo, porque su web no pasa por la puerta de
-    /acceso (regla dura 8). Y desde otro aparato, por qué no llega al JetKVM
-    se dice sin el detalle (`puente.para_fuera`)."""
+    `direccion` sólo va si `local` —se entró desde la PC donde corre—. Desde
+    otro aparato, `desde_fuera` (`_puente_desde_fuera`), y por qué no llega al
+    JetKVM se dice sin el detalle (`puente.para_fuera`)."""
     from . import componentes as _c
     from . import puente as _p
     if not _opcionales.encendida("puente-kvm"):
@@ -3450,17 +3471,9 @@ def puente(local: bool, nombre_de_fuera: str | None = None) -> dict[str, Any]:
     }
     if local:
         datos["direccion"] = _p.direccion()
-    # «Ver el Mac» desde el teléfono (472): su puerto del teléfono, por el mismo
-    # nombre por el que se entró aquí, y sólo si ese nombre es uno de fuera
-    # admitido en acceso.yml (`nombre_de_fuera` lo valida quien llama). Es otra
-    # aplicación del puente, sin terminal ni control; su propia puerta vuelve a
-    # comprobar el aparato con el hub.
-    movil = estado.get("movil") or {}
-    # Apagado también: su página lo dice y lo enciende desde el teléfono
-    # (enmienda de la 472, 28-nov).
-    if nombre_de_fuera and movil.get("puerto"):
-        datos["ver_el_mac"] = f"https://{nombre_de_fuera}:{movil['puerto']}/movil"
-    datos["movil"] = movil
+    datos["movil"] = estado.get("movil") or {}
+    if nombre_de_fuera and datos["movil"]:
+        datos["desde_fuera"] = _puente_desde_fuera(nombre_de_fuera, datos["movil"])
     # Los avisos al teléfono que salen de él (471): cuáles están encendidos,
     # leídos del archivo de disparadores, sin preguntarle nada al puente.
     from .secretario import disparadores as _disp
@@ -4942,10 +4955,46 @@ VOCABULARIO_A_LA_VEZ = 5
 
 def voz_vocabulario() -> dict:
     """Lo que dicta mucho y aún no ha decidido (C-0594, decisión 518): lo enseña el
-    menú junto al micrófono al abrirse. Sólo lee; decidir es `vocabulario.decidir`."""
+    menú junto al micrófono al abrirse. Sólo lee; decidir es `vocabulario.decidir`.
+
+    `juez` (decisión 520): si está encendido, si puede correr —lo hace
+    `hub-secretario`— y todo lo que decidió, para deshacerlo. `aprendido`, si ya
+    se contaron sus conversaciones."""
     from . import vocabulario
     todos = vocabulario.candidatos()
-    return {"candidatos": todos[:VOCABULARIO_A_LA_VEZ], "hay_mas": len(todos) > VOCABULARIO_A_LA_VEZ}
+    a = vocabulario.ajustes()
+    return {"candidatos": todos[:VOCABULARIO_A_LA_VEZ], "hay_mas": len(todos) > VOCABULARIO_A_LA_VEZ,
+            "juez": {"encendido": a.get("juez") == "si", "puede": _hay_secretario(),
+                     "hizo": [{k: d[k] for k in ("id", "palabra", "propuesta", "que")}
+                              for d in vocabulario.del_juez()]},
+            "aprendido": bool(a.get("aprendido"))}
+
+
+def _hay_secretario() -> bool:
+    """Si `hub-secretario` está latiendo. Sin su base, o ilegible, no."""
+    from .secretario import memoria as _mem
+    try:
+        con = _mem.abrir_lectura()
+        if con is None:
+            return False
+        try:
+            return _latido_secretario(con)[0]
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return False
+
+
+#: Cómo se llama en pantalla cada `transcribir.ORIGENES`.
+ORIGEN_DICTADO = {"secretario": "Secretario", "terminal": "Terminal", "tablero": "Tablero", "estudio": "Estudio",
+                  "aparte": "Otro programa", "desconocido": "Sin identificar"}
+
+
+def voz_dictados(n: int = 10) -> list[dict]:
+    """Los últimos dictados (C-0594, decisión 521): cuándo, desde dónde y cuánto.
+    Nunca lo dictado, que no se guarda."""
+    from . import vocabulario
+    return [{**d, "desde": ORIGEN_DICTADO.get(d["origen"], d["origen"])} for d in vocabulario.dictados(n)]
 
 
 def banco_dictado(aparato: str | None = None) -> dict:
@@ -4963,5 +5012,5 @@ def banco_dictado(aparato: str | None = None) -> dict:
     return {"aparato": aparato, "hechas": actual["hechas"], "total": actual["total"], "frase": frase,
             "aparatos": [{"id": a, "nombre": _banco.NOMBRES_APARATO[a], **progreso[a]} for a in _banco.APARATOS],
             "frases": frases, "categorias": dict(_banco.CATEGORIAS), "congelada": _banco.congelada(),
-            "por_anadir": len(_banco.por_anadir()),
+            "por_anadir": len(_banco.por_anadir()), "dictados": voz_dictados(),
             "resultados": _banco.resultados(5)}

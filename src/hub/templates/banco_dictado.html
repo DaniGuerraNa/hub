@@ -166,6 +166,31 @@
     {% endif %}
   </details>
 
+  {% if b.dictados %}
+  <details class="tarjeta banco-plegable">
+    <summary>Últimos dictados</summary>
+    <p class="tenue">Cuándo dictaste y desde dónde, sin lo que dijiste.</p>
+    <div class="banco-medidas">
+      <table>
+        <thead><tr><th>Cuándo</th><th>Desde</th><th>Palabras</th><th>Corregidas</th><th>Audio</th><th>Modelo</th></tr></thead>
+        <tbody>
+        {% for d in b.dictados %}
+          <tr>
+            <td>{{ ui.cuando(d.cuando, forma='local') }}</td>
+            <td>{{ d.desde }}</td>
+            <td>{{ numero(d.palabras) }}</td>
+            <td>{{ d.pares if d.pares is not none else '—' }}</td>
+            <td>{{ numero(d.s_audio, 1) ~ ' s' if d.s_audio is not none else '—' }}</td>
+            <td>{{ d.modelo or '—' }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p class="tenue">Los demás: <code class="mono">uv run python -m hub.vocabulario dictados</code>.</p>
+  </details>
+  {% endif %}
+
   <details class="tarjeta banco-plegable banco-vaciar">
     <summary>Vaciar</summary>
     <p class="tenue">Quita todo lo grabado en este aparato; la lista de frases y las medidas se quedan. Para cambiar

@@ -78,6 +78,12 @@ dueno: Tu nombre
   dictado: sabe que puede traer una palabra mal oída —un nombre, un proyecto—,
   lo interpreta por el sentido y, si algo clave no cuadra, te pregunta antes de
   actuar.
+- Un mensaje que dictaste lleva **un micrófono pequeño** junto al texto, para
+  que sepas cuáles redactaste con voz. También si luego lo corregiste a mano;
+  si vacías el cuadro y escribes otra cosa, no. Es sólo para ti: a él no le
+  cambia nada. Los de antes de tener esta función no lo llevan. Cuándo
+  dictaste, aquí y en el resto del hub, está en **Banco de dictado → Últimos
+  dictados**.
 - **Con algo adjunto**: el clip a la izquierda del cuadro, **Ctrl+V** de una
   captura (también la de Win+Shift+S) o soltar el archivo sobre la
   conversación. Antes de mandar ves sus miniaturas (✕ quita una), y puedes

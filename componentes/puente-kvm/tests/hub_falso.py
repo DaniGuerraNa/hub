@@ -7,6 +7,9 @@ verdad, del `compartida.json` que escribe el puente en la carpeta de la
 reunión: así las pruebas cruzan la frontera real entre los dos. Rechaza una
 petición con `Origin` (403) y apunta cada una, para comprobar qué le llegó.
 
+Y con su puerta de los aparatos (decisiones 163 y 472): `GET /api/acceso/aparato`
+dice si el nombre es de fuera, qué aparato es y si la terminal remota está abierta.
+
 También se arranca solo, para mirar el panel en un navegador:
 
     uv run python -m tests.hub_falso --puerto 8899 --raiz <PUENTE_HOME>/reuniones
@@ -21,6 +24,8 @@ import re
 import threading
 import time
 from pathlib import Path
+
+from fastapi import Request
 
 PARTES = ("transcripcion", "resumen", "fotos")
 ID = re.compile(r"\d{8}-\d{6}-kvm")
@@ -37,6 +42,11 @@ class HubFalso:
         self.tope = tope
         self.reuniones: dict[str, dict] = {}
         self.peticiones: list[dict] = []
+        # La puerta de los aparatos: se cambian a mitad de una prueba.
+        self.nombres = {"maquina.ejemplo.ts.net"}
+        self.aparatos: dict[str, dict] = {}  # por testigo
+        self.terminal = False
+        self.caido = False  # contesta mal a todo, como un hub que se está actualizando
 
     def grabar(self, id_: str, titulo: str | None = "Revisión del cierre", estado: str = "hecho",
                duracion_s: int = 3600, lineas=(), fotos=(), resumen: dict | None = None) -> str:
@@ -69,7 +79,7 @@ class HubFalso:
         return [p for p in PARTES if p in c]
 
     def app(self):
-        from fastapi import FastAPI, Request
+        from fastapi import FastAPI
         from fastapi.responses import JSONResponse, Response
 
         app = FastAPI()
@@ -80,7 +90,16 @@ class HubFalso:
                                     "origin": req.headers.get("origin")})
             if req.headers.get("origin"):
                 return JSONResponse({"error": "sólo desde esta máquina"}, status_code=403)
+            if self.caido:
+                return JSONResponse({"error": "arrancando"}, status_code=502)
             return await siguiente(req)
+
+        @app.get("/api/acceso/aparato")
+        async def aparato(req: Request):
+            host = (req.headers.get("x-hub-host") or "").rsplit(":", 1)[0]
+            quien = self.aparatos.get(req.headers.get("x-hub-dispositivo")) if host in self.nombres else None
+            # `terminal`, sólo con el aparato reconocido (contrato de C-0601).
+            return {"host": host in self.nombres, "aparato": quien} | ({"terminal": self.terminal} if quien else {})
 
         def existe(id_: str) -> bool:
             return bool(ID.fullmatch(id_)) and id_ in self.reuniones and (self.raiz / id_).is_dir()

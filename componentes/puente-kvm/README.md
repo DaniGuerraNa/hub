@@ -211,13 +211,14 @@ bash scripts/arrancar.sh                   # o, sin systemd, en primer plano
 Siempre `--frozen`: sin él, uv puede reescribir `uv.lock`, y dentro de otro
 repositorio eso es un archivo versionado modificado. `comprobar` sin
 `--sin-entrar` entra en el JetKVM para leer su firmware y le cierra su web a
-quien la tenga abierta. La web del puente escucha sólo en `127.0.0.1` y **no se
-publica ni se reenvía**: dentro hay una terminal con Claude Code. Lo que se
-ve desde el teléfono es otra aplicación en otro puerto (`movil.py`, 8797):
-sólo la imagen del Mac y lo nuevo de Teams, y pedirle a Claude que mire
-(sólo navega: sin escribir, sin Enter, sin clics fuera del icono de Teams),
-con un teléfono dado de alta en el hub y un interruptor que se guarda y se
-enciende también desde ese teléfono.
+quien la tenga abierta. La web del puente escucha sólo en `127.0.0.1` y su
+puerto (8794) **no se publica ni se reenvía**: dentro hay una terminal con
+Claude Code. Desde fuera se entra por otro puerto (8797), con un aparato dado de
+alta en el hub, y por él hay dos cosas con su interruptor: `/movil` (`movil.py`),
+sólo la imagen del Mac, lo nuevo de Teams y pedirle a Claude que mire (sólo
+navega: sin escribir, sin Enter, sin clics fuera del icono de Teams); y la web
+completa (`fuera.py`), apagada de fábrica, donde la terminal pide además la
+terminal remota del hub.
 
 Por omisión arranca con un **Mac simulado** (un cliente de BD con un SP de
 2.017 líneas) para probarlo todo sin el aparato. Para el JetKVM:

@@ -982,6 +982,40 @@ def anadir_al_glosario(linea: str) -> list[str]:
     return [t for t in despues["fuera"] if t not in antes["fuera"]]
 
 
+def quitar_del_glosario(linea: str) -> None:
+    """Quita del archivo esa línea, tal cual la escribió `anadir_al_glosario`; si no
+    está, nada. El resto queda igual, y el archivo se cambia entero o no se cambia.
+
+    Si no queda más que la cabecera que se puso al nacer, se borra: un archivo sin
+    ninguna línea significa «sin lista de base». Vacío sin ella es que el dueño lo
+    quiso así, y así se queda."""
+    import os
+
+    ruta = ruta_glosario()
+    with _cerrojo(ruta):
+        ruta = ruta.resolve()   # un enlace sigue siéndolo: se cambia el archivo al que apunta
+        try:
+            texto = ruta.read_bytes().decode()
+        except FileNotFoundError:
+            return
+        except (OSError, UnicodeDecodeError) as exc:
+            raise ValueError(f"no puedo leer {ruta.name}, así que no lo toco: {exc}") from exc
+        lineas = texto.splitlines(keepends=True)
+        quedan = [l for l in lineas if l.strip().removeprefix("\ufeff") != linea.strip()]
+        if len(quedan) == len(lineas):
+            return
+        if "".join(quedan).strip() == CABECERA_AL_ANADIR.strip():
+            ruta.unlink()
+            return
+        tmp = ruta.with_name(f".{ruta.name}.{os.getpid()}")
+        try:
+            with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as f:
+                f.write("".join(quedan).encode())
+            os.replace(tmp, ruta)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
 def sembrar_glosario() -> bool:
     """Escribe la base en `voz/glosario.txt` (600) para editarla, si aún no
     existe. Devuelve si la escribió."""
@@ -1397,20 +1431,35 @@ def dictado(datos: bytes, nombre: str, idioma: str = "es", medidas: dict | None 
         raise
 
 
-def _contar_vocabulario(texto: str, medidas: dict) -> None:
+def _contar_vocabulario(texto: str) -> bool:
     """Que el vocabulario aprenda de este dictado (518). Nunca lo rompe ni lo
-    frena: lo que falle se dice, sin una palabra de lo dictado (regla 22)."""
+    frena: lo que falle se dice, sin una palabra de lo dictado (regla 22).
+    Devuelve si la base se dejó escribir: ocupada, no se espera por ella dos veces."""
     import sqlite3
-    import time
 
-    t0 = time.perf_counter()
     try:
         from . import vocabulario
         vocabulario.apuntar(texto)
     except Exception as exc:  # noqa: BLE001 — contar es un extra: el texto ya está
         detalle = f": {exc}" if isinstance(exc, (sqlite3.Error, OSError)) else ""
         print(f"[voz] no se pudo contar el vocabulario ({type(exc).__name__}{detalle})", file=sys.stderr, flush=True)
-    medidas["ms_vocabulario"] = round((time.perf_counter() - t0) * 1000)
+        return not isinstance(exc, sqlite3.OperationalError)
+    return True
+
+
+def _registrar_dictado(texto: str, medidas: dict) -> None:
+    """Que quede constancia de que se dictó, sin lo que se dijo (521). Como
+    `_contar_vocabulario`: nunca rompe el dictado ni dice una palabra de él."""
+    import sqlite3
+
+    try:
+        from . import vocabulario
+        vocabulario.registrar_dictado(origen=medidas.get("origen"), palabras=len(texto.split()),
+                                      s_audio=medidas.get("s_audio"), pares=medidas.get("pares"),
+                                      modelo=medidas.get("modelo"))
+    except Exception as exc:  # noqa: BLE001 — registrar es un extra: el texto ya está
+        detalle = f": {exc}" if isinstance(exc, (sqlite3.Error, OSError)) else ""
+        print(f"[voz] no se pudo registrar el dictado ({type(exc).__name__}{detalle})", file=sys.stderr, flush=True)
 
 
 def _dictar_guardado(ruta: Path, idioma: str, medidas: dict | None, usar_glosario: bool) -> str:
@@ -1465,7 +1514,11 @@ def _dictar_guardado(ruta: Path, idioma: str, medidas: dict | None, usar_glosari
     if del_dueno:
         # Los pares van sobre el texto: valen con cualquier transcriptor (517).
         texto, medidas["pares"] = aplicar_pares(texto, del_dueno["pares"])
-        _contar_vocabulario(texto, medidas)
+    if usar_glosario:   # su voz, también en inglés; un audio que alguien le mandó, no
+        t1 = time.perf_counter()
+        if not del_dueno or _contar_vocabulario(texto):
+            _registrar_dictado(texto, medidas)
+        medidas["ms_vocabulario"] = round((time.perf_counter() - t1) * 1000)
     ruta.unlink(missing_ok=True)
     return texto
 
@@ -1489,7 +1542,7 @@ def linea_de_medidas(medidas: dict) -> str:
     el número de caracteres y nada más.
     """
     claves = ("resultado", "origen", "camino", "modelo", "dispositivo", "glosario", "pares",
-              "ms_total", "ms_whisper", "ms_vocabulario", "s_audio", "s_voz", "caracteres")
+              "ms_total", "ms_whisper", "ms_vocabulario", "s_audio", "s_voz", "rehechos", "caracteres")
     partes = [f"{k}={medidas.get(k, '-')}" for k in claves]
     return "[voz] " + " ".join(p.replace("\n", " ") for p in partes)
 

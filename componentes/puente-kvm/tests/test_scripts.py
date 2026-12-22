@@ -162,3 +162,63 @@ def test_reiniciar_si_libre_sin_poder_preguntar_no_reinicia_a_ciegas(clon):
     r = correr(destino / "scripts/servicio.sh", "reiniciar", "--si-libre", bin_=bin_, casa=casa)
     assert r.returncode == 4 and "no pude preguntarle" in r.stderr
     assert "restart" not in registro.read_text()
+
+
+def test_el_servicio_se_levanta_solo_siempre_y_sin_tope_de_intentos(clon):
+    """Quien lo usa puede estar de viaje: nadie va a arrancarlo a mano (C-0601 del hub)."""
+    destino, bin_, casa = clon
+    unidad = correr(destino / "scripts/servicio.sh", "unidad", bin_=bin_, casa=casa,
+                    PUENTE_PUERTO_MOVIL="8897", PUENTE_HUB_PUERTO="8788").stdout
+    assert "Restart=always\nRestartSec=10\n" in unidad
+    assert "StartLimitIntervalSec=0" in unidad.split("[Service]")[0], "en [Service] systemd no la mira"
+    assert 'Environment="PUENTE_PUERTO_MOVIL=8897"' in unidad and 'Environment="PUENTE_HUB_PUERTO=8788"' in unidad
+
+
+UNIDAD_DE_ANTES = """# Generada por scripts/servicio.sh desde /x/puente-kvm: no la edites, vuelve a instalar.
+[Unit]
+Description=Puente KVM (Claude Code y un Mac por JetKVM)
+
+[Service]
+WorkingDirectory=/x/puente-kvm
+Environment="PATH=/de/quien/instalo"
+Environment="PUENTE_TRABAJO=/su/carpeta"
+ExecStart=/x/uv run --frozen puente-kvm web
+Restart=on-failure
+SuccessExitStatus=143
+
+[Install]
+WantedBy=default.target
+"""
+
+
+@pytest.mark.parametrize("ocupado", [0, 3])
+def test_reiniciar_pone_al_dia_la_unidad_de_antes_sin_tocar_lo_demas(clon, ocupado):
+    """Al actualizar nadie vuelve a instalar el servicio. Y aunque esté ocupado: no corta nada."""
+    destino, bin_, casa = clon
+    registro = casa / "ordenes.log"
+    _uv_que_contesta(bin_, registro, ocupado, "una tarea")
+    unidad = casa / ".config/systemd/user/puente-kvm.service"
+    unidad.parent.mkdir(parents=True)
+    unidad.write_text(UNIDAD_DE_ANTES)
+    r = correr(destino / "scripts/servicio.sh", "reiniciar", "--si-libre", bin_=bin_, casa=casa)
+    assert r.returncode == ocupado, r.stderr
+    nueva = unidad.read_text()
+    assert nueva == UNIDAD_DE_ANTES.replace("[Unit]\n", "[Unit]\nStartLimitIntervalSec=0\n").replace(
+        "Restart=on-failure\n", "Restart=always\nRestartSec=10\n")
+    assert "systemctl --user daemon-reload" in registro.read_text()
+    # Una vez: la siguiente no la toca.
+    registro.write_text("")
+    correr(destino / "scripts/servicio.sh", "reiniciar", "--si-libre", bin_=bin_, casa=casa)
+    assert unidad.read_text() == nueva and "daemon-reload" not in registro.read_text()
+
+
+def test_una_unidad_escrita_a_mano_no_se_toca(clon):
+    destino, bin_, casa = clon
+    registro = casa / "ordenes.log"
+    _uv_que_contesta(bin_, registro, 0)
+    unidad = casa / ".config/systemd/user/puente-kvm.service"
+    unidad.parent.mkdir(parents=True)
+    suya = UNIDAD_DE_ANTES.split("\n", 1)[1]
+    unidad.write_text(suya)
+    assert correr(destino / "scripts/servicio.sh", "reiniciar", bin_=bin_, casa=casa).returncode == 0
+    assert unidad.read_text() == suya

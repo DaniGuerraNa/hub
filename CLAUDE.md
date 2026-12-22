@@ -99,7 +99,7 @@ de la pantalla **Actualizaciones** (`/actualizaciones`), que hace lo mismo que
 - **La base de datos es sobre todo un índice**: lo que se mide se reconstruye
   escaneando. Pero los slots, sus notas, el canal, los programados y los
   encargos **sólo viven ahí**; y fuera de ella, en `voz/`, el glosario del
-  dictado y su vocabulario (`vocabulario.db` y su clave: palabras contadas, nunca lo dictado). 🔴 Nunca la borres «para empezar limpio»; si
+  dictado y su vocabulario (`vocabulario.db` y su clave: palabras contadas y qué día y hora se dictó, nunca lo dictado). 🔴 Nunca la borres «para empezar limpio»; si
   hace falta, se aparta (`conocimiento/06-problemas.md`). Y no metas en ella
   nada nuevo que no se pueda reconstruir sin dejarlo dicho.
 - **Sin dependencias nuevas en el navegador.** Nada de CDN ni de bundler: Jinja,
@@ -145,7 +145,9 @@ vienen del repositorio de desarrollo, que no se publica. Lo que dicen:
   momento para probar». Para entrar desde otro aparato existe la pantalla
   Acceso (red privada, nombres exactos, aparatos dados de alta y la terminal
   tras su interruptor); ver `conocimiento/10-mas-pantallas.md`. No la debilites:
-  nada de comodines en los nombres, nada de saltarse el alta.
+  nada de comodines en los nombres, nada de saltarse el alta. El Puente KVM
+  tiene lo mismo: desde fuera, sólo su puerto para otros aparatos, nunca el de
+  su web en la PC (`conocimiento/15-puente-kvm.md`).
 - **No pares contenedores en lote.** Docker se acciona de uno en uno y por nombre
   exacto: en el Docker de alguien conviven contenedores de varios proyectos.
 - **No inventes cifras.** Si una medición no se puede defender, no se muestra.

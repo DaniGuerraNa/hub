@@ -138,6 +138,12 @@ html.con-pantalla-grande, html.con-pantalla-grande body { overflow: hidden; }
 .pantalla.desplazable { cursor: grab; }
 .pantalla.desplazable.arrastrando { cursor: grabbing; }
 .pantalla.usando { outline: 3px solid var(--acento); outline-offset: -3px; cursor: crosshair; }
+/* Sobre la imagen y sin moverla: la caja no ocupa alto. */
+.sin-red-caja { position: relative; height: 0; z-index: 4; }
+.ampliada .sin-red-caja { margin-bottom: -8px; }
+.sin-red-caja > p { position: absolute; left: 10px; right: 10px; top: 10px; margin: 0; padding: 10px 14px; border-radius: var(--r-input);
+  background: color-mix(in srgb, var(--riesgo) 24%, var(--superficie)); color: var(--texto); font-weight: 600; text-align: center; }
+.pantalla.sin-red .marco-mac { opacity: .45; }
 .mando { margin-top: 10px; flex-wrap: wrap; }
 .mando-aparato { margin-left: auto; }
 #mando-teclado-caja { white-space: nowrap; }
@@ -280,19 +286,14 @@ main.espacio { max-width: none; padding: 0; flex: 1; min-height: 0; width: 100%;
 .dock-acciones { margin-left: auto; display: flex; gap: 6px; }
 .dock-acciones button { padding: 5px 10px; font-size: 13px; }
 .plegado .dock-barra > b, .plegado .dock-barra > .placa, .plegado [data-reiniciar-claude] { display: none; }
-.plegado .terminal { display: none; }
 .plegado .dock-barra { flex-direction: column; padding: 8px 4px; }
 /* El marco sin padding y el padding en .xterm, que es el que FitAddon descuenta:
    con padding en el marco pide columnas que no caben (medido en un navegador). */
+.terminal-caja { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--lienzo-hondo); }
+.plegado .terminal-caja, .plegado .escribir, .plegado #terminal-teclas { display: none; }
 .terminal { flex: 1; min-height: 0; background: var(--lienzo-hondo); overflow: hidden; }
 .terminal .xterm { padding: 8px 4px 8px 10px; height: 100%; letter-spacing: normal; }
-@media (max-width: 900px) {
-  .espacio-rejilla, .espacio-rejilla.plegado { --alto-dock: 45%; grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr) 8px var(--alto-dock); }
-  .espacio-rejilla.plegado { grid-template-rows: minmax(0, 1fr) 8px 44px; }
-  .divisor { cursor: row-resize; touch-action: none; }
-  .plegado .dock-barra { flex-direction: row; padding: 8px 12px; }
-}
+.divisor { touch-action: none; }
 @media (max-width: 600px) {
   /* En el teléfono la barra de la terminal no cabe entera: fuera el rótulo
      (se sabe qué es), las placas se acortan y los botones no se parten. */
@@ -309,10 +310,9 @@ main.espacio { max-width: none; padding: 0; flex: 1; min-height: 0; width: 100%;
 .aviso-flotante { position: fixed; left: 18px; bottom: 18px; z-index: 60; display: flex; gap: 10px; align-items: center;
   background: var(--elevado); color: var(--texto); padding: 10px 14px; border-radius: var(--r-input);
   box-shadow: 0 10px 30px rgba(0,0,0,.4); max-width: min(520px, calc(100vw - 32px)); }
-@media (max-width: 900px) { .aviso-flotante { bottom: auto; top: 112px; left: 16px; right: 16px; } }
 
 /* ── Claude: skills, permisos y actividad ─────────────────────────────── */
-.skills { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; margin-top: 12px; }
+.skills { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 12px; margin-top: 12px; }
 .skill { background: var(--superficie2); border-radius: var(--r-input); padding: 12px 14px; }
 .skill p { margin: 8px 0 0; color: var(--texto-2); font-size: 13px; }
 .skill .skill-acceso { color: var(--texto-3); }
@@ -340,9 +340,6 @@ main.espacio { max-width: none; padding: 0; flex: 1; min-height: 0; width: 100%;
 .conv-acciones button { padding: 5px 10px; font-size: 13px; }
 .conv-pie { margin-top: 12px; }
 .plegado .conv-envoltura, .plegado #placa-modelo { display: none; }
-@media (max-width: 900px) {
-  .conv-menu { position: fixed; left: 16px; right: 16px; top: 70px; width: auto; max-height: calc(100dvh - 90px); }
-}
 /* Lo que cabe en la barra depende del ancho de la terminal (el divisor lo
    cambia), no de la ventana: si no cabe todo, se queda lo que más importa —la
    conversación, su modelo y los botones—; el estado de la conexión y lo que
@@ -357,3 +354,155 @@ main.espacio { max-width: none; padding: 0; flex: 1; min-height: 0; width: 100%;
 @container (max-width: 420px) {
   #placa-modelo { flex: 0 1 auto; min-width: 0; max-width: 40cqw; }
 }
+
+/* ── el teléfono (C-0601 del hub) ──────────────────────────────────────
+   Dos clases que pone vista.js: `estrecho`, un teléfono (o una ventana de menos
+   de 900 px), con una pestaña para cada parte; y `tactil`, que se maneja con el
+   dedo, a cualquier ancho. Con ratón y en ancho no hay ninguna de las dos, y
+   todo queda como estaba. */
+.solo-tactil, .solo-estrecho { display: none; }
+.estrecho span.solo-estrecho { display: inline; }
+.pestanas { display: none; }
+.aviso-sin-paso { margin: 10px 16px 0; flex: none; }
+.campo-oculto { position: fixed; left: 0; bottom: 0; width: 1px; height: 1px; min-height: 0; padding: 0; border: 0; margin: 0;
+  opacity: 0; pointer-events: none; resize: none; font-size: 16px; }
+
+/* El alto es el que deja a la vista el teclado del teléfono (vista.js). `top`: al
+   abrirlo, el navegador puede haber corrido la página para enseñar el campo. */
+.tactil body[data-pagina="espacio"] { position: fixed; left: 0; right: 0; top: var(--arriba-visible, 0px);
+  height: 100vh; height: var(--alto-visible, 100dvh); overscroll-behavior: none; }
+.tactil .velo { bottom: auto; top: var(--arriba-visible, 0px); height: var(--alto-visible, 100%); }
+.tactil .dialogo { max-height: 100%; overflow: auto; }
+
+/* Lo que se toca, de 40 px o más; y la letra de los campos, de 16: con menos, algún
+   navegador de teléfono amplía la página al escribir. */
+.tactil button, .tactil .boton, .tactil input:not([type="checkbox"]), .tactil select { min-height: 40px; }
+.tactil input:not([type="checkbox"]), .tactil select, .tactil textarea { font-size: 16px; }
+.tactil .casilla { min-height: 40px; }
+.tactil .casilla input { width: 20px; height: 20px; flex: none; }
+.tactil .nav a { min-height: 40px; display: inline-flex; align-items: center; white-space: pre; }
+input:disabled, select:disabled { opacity: .55; }
+.tactil details > summary { min-height: 40px; display: flex; align-items: center; }
+.tactil details > summary::before { content: "▸"; margin-right: 8px; color: var(--texto-3); }
+.tactil details[open] > summary::before { content: "▾"; }
+.tactil .bitacora a, .tactil td a { display: inline-block; padding: 8px 0; }
+.tactil .fugaz { bottom: auto; top: calc(var(--arriba-visible, 0px) + 14px); width: max-content; max-width: calc(100vw - 32px);
+  pointer-events: none; }
+/* Y nunca encima de «Parar». */
+.estrecho:not(.teclado-abierto) body[data-pagina="espacio"] .fugaz { top: 64px; }
+/* Marcar una zona con el dedo: mientras se marca, arrastrar no mueve la página. */
+.tactil .pantalla.marcando { touch-action: none; outline: 3px solid var(--espera); outline-offset: -3px; }
+
+/* Tablas y órdenes largas: se recorren dentro de su tarjeta, sin ensanchar la página. */
+.estrecho .tarjeta { min-width: 0; overflow-wrap: anywhere; }
+.estrecho .tarjeta > table { display: block; overflow-x: auto; }
+.estrecho .tarjeta > table th, .estrecho .tarjeta > table td { overflow-wrap: normal; min-width: 84px; }
+.estrecho .fila > .casilla { white-space: normal; }
+.estrecho .bitacora li { grid-template-columns: auto minmax(0, 1fr); }
+.bitacora .hora { white-space: nowrap; }
+/* Cuatro columnas no caben: cada fila, una ficha. */
+.estrecho .tarjeta > table.apilable, .estrecho .apilable tbody, .estrecho .apilable td { display: block; min-width: 0; }
+.estrecho .apilable tr { display: block; padding: 10px 0; border-top: 1px solid var(--borde); }
+.estrecho .apilable tr:has(th) { display: none; }
+.estrecho .apilable td { border: 0; padding: 3px 0; }
+
+/* ── las pestañas ──────────────────────────────────────────────────────── */
+.estrecho .pestanas { display: flex; gap: 2px; padding: 2px; background: var(--superficie); border-radius: var(--r-nav); }
+.pestanas button { background: transparent; color: var(--texto-2); padding: 6px clamp(10px, 4vw, 24px); }
+.pestanas button[aria-selected="true"] { background: var(--elevado); color: var(--texto); font-weight: 600; }
+.estrecho body[data-pagina="espacio"] .cabecera { flex-wrap: wrap; gap: 6px 10px; padding: 6px 10px; }
+.estrecho body[data-pagina="espacio"] .marca, .estrecho body[data-pagina="espacio"] #placa-aparato { display: none; }
+.estrecho body[data-pagina="espacio"] .pestanas { order: 1; }
+.estrecho body[data-pagina="espacio"] .cabecera .derecha { order: 2; flex: 1 1 0; width: auto; min-width: 0; gap: 6px; }
+.estrecho body[data-pagina="espacio"] .cabecera .derecha #placa-control { flex: 0 1 auto; margin-left: auto; padding: 2px 7px; }
+.estrecho body[data-pagina="espacio"] .cabecera .derecha .peligro { margin-left: 0; padding: 8px 12px; }
+.estrecho body[data-pagina="espacio"] .nav { order: 3; width: 100%; }
+/* Panel, Sobre Claude y Ajustes se abren en el marco: con la terminal delante, sobran. */
+.estrecho body[data-pestana="claude"] .nav { display: none; }
+.estrecho .espacio-rejilla, .estrecho body.pantalla-grande .espacio-rejilla { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+.estrecho .espacio-rejilla .divisor, .estrecho [data-plegar] { display: none; }
+.estrecho body[data-pestana="mac"] .dock, .estrecho body[data-pestana="claude"] .espacio-rejilla iframe { display: none; }
+.estrecho body[data-pestana="claude"] .dock { display: flex; }
+/* «Pantalla grande» en el teléfono: las pestañas y «Parar» se quedan, que caben;
+   tumbado o escribiendo, no sobra ni eso. */
+.estrecho body.pantalla-grande .cabecera { display: flex; }
+.estrecho body.pantalla-grande .nav { display: none; }
+.estrecho.teclado-abierto body[data-pagina="espacio"] .cabecera { display: none; }
+@media (max-height: 500px) {
+  .estrecho body.pantalla-grande .cabecera { display: none; }
+  .estrecho body[data-pagina="espacio"] .nav { order: 0; width: auto; }
+}
+.estrecho .aviso-flotante { bottom: auto; top: 112px; left: 16px; right: 16px; }
+.estrecho .conv-menu { position: fixed; left: 16px; right: 16px; top: 112px; width: auto; max-height: calc(var(--alto-visible, 100dvh) - 128px); }
+
+/* ── la terminal con el dedo ───────────────────────────────────────────── */
+.tactil .terminal { touch-action: none; }
+.estrecho.teclado-abierto .dock-barra { display: none; }
+/* Tumbado, la terminal pasa de los 820 px de arriba y la barra tampoco cabe entera. */
+.estrecho .dock-barra > b, .estrecho .dock-barra #placa-terminal, .estrecho .dock-barra #placa-claude,
+.estrecho .dock-barra .solo-ancho { display: none; }
+.tactil .sin-conexion:not([hidden]) { display: block; flex: none; margin: 0; padding: 8px 12px; font-size: 13.5px; font-weight: 600;
+  background: color-mix(in srgb, var(--riesgo) 24%, var(--superficie)); color: var(--texto); }
+.plegado .sin-conexion.sin-conexion { display: none; }
+.tactil .escribir { display: flex; gap: 8px; align-items: flex-end; padding: 8px 10px 0; flex: none; }
+.escribir textarea { flex: 1; min-width: 0; min-height: 44px; max-height: 132px; padding: 9px 12px; line-height: 1.4; resize: none; }
+.escribir button { min-height: 44px; }
+/* Las teclas: sin teclado, todas a la vista; con él, una fila que se desliza. */
+.tactil .teclas { display: flex; flex-wrap: wrap; gap: 6px; flex: none; }
+.teclas button { flex: 1 0 auto; justify-content: center; min-width: 44px; padding: 6px 10px; }
+#terminal-teclas { padding: 8px 10px; }
+.teclado-abierto .teclas, .escribiendo .teclas { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+/* Anchas de más a propósito: la última asoma cortada, y se ve que hay otras. */
+.teclado-abierto .teclas button, .escribiendo .teclas button { flex: none; min-width: 50px; }
+.terminal-final { position: absolute; right: 12px; bottom: 12px; z-index: 5; background: var(--elevado); }
+.terminal-cerrada { position: absolute; inset: 0; z-index: 6; background: var(--lienzo-hondo); padding: 28px 20px; overflow: auto; }
+.terminal-cerrada p { margin: 0 0 12px; max-width: 46ch; color: var(--texto-2); }
+.terminal-cerrada b { color: var(--texto); font-size: 17px; }
+
+/* ── el Mac con el dedo ────────────────────────────────────────────────── */
+/* Un dedo es de la página o de la imagen ampliada; dos los toma tactil.js. */
+.tactil .pantalla { touch-action: pan-x pan-y; }
+.tactil .pantalla.usando { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.tactil .mando .solo-tactil { display: inline-flex; }
+.mando [aria-pressed="true"].solo-tactil { background: var(--acento); color: var(--acento-tinta); }
+.tactil #mando-ctrl-caja, .tactil .mando > [data-mando-atajo], .tactil #mando-pegar { display: none; }
+.tactil #mando-teclas { margin-top: 8px; }
+.tactil .que-hacen { display: block; margin-top: 8px; }
+.que-hacen dl, .dialogo-gestos dl { margin: 0; }
+.dialogo-gestos dl { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 8px 14px; margin-bottom: 14px; }
+.dialogo-gestos.dialogo-gestos dd { margin: 0; }
+.que-hacen dt, .dialogo-gestos dt { font-weight: 600; }
+.que-hacen dd, .dialogo-gestos dd { margin: 0 0 10px; color: var(--texto-2); }
+.estrecho .mando-aparato { margin-left: 0; }
+.estrecho .barra-pantalla h2 { flex: 1 1 100%; }
+.estrecho .tarjeta { padding: 14px; }
+/* En grande, sólo lo que hace falta para usarlo: lo demás está al salir. */
+.estrecho .ampliada { padding: 6px 8px 8px; gap: 6px; }
+.estrecho .ampliada .barra-pantalla { flex-wrap: nowrap; justify-content: space-between; }
+.estrecho .ampliada .barra-pantalla > h2, .estrecho .ampliada .barra-pantalla > .casilla, .estrecho .ampliada #reunion,
+.estrecho .ampliada [data-placa-control], .estrecho .ampliada .mando-aparato, .estrecho .ampliada #mando-teclado-caja,
+.estrecho .ampliada #mando-ayuda, .estrecho .ampliada .que-hacen, .estrecho .ampliada .aviso-aparato { display: none; }
+.estrecho .ampliada #zoom-valor { min-width: 104px; padding: 4px 8px; }
+.estrecho .ampliada .mando { flex-wrap: nowrap; gap: 6px; }
+.estrecho .ampliada .mando button { padding: 8px clamp(6px, 2vw, 14px); justify-content: center; flex: 1 1 auto; white-space: nowrap; }
+.tactil .ampliada #mando-teclas { margin: 0; }
+.estrecho.escribiendo .ampliada .barra-pantalla { display: none; }
+/* «Dejar de usar» no es lo que se viene a hacer aquí: sin el color de la acción principal. */
+.tactil #mando-usar.en-uso { background: var(--elevado); color: var(--texto); }
+.estrecho .ampliada .sin-red-caja { margin-bottom: -6px; }
+@media (max-height: 500px) {
+  .estrecho .ampliada #mando-teclas { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+}
+/* Dónde actúa el dedo: la flecha del modo «Puntero», el aro de mantener y el pulso de un clic. */
+.puntero-tactil, .aro-tactil, .pulso-tactil { position: absolute; pointer-events: none; border-radius: 50%; transform: translate(-50%, -50%); z-index: 3; }
+.puntero-tactil { width: 30px; height: 30px; border: 2px solid var(--acento); outline: 1px solid var(--lienzo-hondo); }
+.puntero-tactil::after { content: ""; position: absolute; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px 0 0 -2px; border-radius: 50%; background: var(--riesgo); }
+.aro-tactil { width: 84px; height: 84px; border: 3px solid var(--acento); background: color-mix(in srgb, var(--acento) 16%, transparent); }
+.aro-tactil > span { position: absolute; left: 50%; bottom: calc(100% + 10px); transform: translateX(-50%); white-space: nowrap; line-height: 1.4;
+  font-size: 13px; padding: 6px 10px; border-radius: var(--r-input); background: var(--elevado); color: var(--texto); }
+.aro-tactil > span.debajo { bottom: auto; top: calc(100% + 10px); }
+.aro-tactil.sin-letrero { width: 30px; height: 30px; }
+.aro-tactil.sin-letrero > span { display: none; }
+.pulso-tactil { width: 44px; height: 44px; border: 3px solid var(--acento); animation: pulso-tactil .45s ease-out forwards; }
+@keyframes pulso-tactil { from { transform: translate(-50%, -50%) scale(.3); } to { transform: translate(-50%, -50%) scale(1.2); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .pulso-tactil { animation: none; } }

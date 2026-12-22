@@ -13,6 +13,65 @@ bash scripts/actualizar.sh
 Al terminar te enseña esta misma lista, sólo con las versiones que acabas de
 cruzar.
 
+## 0.29.0 — 2026-12-22
+
+### Qué tienes que hacer
+
+- **Sólo si usas el Puente KVM y quieres manejarlo entero desde el teléfono:**
+  en la PC, en la web del puente, Ajustes → «Usar el puente completo desde
+  fuera» → Encender. Si ya veías el Mac desde el teléfono no hay que publicar
+  nada más; si no, antes, en el hub, Puente KVM → «Usarlo desde el teléfono u
+  otro aparato» → «Preparar con Claude». Pruébalo con los datos del móvil antes
+  de salir de viaje.
+
+### Nuevo
+
+- **El Puente KVM entero, desde el teléfono, una tablet u otra PC.** Hasta ahora
+  desde fuera sólo se podía mirar el Mac. Ahora, si lo enciendes, la pantalla
+  Puente KVM del hub enseña «Abrir el puente» también ahí: usas el Mac con el
+  dedo o con teclado y ratón, y hablas con su Claude. Entra sólo un aparato dado
+  de alta en Acceso, por tu red privada. Para su Claude hace falta además abrir
+  la terminal desde fuera, con un botón en esa misma pantalla, y hay que
+  volver a abrirla cada vez que se reinicia el hub. Viene apagado.
+- **El puente se vuelve a levantar solo** siempre que se cierre, no sólo cuando
+  falla. Si lo tenías como servicio, se pone al día al actualizar.
+- **El dictado aprende de lo que ya has escrito.** En el menú junto al
+  micrófono, «Contar también lo que has escrito a Claude» mira tus
+  conversaciones de Claude Code de los dos últimos meses, en tu máquina, y te
+  propone las palabras que más repites. Así no empieza de cero.
+- **Claude puede revisar esa lista por ti.** Viene apagado; se enciende en el
+  mismo menú y necesita el secretario en marcha. Una vez por semana decide qué
+  palabras se le enseñan al dictado. Le llegan palabras sueltas, nunca frases, y
+  sin los nombres de personas y proyectos que el hub reconoce (es un filtro, no
+  una garantía). Lo que hace se ve ahí mismo, con «Deshacer».
+- **Lo que dictas al secretario lleva un micrófono.** En su chat, un mensaje
+  que redactaste con el micrófono sale con un icono pequeño junto al texto,
+  también si luego lo corregiste a mano. Se queda guardado. Los mensajes de
+  antes de actualizar no lo llevan: no se sabe cómo se escribieron. Él también
+  lo sabe, y si una palabra parece mal oída y tiene consecuencias, te pregunta.
+- **Un registro de tus dictados, sin lo que dijiste.** Cuándo, desde dónde
+  (terminal, secretario, tablero…), cuánto duró, cuántas palabras, cuántas se
+  corrigieron y con qué modelo. Los últimos, en **Banco de dictado → Últimos
+  dictados**; todos, con `uv run python -m hub.vocabulario dictados`.
+
+### Qué cambia en lo que ya usabas
+
+- **El clic derecho en la terminal web abre el menú del navegador**, con
+  «Copiar» y «Pegar», en vez de pegar nada más pulsarlo. «Copiar» se lleva
+  también lo que seleccionas con Claude Code a pantalla completa.
+
+- **Quitar un aparato en Acceso corta también la terminal que tuviera
+  abierta**, en unos segundos; y cerrar la terminal desde fuera, las que
+  estuvieran abiertas. Antes seguían vivas hasta que se desconectaban solas. En
+  la PC del hub no cambia nada.
+
+### Arreglado
+
+- **Dictado: el final de uno largo ya no sale en palabras sin sentido.** Cuando
+  Whisper dudaba del último tramo (poca voz, ruido, silencio al acabar) probaba
+  palabras casi al azar. Ahora ese tramo se vuelve a oír solo, y lo que siga sin
+  ser creíble se quita. Tarda unas décimas de segundo más, y sólo cuando pasa.
+
 ## 0.28.0 — 2026-12-21
 
 ### Qué tienes que hacer

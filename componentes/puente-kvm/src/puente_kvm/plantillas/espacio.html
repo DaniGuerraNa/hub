@@ -3,6 +3,14 @@
 {% block destino %}marco{% endblock %}
 {% block main_clase %}espacio{% endblock %}
 {% block cabeza %}<link rel="stylesheet" href="/static/xterm.css?v=1">{% endblock %}
+{# En el teléfono no caben las dos partes: una pestaña cada una (C-0601 del hub).
+   Van en la cabecera, junto a «Parar»; en ancho no se ven. #}
+{% block pestanas %}
+  <div class="pestanas" role="tablist" aria-label="Qué se ve">
+    <button role="tab" id="pestana-mac" data-pestana="mac" aria-controls="marco" aria-selected="true">Mac</button>
+    <button role="tab" id="pestana-claude" data-pestana="claude" aria-controls="dock" aria-selected="false">Claude</button>
+  </div>
+{% endblock %}
 {% block contenido %}
 <div class="espacio-rejilla" id="espacio">
   <iframe name="marco" id="marco" src="{{ ver }}" title="Pantalla del puente"></iframe>
@@ -23,12 +31,45 @@
         <button data-plegar title="Ocultar o mostrar la terminal">⇥</button>
       </span>
     </div>
-    <div class="terminal" id="terminal"></div>
+    <div class="terminal-caja">
+      <div class="terminal" id="terminal"></div>
+      <button class="terminal-final" id="terminal-final" hidden>Volver al final ↓</button>
+      {# Cerrada con motivo (códigos 4410 y 4403 de /ws/terminal): lo pinta espacio.js. #}
+      <div class="terminal-cerrada" id="terminal-cerrada" role="status" hidden>
+        <p><b id="terminal-cerrada-titulo"></b></p>
+        <p id="terminal-cerrada-texto"></p>
+        <div class="fila">
+          <a class="boton cta" id="terminal-cerrada-hub" target="_blank" rel="noopener" hidden>Abrirla en el hub</a>
+          <button id="terminal-reintentar">Volver a probar</button>
+        </div>
+      </div>
+    </div>
+    {# Con el dedo (terminal-tactil.js): lo que se escribe se ve entero antes de mandarlo. #}
+    <p class="solo-tactil sin-conexion" id="terminal-sin-conexion" role="status" hidden></p>
+    <div class="escribir solo-tactil" id="escribir">
+      <textarea id="escribir-texto" rows="1" placeholder="Escríbele a Claude…" aria-label="Escríbele a Claude"
+                autocomplete="off" enterkeyhint="enter"></textarea>
+      <button class="cta" id="escribir-enviar">Enviar</button>
+    </div>
+    {# Primero lo de contestar a un menú de Claude: con el teclado abierto sólo caben unas cuantas. #}
+    <div class="teclas solo-tactil" id="terminal-teclas" role="toolbar" aria-label="Teclas de la terminal">
+      <button data-secuencia="esc">Esc</button>
+      <button data-secuencia="arriba" aria-label="Flecha arriba">↑</button>
+      <button data-secuencia="abajo" aria-label="Flecha abajo">↓</button>
+      <button data-secuencia="enter">Enter</button>
+      <button data-secuencia="tab">Tab</button>
+      <button data-secuencia="mayus-tab" aria-label="Mayúsculas y Tab">⇧Tab</button>
+      <button data-secuencia="ctrl-c" aria-label="Control C, interrumpir">Ctrl+C</button>
+      <button id="terminal-pegar">Pegar</button>
+      <button data-secuencia="izquierda" aria-label="Flecha izquierda">←</button>
+      <button data-secuencia="derecha" aria-label="Flecha derecha">→</button>
+    </div>
   </section>
 </div>
 {% endblock %}
 {% block guiones %}
 <script src="/static/xterm.js?v=1"></script>
 <script src="/static/addon-fit.js?v=1"></script>
-<script src="/static/espacio.js?v=9"></script>
+<script src="/static/espacio.js?v=11"></script>
+<script src="/static/terminal-tactil.js?v=2"></script>
 {% endblock %}

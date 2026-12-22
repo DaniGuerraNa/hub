@@ -1,6 +1,6 @@
 /* /movil, en el teléfono (decisión 472 del hub): la imagen del Mac cada pocos
    segundos y lo nuevo de Teams; y pedirle a Claude que mire (473), que sólo
-   navega. Desde aquí no se toca el Mac.
+   navega. Desde aquí no se toca el Mac: para eso, «Abrir el puente completo» (C-0601).
    Sin app.js: esta página no es la web del puente. */
 (function () {
   'use strict';
@@ -16,6 +16,16 @@
       if (!r.ok) throw new Error(d.detail || ('HTTP ' + r.status));
       location.reload();
     } catch (e) { $('#movil-interruptor-estado').textContent = e.message; }
+  }
+  // «Usar el puente completo desde fuera», apagado: encenderlo pide que la terminal
+  // remota esté abierta en el hub. Lo que conteste el puente se enseña tal cual.
+  const botonCompleto = $('#movil-completo-encender');
+  if (botonCompleto) {
+    botonCompleto.addEventListener('click', async () => {
+      const motivo = $('#movil-completo-motivo');
+      try { await enviar('/movil/interruptor', { completo: true }); location.reload(); }
+      catch (e) { motivo.textContent = e.message; motivo.hidden = false; }
+    });
   }
   if ($('#movil-encender')) {
     $('#movil-encender').addEventListener('click', () => interruptor(true));

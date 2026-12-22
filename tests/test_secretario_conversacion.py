@@ -285,6 +285,25 @@ def test_lo_escrito_no_lleva_la_marca_de_dictado(con, monkeypatch):
     assert "(dictado)" not in m.llamadas[0]["prompt"]
 
 
+def test_lo_que_reviso_antes_de_mandar_queda_por_voz_y_el_modelo_lo_sabe(con, monkeypatch):
+    """C-0599: lo vio en el cuadro, pero una palabra mal oída se pasa por alto.
+    «(dictado)» a secas sigue siendo sólo lo que nadie revisó."""
+    m = Modelo("Voy.")
+    monkeypatch.setattr(motor, "llamar", m)
+    turno = conversacion.recibir(con, "abre lo de Brisa", por_voz=True)["turno"]
+    [t] = conversacion.turnos(con, conversacion.hilo_abierto(con)["id"])
+    assert (t["id"], t["por_voz"], t["voz"]) == (turno, 1, 0)
+    conversacion.atender(con)
+    assert m.llamadas[0]["prompt"].rstrip().endswith("\n\n(dictado, revisado) abre lo de Brisa")
+    assert "«(dictado, revisado)»" in conversacion.SISTEMA
+
+
+def test_un_adjunto_solo_no_va_por_voz(con, monkeypatch):
+    monkeypatch.setattr(conversacion, "_adjuntos_del_chat", lambda rutas: list(rutas))
+    conversacion.recibir(con, " ", adjuntos=["_secretario/a.png"], por_voz=True)
+    assert con.execute("SELECT por_voz FROM turno").fetchone()[0] == 0
+
+
 def test_el_sistema_explica_la_marca_de_dictado():
     texto = conversacion.SISTEMA
     assert "«(dictado)»" in texto and "mal oídas" in texto

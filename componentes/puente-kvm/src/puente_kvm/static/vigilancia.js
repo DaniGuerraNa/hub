@@ -59,6 +59,7 @@
   for (const b of caja.querySelectorAll('[data-marcar-zona]')) {
     b.addEventListener('click', () => {
       marcando = b.dataset.marcarZona;
+      cont.classList.add('marcando');  // con el dedo, arrastrar marca en vez de mover la página
       fugaz('Arrastra sobre la imagen rodeando ' + NOMBRES[marcando]);
     });
   }
@@ -70,23 +71,26 @@
     const ex = Number(cont.dataset.ancho) / r.width, ey = Number(cont.dataset.alto) / r.height;
     return { x: Math.round((e.clientX - r.left) * ex), y: Math.round((e.clientY - r.top) * ey), px: e.clientX - r.left, py: e.clientY - r.top };
   };
-  cont.addEventListener('mousedown', (e) => {
+  cont.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'touch' && !marcando) return;  // está bajando por la página
     if (!marcando) { fugaz('Pulsa antes «Marcar el icono de Teams» o «Marcar la franja de avisos»'); return; }
     e.preventDefault(); inicio = punto(e); sel.hidden = false;
   });
-  window.addEventListener('mousemove', (e) => {
+  window.addEventListener('pointercancel', () => { inicio = null; });
+  window.addEventListener('pointermove', (e) => {
     if (!inicio) return;
     const p = punto(e);
     Object.assign(sel.style, { left: Math.min(p.px, inicio.px) + 'px', top: Math.min(p.py, inicio.py) + 'px',
                                width: Math.abs(p.px - inicio.px) + 'px', height: Math.abs(p.py - inicio.py) + 'px' });
   });
-  window.addEventListener('mouseup', async (e) => {
+  window.addEventListener('pointerup', async (e) => {
     if (!inicio) return;
     const p = punto(e);
     const r = [Math.min(p.x, inicio.x), Math.min(p.y, inicio.y), Math.abs(p.x - inicio.x), Math.abs(p.y - inicio.y)];
     inicio = null; sel.hidden = true;
     if (r[2] < 8 || r[3] < 8) { fugaz('Muy pequeña: arrastra un poco más', true); return; }
     const nombre = marcando; marcando = null;
+    cont.classList.remove('marcando');
     try { await poner({ [nombre]: r }, 'Marcada ' + NOMBRES[nombre] + (nombre === 'insignia' ? ': pulsa «Así se ve sin nada nuevo»' : '')); } catch (err) { /* ya dicho */ }
   });
   img.addEventListener('load', pintar);
@@ -140,6 +144,29 @@
         document.getElementById('movil-placa').textContent = m.encendido ? 'encendido' : 'apagado';
         fugaz(m.encendido ? 'Puedes ver el Mac desde el teléfono, también si el puente se reinicia' : 'Apagado: el teléfono ya no ve el Mac (desde él se puede volver a encender)');
       } catch (e) { fugaz(e.message, true); }
+    });
+  }
+  // «Usar el puente completo desde fuera» (C-0601 del hub). Encenderlo desde fuera pide
+  // la terminal remota del hub: si no está abierta, el puente dice por qué, y se enseña.
+  const botonCompleto = document.getElementById('completo-boton');
+  if (botonCompleto) {
+    const motivo = document.getElementById('completo-motivo');
+    botonCompleto.addEventListener('click', async () => {
+      const encender = botonCompleto.dataset.encendido !== 'si';
+      // Desde fuera, apagarlo deja sin puente a quien lo está usando: se avisa antes.
+      if (!encender && window.PuenteUI.fuera() && !await window.PuenteUI.confirmar(
+        '¿Apagarlo? Estás entrando por aquí: esta página dejará de funcionar en este aparato.', { si: 'Apagar', peligro: true })) return;
+      botonCompleto.disabled = true;
+      try {
+        const m = await api('/api/movil', { completo: encender });
+        motivo.hidden = true;
+        botonCompleto.dataset.encendido = m.completo ? 'si' : 'no';
+        botonCompleto.textContent = m.completo ? 'Apagar' : 'Encender';
+        document.getElementById('completo-placa').textContent = m.completo ? 'encendido' : 'apagado';
+        document.getElementById('movil-sin-puerto').hidden = m.escucha !== false;
+        fugaz(m.completo ? 'Ya puedes abrir el puente completo desde tus otros aparatos' : 'Apagado: desde fuera ya no se abre esta web');
+      } catch (e) { motivo.textContent = e.message; motivo.hidden = false; }
+      botonCompleto.disabled = false;
     });
   }
   api('/api/vigilancia').then(contar).catch(() => { estado.textContent = 'No pude preguntar cómo está la vigilancia.'; });

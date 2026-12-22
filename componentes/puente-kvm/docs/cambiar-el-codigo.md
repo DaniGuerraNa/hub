@@ -22,15 +22,34 @@ puente, y casi ninguna cambia el código.
 - Lo versionado no nombra a nadie: ni nombres, ni correos, ni rutas de la
   carpeta personal de nadie.
 - Español en el código, comentarios que explican el porqué.
-- 🔴 **Lo del teléfono va en `movil.py` y en nada más.** El servidor escucha
-  en dos puertos de `127.0.0.1`: la web (8794), que no se publica nunca, y el
-  del teléfono (8797), que la persona publica en su red privada.
-  `movil.por_puerto` decide por el socket, no por el `Host`, y por el del
-  teléfono sólo se llega a `crear_app_movil`: mirar, y pedirle a Claude que
-  mire (`pedidos.py`), cada petición con su interruptor, el nombre y el
-  aparato que confirma el hub (`/api/acceso/aparato`), y los POST con el
-  Origin exacto. Una ruta nueva para el teléfono se añade ahí, y nunca una
-  que teclee, haga clic, cambie ajustes o abra la terminal.
+- 🔴 **Una ruta nueva se clasifica en `fuera.py`, o la suite falla.** El
+  servidor escucha en dos puertos de `127.0.0.1`: el de casa (8794), que no se
+  publica nunca, y el de fuera (8797), que la persona publica en su red privada.
+  `movil.por_puerto` decide por el socket, no por el `Host`. Por el de fuera se
+  llega a `/movil` (`crear_app_movil`: sólo mirar) y, con el interruptor
+  `completo`, a la web entera tras `fuera.Fuera`, que comprueba el aparato con
+  el hub (`/api/acceso/aparato`), la clase de la ruta y el `Origin`. Las clases:
+  `DE_FUERA` (lo que usa la web de la persona), `CON_TERMINAL` (da una shell o
+  equivale: pide la terminal remota del hub) y `SOLO_DE_CASA` (el MCP, los hooks
+  y el hub). Si dudas, `SOLO_DE_CASA`.
+- 🔴 **Los nombres de fuera no entran nunca en `config.HOSTS`, ni se reescribe el
+  `Host`.** Lo que pasó la puerta lleva la marca `fuera.MARCA` en su `scope`, y es
+  lo que miran `solo_por_su_nombre` y `ws_de_esta_web`. Una conexión que siga
+  abierta mucho rato va también en `fuera.LARGAS`: si no, quitar el aparato en el
+  hub no la corta.
+- **El teléfono es la misma página, no otra** (C-0601 del hub): `vista.js` pone
+  `estrecho` y `tactil` en `<html>`, y todo lo suyo cuelga de esas dos clases;
+  los gestos sobre el Mac están en `tactil.js` y las teclas y el cuadro de la
+  terminal en `terminal-tactil.js`. Lo que se cambie se prueba con toques de
+  verdad (`test_navegador_telefono.py`) y entrando por la puerta de fuera
+  (`test_navegador_fuera.py`); en ancho y con ratón no puede notarse nada.
+- 🔴 **Lo que se toca llega ya, o no llega.** Ni la página ni un túnel sin cobertura
+  pueden guardar un clic, una tecla o un Enter para después: nada se encola en
+  `app.js` sin conexión, `ms` y el eco dicen si hay alguien al otro lado, y a Claude no se le
+  manda un Enter sin haber visto el texto en su cuadro y sin un menú abierto. Se
+  prueba con la red congelada (`red_cortada.py`).
+- En `/movil` (`movil.py`) nunca una ruta que teclee, haga clic, cambie ajustes o
+  abra la terminal: tiene su propio interruptor porque sólo mira.
 - 🔴 **Lo que pide el teléfono va con el alcance «sólo navegar»**
   (`navegar.py`), y se impone en `Motor._pulsar` y `Motor.clic`: si añades
   otro camino al teclado o al ratón para Claude, pasa por esos dos o

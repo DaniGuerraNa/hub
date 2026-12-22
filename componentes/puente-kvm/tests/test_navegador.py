@@ -172,6 +172,7 @@ def test_el_menu_de_conversaciones_se_maneja_con_teclado_y_cabe_en_el_telefono(n
     p.on("pageerror", lambda e: errores.append(str(e)))
     with en_marcha(Simulador(lineas=["x"])) as base:
         p.goto(base + "/")
+        p.click("#pestana-claude")  # en el teléfono la terminal va en su pestaña (C-0601 del hub)
         esperar_conversacion(p)
         assert p.locator("#placa-modelo").inner_text().startswith("Fable 5.2 · Claude Code 2.1.322")
         p.focus("#conv-boton")
@@ -266,6 +267,7 @@ def test_la_persona_usa_el_mac_desde_la_pantalla_con_su_teclado(pagina):
     with en_marcha(sim) as base:
         pagina.goto(base + "/panel")
         pagina.click("#mando-usar")
+        pagina.wait_for_selector("#pantalla.usando")
         assert "usando" in pagina.locator("#pantalla").get_attribute("class")
         pagina.click("#directo", position={"x": 200, "y": 150})
         pagina.keyboard.type("hola")
@@ -294,6 +296,7 @@ def test_el_teclado_del_mac_se_elige_junto_a_pegar_y_lo_pegado_llega_con_sus_ace
         p.goto(base + "/panel")
         assert p.locator("#mando-teclado-caja").is_hidden()
         p.click("#mando-usar")
+        p.wait_for_selector("#pantalla.usando")
         p.click("#directo", position={"x": 200, "y": 150})
         # Primero como estaba: «U.S.» en un Mac español escribe otra cosa.
         p.evaluate("t => navigator.clipboard.writeText(t)", texto)
@@ -336,6 +339,7 @@ def test_el_jiggler_se_enciende_con_un_boton_y_despertar_dice_si_volvio_la_image
         sim.despertar = despacio
         sim.dormido = True
         pagina.click("#mando-usar")
+        pagina.wait_for_selector("#pantalla.usando")
         pagina.click("#directo", position={"x": 200, "y": 150})
         pagina.click("[data-despertar]")
         for x in range(220, 420, 20):
@@ -418,6 +422,7 @@ def test_un_clic_en_el_mac_le_quita_el_teclado_a_la_terminal_de_claude(pagina, c
         esperar_conversacion(pagina)
         marco = pagina.frame(name="marco")
         marco.click("#mando-usar")
+        marco.wait_for_selector("#pantalla.usando")
         pagina.click("#terminal")
         assert pagina.evaluate("document.activeElement.classList.contains('xterm-helper-textarea')")
         marco.click("#directo", position={"x": 200, "y": 150})
@@ -432,6 +437,7 @@ def test_el_boton_de_reunion_graba_cuenta_el_tiempo_y_al_salir_dice_donde_queda(
     with en_marcha(sim) as base:
         pagina.goto(base + "/panel")
         pagina.click("#mando-usar")
+        pagina.wait_for_selector("#pantalla.usando")
         pagina.click("#reunion")  # con el Mac en uso: no se lo quita
         pagina.wait_for_function("document.querySelector('#reunion').textContent.includes('Salí')", timeout=10000)
         assert "usando" in pagina.locator("#pantalla").get_attribute("class")
@@ -456,6 +462,7 @@ def test_la_rueda_de_un_touchpad_cuenta_como_en_la_web_del_jetkvm(pagina):
     with en_marcha(sim) as base:
         pagina.goto(base + "/panel")
         pagina.click("#mando-usar")
+        pagina.wait_for_selector("#pantalla.usando")
         pagina.hover("#directo")
         for _ in range(10):
             pagina.mouse.wheel(0, 20)
@@ -557,6 +564,7 @@ def test_el_zoom_llega_al_tamano_real_y_el_clic_cae_donde_se_ve(pagina):
         assert pagina.evaluate("(p) => p.scrollWidth > p.clientWidth", caja.element_handle())
         # Usando el Mac, con la imagen desplazada: el clic va al píxel que se ve.
         pagina.click("#mando-usar")
+        pagina.wait_for_selector("#pantalla.usando")
         pagina.evaluate("document.querySelector('#pantalla').scrollLeft = 500")
         pagina.click("#zoom-menos")  # el zoom no suelta el Mac
         pagina.click("#zoom-mas")
@@ -580,6 +588,7 @@ def test_el_raton_cae_donde_esta_la_cruz_aunque_la_pagina_apuntara_otro_tamano(p
         pagina.wait_for_timeout(300)
         pagina.evaluate("document.querySelector('#pantalla').dataset.alto = '1200'")
         pagina.click("#mando-usar")
+        pagina.wait_for_selector("#pantalla.usando")
         r = pagina.locator("#directo").bounding_box()
         pagina.mouse.click(r["x"] + r["width"] * 0.5, r["y"] + r["height"] * 0.75)
         pagina.wait_for_timeout(300)

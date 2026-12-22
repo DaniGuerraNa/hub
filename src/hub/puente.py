@@ -13,9 +13,10 @@ abrirlo en una pestaña aparte.
   nada de eso.
 - **Leer su archivo de entorno**, donde vive la contraseña del JetKVM (regla
   dura 5). Ni para saber si está puesta.
-- **Hacer de proxy** de su web o de su terminal: la puerta de `/acceso` no la
-  cubre (regla dura 8), así que se abre en la PC donde corre y en ningún otro
-  sitio. La dirección es literal, nunca sacada de la petición.
+- **Hacer de proxy** de su web o de su terminal (regla dura 8). En la PC donde
+  corre se abre por su dirección, literal, nunca sacada de la petición; desde
+  otro aparato, por el puerto del teléfono del puente, que tiene su propia
+  puerta y le pregunta al hub por el aparato (decisiones 472 y 522).
 - **Dejar pasar lo que lee del Mac.** Su `/api/estado` trae la tarea, las
   lecturas y los cambios con sus descripciones, que es trabajo de otra
   persona. De aquí sólo salen las claves de `CLAVES`, y cada una de una lista
@@ -49,8 +50,8 @@ TOPE_BYTES = 256 * 1024
 
 _ANFITRION = consulta_local.ANFITRION
 
-#: Lo único que sale de aquí. `movil`: si «Ver el Mac desde el teléfono»
-#: está encendido en el puente, y su puerto (decisión 472).
+#: Lo único que sale de aquí. `movil`: qué deja hacer desde otro aparato y por
+#: qué puerto (`_movil`, decisiones 472 y 522).
 CLAVES = ("vivo", "aparato", "conectado", "control", "motivo", "version", "movil")
 
 #: Con qué está conectado, por su `tipo`. Otro tipo no se nombra.
@@ -114,11 +115,29 @@ def _filtrar(datos: dict) -> dict[str, Any]:
     version = datos.get("version")
     if isinstance(version, str) and _VERSION.fullmatch(version):
         salida["version"] = version
-    movil = datos.get("movil") if isinstance(datos.get("movil"), dict) else {}
-    puerto_movil = movil.get("puerto")
-    if isinstance(puerto_movil, int) and not isinstance(puerto_movil, bool) and 0 < puerto_movil < 65536:
-        # Sin quién lo ha mirado: los nombres de los aparatos son de su pantalla.
-        salida["movil"] = {"encendido": movil.get("encendido") is True, "puerto": puerto_movil}
+    movil = _movil(datos.get("movil"))
+    if movil:
+        salida["movil"] = movil
+    return salida
+
+
+def _movil(m: object) -> dict[str, Any] | None:
+    """Lo que el puente deja hacer desde otro aparato: `encendido` (ver el
+    Mac), `puerto`, `completo` (el puente entero) y `escucha` (si ese puerto
+    está abierto). Sin quién lo ha mirado: los nombres de los aparatos son de
+    su pantalla.
+
+    `completo` y `escucha` faltan en un puente de antes, y entonces no van: «no
+    lo sabe hacer» no es «está apagado», y la pantalla dice cosas distintas."""
+    if not isinstance(m, dict):
+        return None
+    puerto_movil = m.get("puerto")
+    if not isinstance(puerto_movil, int) or isinstance(puerto_movil, bool) or not 0 < puerto_movil < 65536:
+        return None
+    salida: dict[str, Any] = {"encendido": m.get("encendido") is True, "puerto": puerto_movil}
+    for clave in ("completo", "escucha"):
+        if isinstance(m.get(clave), bool):
+            salida[clave] = m[clave]
     return salida
 
 

@@ -5,7 +5,9 @@ vídeo a la vez— y por eso el MCP no se conecta al aparato: llama a esta API.
 Una sola costura: todo lo que hace Claude y todo lo que ve la persona pasa
 por aquí.
 
-Escucha **sólo en 127.0.0.1**. Hay dos clases de petición:
+Escucha **sólo en 127.0.0.1**, y su puerto no se publica. Desde otro aparato se
+llega a esta misma web por el de fuera, tras la puerta de `fuera.py`, que decide
+qué rutas salen y le deja aquí su marca. Hay dos clases de petición:
 - las de **la persona** (dar el control, aprobar, ajustes): exigen `Origin`
   de esta misma web, o sea, un clic en el navegador. El MCP no manda `Origin`
   y por eso no puede darse el control ni aprobarse un cambio a sí mismo. Es una
@@ -28,18 +30,23 @@ import struct
 import subprocess
 import time
 import uuid
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, Response,
                                StreamingResponse)
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from PIL import Image, ImageDraw, ImageFont
 from starlette.background import BackgroundTask
+from starlette.exceptions import HTTPException as ErrorHTTP
+from starlette.requests import HTTPConnection
+import uvicorn
 
-from . import (cambios, colores, compartir, comprobar, config, conversaciones, foco, hid, huellas, jiggler, lecturas, mediciones,
-               movil, navegar, ocr, pedidos, reinicio, repertorio, reunion, teclados, terminal, vigilancia)
+from . import (cambios, colores, compartir, comprobar, config, conversaciones, foco, fuera, hid, huellas, jiggler,
+               lecturas, mediciones, movil, navegar, ocr, pedidos, reinicio, repertorio, reunion, teclados, terminal, vigilancia)
 from .control import PERMISOS, TOPE_CARACTERES, TOPE_LINEAS, Bitacora, Control, Permiso, SinControl
 from .dispositivo import AparatoNoDisponible, Dispositivo
 from .motor import RETARDO_VIDEO_MAX_MS, Motor, Ocupado, PantallaInesperada
@@ -152,15 +159,49 @@ PEDIDOS_PANTALLA = frozenset({"clave"})
 ANCHO_MIN, ANCHO_MAX = 160, 7680
 # Un recorrido: páginas como mucho y pasos de rueda por bajada.
 RECORRIDO_PAGINAS, RECORRIDO_PASOS = 20, 60
-# Lo que la persona puede pulsar con un botón y no con su teclado (Windows se
-# queda la tecla ⌘ y algunas combinaciones).
-COMBINACIONES_MANDO = ("cmd+tab", "cmd+space")
+# Lo que la persona puede pulsar con un botón: lo que Windows se queda de su
+# teclado y lo que el de un teléfono no tiene. Lista cerrada, con los nombres de
+# `hid.Pulsacion` («esc» y «command+c» valen también: se comparan ya traducidos).
+# Ninguna cierra ni ejecuta nada.
+COMBINACIONES_MANDO = frozenset({
+    "cmd+tab", "cmd+space", "cmd+c", "cmd+v", "cmd+x", "cmd+a", "cmd+z", "cmd+shift+z", "cmd+s", "cmd+f",
+    "escape", "tab", "shift+tab", "enter", "backspace", "delete",
+    "up", "down", "left", "right", "home", "end", "pageup", "pagedown",
+})
+# Con algo pulsado, cuánto se espera a la página antes de soltarlo todo. Sin
+# cobertura, el corte tarda hasta 40 s en verse, y el Mac repetiría la tecla
+# todo ese rato (C-0601 del hub).
+LATIDO_S = 2.0
+#: Con más atraso que éste, lo que actúa en el Mac se tira (`ws_mando`).
+ATRASO_S = 1.5
+#: Lo que un toque puede esperar a que acabe de teclearse lo de delante. Tocar «Enviar»
+#: nada más escribir sigue valiendo; con un pegado largo por medio, no.
+ESPERA_GESTO_S = 0.5
 # Códigos de tecla HID que acepta el mando: de la «a» al Ctrl/Mayús/⌥/⌘ derechos.
 TECLA_MIN, TECLA_MAX = 0x04, 0xE7
 # Tras pedir el reinicio, cuánto se contesta «ya se está reiniciando» a otro
 # clic. Si systemd no lo aceptó, nada: se puede volver a pulsar en el acto. Y
 # pasado esto, tampoco: la página dice a los 15 s que no se reinició.
 REINICIO_EN_CURSO = 15.0
+
+
+class Mando:
+    """Una página usando el Mac. Sólo hay una a la vez: la siguiente la echa, y no
+    pulsa nada hasta que ésta ha soltado lo suyo (C-0601 del hub)."""
+
+    def __init__(self, soltar: Callable[[], Awaitable[None]]) -> None:
+        #: Suelta lo que esta página tenga pulsado, teclas y botones.
+        self.soltar = soltar
+        self.echado = asyncio.Event()
+        self.suelto = asyncio.Event()
+
+
+def combinacion_del_mando(atajo) -> hid.Pulsacion | None:
+    try:
+        p = hid.combinacion(str(atajo))
+    except ValueError:
+        return None
+    return p if str(p) in COMBINACIONES_MANDO else None
 
 
 class Puente:
@@ -194,6 +235,11 @@ class Puente:
         # Cuántas pestañas tienen abierto el mando: al cerrarse la última, el Mac
         # ya no está en uso, aunque no hayan pasado los segundos de `mando_hasta`.
         self.mandos = 0
+        # El que manda ahora: el último que se abrió.
+        self.mando: Mando | None = None
+        # Si el control de Claude lo dio un aparato de fuera: cuál y en qué
+        # concesión. Al quitarlo en el hub, el control vuelve (`fuera.py`).
+        self.dado_desde: tuple[str, str] | None = None
         # Hasta cuándo un reinicio pedido está en curso (`REINICIO_EN_CURSO`).
         self.reinicio_hasta = 0.0
         self._mirando_reinicio = False
@@ -667,12 +713,21 @@ def crear_app(dispositivo: Dispositivo | None = None, hosts: set[str] | None = N
         with contextlib.suppress(Exception):
             await app.state.puente.dispositivo.cerrar()
 
-    app = FastAPI(title="Puente KVM", lifespan=vida)
+    # Sin la documentación que FastAPI publica sola: nadie la usa y sería una
+    # ruta más que guardar.
+    app = FastAPI(title="Puente KVM", lifespan=vida, docs_url=None, redoc_url=None, openapi_url=None)
     app.mount("/static", StaticFiles(directory=AQUI / "static"), name="static")
+
+    def nombre_admitido(con: HTTPConnection) -> bool:
+        """Un nombre de casa, o el de fuera que ya comprobó `fuera.py` en esta misma
+        petición. Los de fuera no entran nunca en `admitidos`: por el puerto de
+        casa valdrían sin aparato ni interruptor."""
+        anfitrion, marca = con.headers.get("host", ""), con.scope.get(fuera.MARCA)
+        return anfitrion in admitidos or bool(marca and marca["host"] == anfitrion)
 
     @app.middleware("http")
     async def solo_por_su_nombre(req: Request, siguiente):
-        if req.headers.get("host", "") not in admitidos:
+        if not nombre_admitido(req):
             return JSONResponse({"detail": "nombre de host no admitido"}, status_code=403)
         r = await siguiente(req)
         # Sólo esta web puede enmarcar sus páginas (el espacio de trabajo enmarca
@@ -681,6 +736,12 @@ def crear_app(dispositivo: Dispositivo | None = None, hosts: set[str] | None = N
         r.headers["Content-Security-Policy"] = "frame-ancestors 'self'"
         r.headers["X-Frame-Options"] = "SAMEORIGIN"
         return r
+
+    @app.exception_handler(ErrorHTTP)
+    async def error_http(req: Request, e: ErrorHTTP):
+        """Todos los errores salen por aquí: desde fuera, limpios, los mande quien
+        los mande (`fallo`, una ruta o el propio FastAPI)."""
+        return await http_exception_handler(req, ErrorHTTP(e.status_code, sin_direcciones(req, e.detail), e.headers))
 
     def puente(req: Request) -> Puente:
         return req.app.state.puente
@@ -698,7 +759,7 @@ def crear_app(dispositivo: Dispositivo | None = None, hosts: set[str] | None = N
         middleware de arriba, y el navegador sí deja abrir uno a otra web."""
         anfitrion = ws.headers.get("host", "")
         origen = ws.headers.get("origin", "")
-        return anfitrion in admitidos and origen in (f"http://{anfitrion}", f"https://{anfitrion}")
+        return nombre_admitido(ws) and origen in (f"http://{anfitrion}", f"https://{anfitrion}")
 
     def imagen_de_esta_web(req: Request) -> None:
         """La pantalla del Mac, por GET: la piden la propia página (un `<img>`, sin
@@ -755,7 +816,8 @@ def crear_app(dispositivo: Dispositivo | None = None, hosts: set[str] | None = N
 
     def pagina(req: Request, plantilla: str, **ctx) -> HTMLResponse:
         p = puente(req)
-        return plantillas.TemplateResponse(req, plantilla, {"estado": estado(p),
+        return plantillas.TemplateResponse(req, plantilla, {"estado": estado_para(req),
+                                                            "fuera": fuera.para_la_pagina(req.scope),
                                                             "permiso_vigente": p.control.permiso_vigente(), **ctx})
 
     @app.get("/", response_class=HTMLResponse)
@@ -812,7 +874,11 @@ def crear_app(dispositivo: Dispositivo | None = None, hosts: set[str] | None = N
     async def ver_ajustes(req: Request):
         p = puente(req)
         clave_env = p.ajustes["dispositivo"].get("clave_env") or "JETKVM_CLAVE"
-        return pagina(req, "ajustes.html", titulo="Ajustes", ajustes=p.ajustes,
+        ajustes, marca = p.ajustes, req.scope.get(fuera.MARCA)
+        if marca and not marca["terminal"]:
+            # Sin la terminal, el aparato no se cambia desde fuera: su dirección, vacía.
+            ajustes = {**ajustes, "dispositivo": {**ajustes["dispositivo"], "url": ""}}
+        return pagina(req, "ajustes.html", titulo="Ajustes", ajustes=ajustes,
                       clave_puesta=bool(os.environ.get(clave_env)),
                       teclados_disponibles=teclados.disponibles(), medidas=teclados.medidas(),
                       modelos=config.MODELOS, mediciones=mediciones.estado(),
@@ -868,6 +934,31 @@ def crear_app(dispositivo: Dispositivo | None = None, hosts: set[str] | None = N
                 # El `claude` que abriría el puente con SU PATH (no el de una shell).
                 "claude_code": terminal.claude_code()}
 
+    def sin_direcciones(con: HTTPConnection, texto):
+        """Un texto que puede llevar la dirección del JetKVM o una carpeta de este
+        equipo, para quien mira desde fuera: no le sirven de nada."""
+        if not con.scope.get(fuera.MARCA) or not isinstance(texto, str):
+            return texto
+        return comprobar.para_fuera(texto, con.app.state.puente.ajustes["dispositivo"].get("url") or "")
+
+    def sin_carpetas(req: Request, datos: dict) -> dict:
+        """Lo mismo para las claves que son una carpeta: desde fuera, no van."""
+        if not req.scope.get(fuera.MARCA):
+            return datos
+        return {k: v for k, v in datos.items() if k not in ("espacio", "carpeta")}
+
+    def estado_para(req: Request) -> dict:
+        """El estado, con `fuera` (null en casa). Desde fuera, sin carpetas de este
+        equipo ni la dirección del aparato."""
+        e = estado(puente(req)) | {"fuera": fuera.para_la_pagina(req.scope)}
+        if e["fuera"] is None:
+            return e
+        del e["espacio"], e["codigo"]
+        e["claude_code"] = {**e["claude_code"], "ruta": None}
+        e["error_conexion"] = sin_direcciones(req, e["error_conexion"])
+        e["dispositivo"] = {k: sin_direcciones(req, v) for k, v in e["dispositivo"].items() if k != "url"}
+        return e
+
     def zona_de_la_tarea(p: Puente, todas: list[lecturas.Lectura], todos: list[cambios.Cambio]) -> dict | None:
         """Dónde trabaja la tarea en marcha (decisión 460), de lo que ya está en disco:
         la lectura que se captura o la del cambio que se escribe. Sin estado nuevo."""
@@ -885,7 +976,7 @@ def crear_app(dispositivo: Dispositivo | None = None, hosts: set[str] | None = N
     async def api_estado(req: Request):
         p = puente(req)
         todas, todos = lecturas.todas(), cambios.todos()
-        return {**estado(p),
+        return {**estado_para(req),
                 "zona_tarea": zona_de_la_tarea(p, todas, todos),
                 "permisos_por_omision": config.permisos_por_omision(p.ajustes),
                 "lecturas": [lecturas.resumen(l) for l in todas[:10]],
@@ -933,7 +1024,7 @@ def crear_app(dispositivo: Dispositivo | None = None, hosts: set[str] | None = N
         de_la_persona(req)
         p = puente(req)
         p.bitacora.apuntar("ajustes", "instalar el lector de nombres de los avisos", quien="persona")
-        return p.ocr.empezar()
+        return sin_carpetas(req, p.ocr.empezar())
 
     @app.get("/api/vigilancia")
     async def api_vigilancia(req: Request):
@@ -942,9 +1033,9 @@ def crear_app(dispositivo: Dispositivo | None = None, hosts: set[str] | None = N
         v = p.ajustes.get("vigilancia") or {}
         return {**p.vigilante.publico(p.ajustes),
                 "insignia": vigilancia.valida(v.get("insignia")), "franja": vigilancia.valida(v.get("franja")),
-                "error": p.vigilante.error, "recientes": p.vigilante.desde(max(0, p.vigilante.n - 10)),
+                "error": sin_direcciones(req, p.vigilante.error), "recientes": p.vigilante.desde(max(0, p.vigilante.n - 10)),
                 "personas_lista": list(v.get("personas") or []), "agenda_manana": v.get("agenda_manana") or "",
-                "ocr": p.ocr.publico()}
+                "ocr": sin_carpetas(req, p.ocr.publico())}
 
     @app.post("/api/vigilancia")
     async def api_vigilancia_poner(req: Request):
@@ -995,21 +1086,27 @@ def crear_app(dispositivo: Dispositivo | None = None, hosts: set[str] | None = N
 
     @app.post("/api/movil")
     async def api_movil(req: Request):
-        """«Ver el Mac desde el teléfono»: lo enciende y lo apaga la persona aquí o
-        desde el teléfono (`/movil/interruptor`). Se guarda y sobrevive al reinicio."""
+        """«Ver el Mac desde el teléfono» (`encendido`) y «Usar el puente completo
+        desde fuera» (`completo`): los pone la persona aquí o desde el teléfono
+        (`/movil/interruptor`). Se guardan y sobreviven al reinicio."""
         de_la_persona(req)
         p = puente(req)
         datos = await cuerpo(req)
-        if not isinstance(datos.get("encendido"), bool):
-            raise HTTPException(400, "«encendido» va como verdadero o falso")
-        p.movil.poner(datos["encendido"])
-        p.bitacora.apuntar("movil", "ver el Mac desde el teléfono: " + ("encendido" if datos["encendido"]
-                                                                        else "apagado"), quien="persona")
+        try:
+            pedido = movil.interruptores(datos)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        marca = req.scope.get(fuera.MARCA)
+        if marca and pedido.get("completo") and not marca["terminal"]:
+            raise HTTPException(403, movil.TERMINAL_CERRADA)  # como en `/movil/interruptor`
+        p.movil.poner(**pedido)
+        for texto in movil.textos_de(pedido):
+            p.bitacora.apuntar("movil", texto, quien="persona")
         return p.movil.publico()
 
     @app.get("/api/bitacora")
     async def api_bitacora(req: Request, desde: int = 0):
-        return puente(req).bitacora.ultimas(desde)
+        return [{**e, "detalle": sin_direcciones(req, e["detalle"])} for e in puente(req).bitacora.ultimas(desde)]
 
     def _codificar(img: Image.Image, ancho: int) -> bytes:
         if ancho and img.width > ancho:
@@ -1086,7 +1183,7 @@ def crear_app(dispositivo: Dispositivo | None = None, hosts: set[str] | None = N
                 try:
                     datos = await jpeg(p, "completa", ancho)
                 except Exception as e:  # sin vídeo, un fotograma que dice por qué
-                    datos = imagen_sin_video(str(e) or type(e).__name__)
+                    datos = imagen_sin_video(sin_direcciones(req, str(e)) or type(e).__name__)
                 yield (b"--fotograma\r\nContent-Type: image/jpeg\r\nContent-Length: "
                        + str(len(datos)).encode() + b"\r\n\r\n" + datos + b"\r\n")
                 await asyncio.sleep(INTERVALO_MANDO if time.time() < p.mando_hasta else INTERVALO_DIRECTO)
@@ -1129,6 +1226,8 @@ def crear_app(dispositivo: Dispositivo | None = None, hosts: set[str] | None = N
         p.olvidar_pendiente()
         if accion == "dar":
             p.control.dar(permisos)
+            marca = req.scope.get(fuera.MARCA)
+            p.dado_desde = (marca["aparato"]["id"], p.control.concesion) if marca else None
         elif accion == "retomar":
             p.control.retomar()
         else:
@@ -1146,6 +1245,10 @@ def crear_app(dispositivo: Dispositivo | None = None, hosts: set[str] | None = N
             mediciones.apuntar("control", evento="dado", correcciones=correcciones)
         elif tenia == "claude":
             mediciones.apuntar("control", evento="devuelto", por=accion, ms_con_claude=round((time.time() - desde) * 1000))
+        if accion == "dar" and p.mando is not None:
+            # Lo que la persona tuviera pulsado, también el ratón: con un botón
+            # abajo, el primer movimiento de Claude sería un arrastre.
+            await p.mando.soltar()
         with contextlib.suppress(Exception):
             await p.dispositivo.informe_teclado(0, [])
         return p.control.estado()
@@ -1639,6 +1742,15 @@ def crear_app(dispositivo: Dispositivo | None = None, hosts: set[str] | None = N
     async def api_ajustes(req: Request):
         de_la_persona(req)
         p, datos = puente(req), await cuerpo(req)
+        marca = req.scope.get(fuera.MARCA)
+        if marca and not marca["terminal"] and {"claude", "dispositivo"} & set(datos):
+            # Con qué permisos corre su sesión, o a qué se conecta el puente y con
+            # qué clave: vale lo mismo que tener la terminal.
+            raise HTTPException(403, movil.TERMINAL_CERRADA)
+        if marca and isinstance(datos.get("dispositivo"), dict) and not datos["dispositivo"].get("url"):
+            # Una página abierta antes que la terminal no llegó a tener la dirección
+            # (`ver_ajustes`): vacía es «no la sé», no «bórrala».
+            datos["dispositivo"].pop("url", None)
         # Un «false» como texto no es apagarlas: con `is not False` las dejaría
         # encendidas sin decir nada. Lo que no es verdadero o falso, ni se mira.
         med = datos.get("mediciones", {})
@@ -1709,12 +1821,13 @@ def crear_app(dispositivo: Dispositivo | None = None, hosts: set[str] | None = N
         else:
             p.bitacora.apuntar("ajustes", "ajustes guardados" + (" y aparato cambiado" if cambia_aparato else ""),
                                quien="persona")
-        return {"ok": True, "error_conexion": p.error_conexion, "mediciones": mediciones.estado()}
+        return {"ok": True, "error_conexion": sin_direcciones(req, p.error_conexion),
+                "mediciones": mediciones.estado()}
 
     @app.get("/api/diagnostico")
-    async def api_diagnostico():
+    async def api_diagnostico(req: Request):
         # En otro hilo: el informe le pregunta su estado a este mismo puente por HTTP.
-        return {"texto": await asyncio.to_thread(comprobar.informe, True)}
+        return {"texto": sin_direcciones(req, await asyncio.to_thread(comprobar.informe, True))}
 
     @app.post("/api/reconectar")
     async def api_reconectar(req: Request):
@@ -1732,7 +1845,7 @@ def crear_app(dispositivo: Dispositivo | None = None, hosts: set[str] | None = N
         with contextlib.suppress(Exception):
             await p.dispositivo.cerrar()
         await p.conectar(por="reconectar")
-        return {"error_conexion": p.error_conexion}
+        return {"error_conexion": sin_direcciones(req, p.error_conexion)}
 
     # ── reiniciar el puente (C-0470, decisión 446 del hub): sólo la persona, con su botón ──
     @app.post("/api/reiniciar")
@@ -2126,8 +2239,10 @@ def crear_app(dispositivo: Dispositivo | None = None, hosts: set[str] | None = N
         p.conversacion_reabierta("se cambió de conversación con Claude: el control vuelve a la persona")
 
     @app.get("/api/conversaciones")
-    async def api_conversaciones():
-        return await asyncio.to_thread(estado_conversaciones)
+    async def api_conversaciones(req: Request):
+        d = sin_carpetas(req, await asyncio.to_thread(estado_conversaciones))
+        return {**d, "actual": d["actual"] and sin_carpetas(req, d["actual"]),
+                "lista": [sin_carpetas(req, c) for c in d["lista"]]}
 
     @app.post("/api/conversaciones")
     async def api_nueva_conversacion(req: Request):
@@ -2141,7 +2256,7 @@ def crear_app(dispositivo: Dispositivo | None = None, hosts: set[str] | None = N
         await cambiar(req, abrir, aunque_trabaje=datos.get("aunque_trabaje") is True)
         # Los nombres pueden ser del trabajo: a la bitácora, sin él.
         puente(req).bitacora.apuntar("terminal", "conversación nueva con Claude", quien="persona")
-        return conversaciones.buscar(hecha["c"].id).publica()
+        return sin_carpetas(req, conversaciones.buscar(hecha["c"].id).publica())
 
     def de_la_lista(id_: str) -> conversaciones.Conversacion:
         try:
@@ -2160,13 +2275,13 @@ def crear_app(dispositivo: Dispositivo | None = None, hosts: set[str] | None = N
         await cambiar(req, lambda: terminal.abrir(c, retomar=True),
                       aunque_trabaje=(await cuerpo(req)).get("aunque_trabaje") is True)
         puente(req).bitacora.apuntar("terminal", "se retomó otra conversación con Claude", quien="persona")
-        return conversaciones.buscar(id_).publica()
+        return sin_carpetas(req, conversaciones.buscar(id_).publica())
 
     @app.post("/api/conversaciones/{id_}/renombrar")
     async def api_renombrar_conversacion(req: Request, id_: str):
         de_la_persona(req)
         de_la_lista(id_)
-        return conversaciones.renombrar(id_, str((await cuerpo(req)).get("nombre") or "")).publica()
+        return sin_carpetas(req, conversaciones.renombrar(id_, str((await cuerpo(req)).get("nombre") or "")).publica())
 
     @app.post("/api/conversaciones/{id_}/quitar")
     async def api_quitar_conversacion(req: Request, id_: str):
@@ -2202,6 +2317,27 @@ def crear_app(dispositivo: Dispositivo | None = None, hosts: set[str] | None = N
         control con esto abierto, no llega nada. 🔴 Lo tecleado no se guarda en
         ningún sitio (puede ser una contraseña del Mac): la bitácora sólo dice
         cuánto rato se usó.
+
+        Sólo lo usa una página a la vez, la última que lo abre: la anterior
+        suelta lo suyo antes de que ésta pulse nada, y se le dice (C-0601 del
+        hub). Con algo pulsado, la página manda `latido` cada medio segundo; si
+        calla `LATIDO_S`, se suelta todo.
+
+        🔴 Lo que se queda parado sin cobertura llega de golpe al volver: clics y
+        borrados de hace segundos sobre una pantalla que ya es otra. Cada orden
+        lleva `ms`, los milisegundos desde que la página abrió este socket; la
+        menor diferencia vista con el reloj de aquí es la de una red al día, y lo
+        que una orden pase de ella es su atraso. Con más de `ATRASO_S`, lo que
+        actúa se tira y se contesta `{"atrasado": true, "tipo": …}`; soltar vale
+        siempre. Los toques y las teclas, como mucho uno por segundo de cada; un
+        texto, cada uno: la página cuenta los que espera, y faltan letras. A
+        `{t: "eco", n, ms}` se contesta `{"eco": n}` en el acto, también a mitad
+        de un pegado. Sin `ms` (una página de antes) no se tira nada.
+
+        🔴 Teclear un pegado largo son segundos: un toque que llegue mientras caería
+        al acabar, sobre lo que hubiera entonces. Si aún le quedan más de
+        `ESPERA_GESTO_S`, se tira y se dice en el acto (`{"espera", "tecleando"}`).
+        Las teclas sí esperan: van detrás del texto.
         """
         if not ws_de_esta_web(ws):
             await ws.close(code=4403)
@@ -2210,95 +2346,253 @@ def crear_app(dispositivo: Dispositivo | None = None, hosts: set[str] | None = N
         p: Puente = ws.app.state.puente
         p.mandos += 1
         teclas: list[int] = []
-        estado = {"mods": 0, "botones": 0, "x": 0, "y": 0, "desde": 0.0, "esperando": False}
+        # `mods` y `botones`, lo que está abajo en el Mac. La página puede creer
+        # otra cosa: el plazo, o una tarea de Claude, lo soltaron sin que ella lo
+        # sepa. `mods_pagina`, los modificadores que ella tiene abajo;
+        # `caducados`, los botones suyos que aquí ya no lo están.
+        estado = {"mods": 0, "mods_pagina": 0, "botones": 0, "caducados": 0, "x": 0, "y": 0, "desde": 0.0,
+                  "esperando": False, "avisada": False, "tirado": {},
+                  # Teclas que quedan por pulsar de los pegados, y lo que tarda cada una.
+                  "faltan": 0, "ritmo": 2 * p.ajustes["perfil"].get("retardo_tecla_ms", 12) / 1000}
+        # Lo que va llegando: cada orden con su diferencia de reloj (None sin `ms`),
+        # tomada al llegar, y si ya se le dijo que no. Lo que espere aquí a que acabe un
+        # pegado no es atraso.
+        cola: asyncio.Queue = asyncio.Queue()
+        reloj = {"menor": math.inf, "oida": time.monotonic()}
+
+        def es_gesto(orden: dict) -> bool:
+            return orden.get("t") in ("clic", "rueda") or (orden.get("t") == "raton" and bool(orden.get("b")))
+
+        def largo(orden: dict) -> int:
+            return len(str(orden.get("texto", ""))[:5000]) if orden.get("t") == "pegar" else 0
+
+        def toca(cual: str) -> bool:
+            """Un aviso de cada clase por segundo: un arrastre son muchas órdenes."""
+            if time.monotonic() - estado["tirado"].get(cual, -math.inf) < 1:
+                return False
+            estado["tirado"][cual] = time.monotonic()
+            return True
+
+        async def leer() -> None:
+            """Aparte del que actúa: así el eco se contesta, y el corte se nota, a
+            mitad de un pegado."""
+            try:
+                while (m := await ws.receive())["type"] != "websocket.disconnect":
+                    ahora = reloj["oida"] = time.monotonic()
+                    try:
+                        orden = json.loads(m.get("text") or "{}")
+                        tipo = orden.get("t")
+                    except (ValueError, AttributeError):
+                        continue
+                    diferencia = None
+                    with contextlib.suppress(KeyError, TypeError, ValueError, OverflowError):
+                        if math.isfinite(ms := float(orden["ms"])):
+                            diferencia = ahora - ms / 1000
+                            reloj["menor"] = min(reloj["menor"], diferencia)
+                    if tipo == "eco":
+                        estado["late"] = True
+                        with contextlib.suppress(Exception):  # se fue: lo dirá el siguiente `receive`
+                            await ws.send_json({"eco": orden.get("n")})
+                    else:
+                        sobra = es_gesto(orden) and estado["faltan"] * estado["ritmo"] > ESPERA_GESTO_S
+                        estado["faltan"] += largo(orden)
+                        cola.put_nowait((orden, diferencia, sobra))
+                        if sobra and toca("tecleando"):
+                            with contextlib.suppress(Exception):
+                                await ws.send_json({"espera": "Espera: aún se está escribiendo", "tecleando": True})
+            finally:
+                cola.put_nowait(None)  # se fue
         # Para las mediciones: cuántas, nunca cuáles (C-0483).
         cuenta = {"teclas": 0, "clics": 0, "pegados": 0, "ruedas": 0, "combinaciones": 0, "rechazadas": 0}
         abierto = time.monotonic()
-        p.control.estado()  # que caduque antes, si toca: no se retoma lo que ya volvió
-        retomo = p.control.modo == "claude"
-        if p.control.modo == "claude":
-            con_claude = (time.time() - p.control.desde) * 1000
-            resumen = p.resumen_correcciones(p.control.permiso_vigente())
-            p.olvidar_pendiente()
-            p.control.retomar("retomado al usar el Mac desde aquí")
-            p.bitacora.apuntar("control", "la persona retoma el Mac al usarlo desde aquí", quien="persona")
-            if resumen:
-                p.bitacora.apuntar(**resumen)
-            mediciones.apuntar("control", evento="devuelto", por="usar_mac", ms_con_claude=round(con_claude))
-            with contextlib.suppress(Exception):
-                await p.dispositivo.informe_teclado(0, [])  # una tecla de Claude a medias, arriba
-            await ws.send_json({"aviso": "Le quitaste el control a Claude: el Mac es tuyo."
-                                + (" Lo que estaba haciendo se corta ya." if p.motor.tarea else "")})
+        retomo = False
+        # El plazo de `LATIDO_S` sólo rige con una página que late. En casa puede
+        # seguir abierta una de antes de actualizar, que no lo hace: hasta ver el
+        # primer latido no se le pone plazo, o no podría mantener una tecla ni
+        # arrastrar. Desde fuera no hay páginas de antes, y ahí el corte puede
+        # llegar antes que el primer latido: rige desde el principio.
+        estado["late"] = bool(ws.scope.get(fuera.MARCA))
 
         async def soltar() -> None:
             if not (teclas or estado["mods"] or estado["botones"]):
                 return
+            botones, estado["botones"], estado["mods"] = estado["botones"], 0, 0
+            estado["caducados"] |= botones
             teclas.clear()
-            estado["mods"] = 0
-            with contextlib.suppress(Exception):
-                await p.dispositivo.informe_teclado(0, [])
-            if estado["botones"]:
-                estado["botones"] = 0
+
+            async def arriba() -> None:
                 with contextlib.suppress(Exception):
-                    await p.dispositivo.raton(estado["x"], estado["y"], 0)
+                    await p.dispositivo.informe_teclado(0, [])
+                if botones:
+                    with contextlib.suppress(Exception):
+                        await p.dispositivo.raton(estado["x"], estado["y"], 0)
+            # 🔴 Con `shield`, aquí y en `pulsar` y `clic`: si cancelan esta conexión
+            # (un corte desde fuera, el puente que se apaga) mientras el aparato
+            # tarda, lo pulsado se suelta igual.
+            await asyncio.shield(arriba())
 
         async def pulsar(pulsacion: hid.Pulsacion) -> None:
             retardo = p.ajustes["perfil"].get("retardo_tecla_ms", 12) / 1000
-            await p.dispositivo.informe_teclado(pulsacion.modificadores, [pulsacion.tecla])
-            await asyncio.sleep(retardo)
-            await p.dispositivo.informe_teclado(0, [])
+            try:
+                await p.dispositivo.informe_teclado(pulsacion.modificadores, [pulsacion.tecla])
+                await asyncio.sleep(retardo)
+            finally:  # también si lo cortan a mitad: `soltar` no sabe de esta tecla
+                await asyncio.shield(p.dispositivo.informe_teclado(0, []))
             await asyncio.sleep(retardo)
 
-        try:
-            while True:
-                m = await ws.receive()
-                if m["type"] == "websocket.disconnect":
-                    break
+        def situar(orden: dict) -> None:
+            ancho = getattr(p.dispositivo, "ancho", 1920) or 1920
+            alto = getattr(p.dispositivo, "alto", 1080) or 1080
+            if "fx" in orden or "fy" in orden:
+                # En qué punto de la imagen (0 a 1), con el tamaño real del Mac
+                # de ahora: el que la página apuntó al abrirse puede ser otro
+                # (C-0532).
+                fx, fy = float(orden["fx"]), float(orden["fy"])
+                if not (math.isfinite(fx) and math.isfinite(fy)):
+                    raise ValueError("proporción no válida")
+                x, y = round(fx * ancho), round(fy * alto)
+            else:
+                x, y = int(orden["x"]), int(orden["y"])
+            estado["x"] = max(0, min(x, ancho - 1))
+            estado["y"] = max(0, min(y, alto - 1))
+
+        async def clic(boton: int, veces: int) -> None:
+            """Entero aquí: con la bajada y la subida por separado, la red del
+            teléfono decide si dos toques llegan como un doble clic."""
+            estado["botones"] = 0
+            await p.dispositivo.raton(estado["x"], estado["y"], 0)
+            for _ in range(veces):
                 try:
-                    orden = json.loads(m.get("text") or "{}")
-                    tipo = orden.get("t")
-                except (ValueError, AttributeError):
+                    await p.dispositivo.raton(estado["x"], estado["y"], boton)
+                    await asyncio.sleep(0.04)
+                finally:
+                    await asyncio.shield(p.dispositivo.raton(estado["x"], estado["y"], 0))
+                await asyncio.sleep(0.06)
+
+        def anotar(orden: dict) -> None:
+            """Lo que la página tiene abajo, aunque aquí no se le haga caso: lo
+            que llegue después, quizá de golpe y con retraso, se entiende así."""
+            if orden.get("t") == "tecla" and 0xE0 <= int(orden["codigo"]) <= TECLA_MAX:
+                bit = 1 << (int(orden["codigo"]) - 0xE0)
+                estado["mods_pagina"] = estado["mods_pagina"] | bit if orden.get("abajo") \
+                    else estado["mods_pagina"] & ~bit
+            elif orden.get("t") == "raton":
+                estado["caducados"] = int(orden.get("b", 0)) & 0x07 & ~estado["botones"]
+            elif orden.get("t") == "soltar":
+                estado["mods_pagina"] = estado["caducados"] = 0
+
+        async def atrasada(orden: dict, diferencia: float | None) -> bool:
+            """Si es de hace rato y actuaría en el Mac: no se hace, y se dice."""
+            tipo = orden.get("t")
+            actua = es_gesto(orden) or tipo in ("combinacion", "pegar") or (tipo == "tecla" and bool(orden.get("abajo")))
+            if not actua or diferencia is None or diferencia - reloj["menor"] <= ATRASO_S:
+                return False
+            cuenta["rechazadas"] += 1
+            # Lo que la página cree abajo desde aquí no lo está: sin esto, tirada la
+            # bajada de ⌘, su C llegaría como «c».
+            with contextlib.suppress(KeyError, TypeError, ValueError, OverflowError):
+                anotar(orden)
+            if tipo == "pegar" or toca("gesto" if es_gesto(orden) else "tecla"):
+                await ws.send_json({"atrasado": True, "tipo": tipo})
+            return True
+
+        yo, anterior = Mando(soltar), p.mando
+        p.mando = yo
+        echado = asyncio.ensure_future(yo.echado.wait())
+        recibido: asyncio.Future | None = None
+        lector = asyncio.ensure_future(leer())
+        try:
+            if anterior is not None:
+                anterior.echado.set()
+                with contextlib.suppress(TimeoutError):  # si el aparato no contesta, tampoco se queda fuera
+                    await asyncio.wait_for(anterior.suelto.wait(), 2)
+            p.control.estado()  # que caduque antes, si toca: no se retoma lo que ya volvió
+            if p.control.modo == "claude":
+                retomo = True
+                con_claude = (time.time() - p.control.desde) * 1000
+                resumen = p.resumen_correcciones(p.control.permiso_vigente())
+                p.olvidar_pendiente()
+                p.control.retomar("retomado al usar el Mac desde aquí")
+                p.bitacora.apuntar("control", "la persona retoma el Mac al usarlo desde aquí", quien="persona")
+                if resumen:
+                    p.bitacora.apuntar(**resumen)
+                mediciones.apuntar("control", evento="devuelto", por="usar_mac", ms_con_claude=round(con_claude))
+                with contextlib.suppress(Exception):
+                    await p.dispositivo.informe_teclado(0, [])  # una tecla de Claude a medias, arriba
+                await ws.send_json({"aviso": "Le quitaste el control a Claude: el Mac es tuyo."
+                                    + (" Lo que estaba haciendo se corta ya." if p.motor.tarea else "")})
+            while True:
+                if recibido is None:
+                    recibido = asyncio.ensure_future(cola.get())
+                plazo = None
+                if estado["late"] and (teclas or estado["mods"] or estado["botones"]):
+                    plazo = max(0, reloj["oida"] + LATIDO_S - time.monotonic())
+                await asyncio.wait({recibido, echado}, timeout=plazo, return_when=asyncio.FIRST_COMPLETED)
+                if yo.echado.is_set():
+                    await soltar()
+                    yo.suelto.set()
+                    await ws.send_json({"no": "Se está usando el Mac desde otra pantalla del puente: ésta lo soltó."})
+                    await ws.close()
+                    break
+                if not recibido.done():
+                    if time.monotonic() - reloj["oida"] >= LATIDO_S:  # si no, llegó un eco mientras
+                        await soltar()
                     continue
+                llegada, recibido = recibido.result(), None
+                if llegada is None:
+                    break
+                orden, diferencia, sobra = llegada
+                tipo = orden.get("t")
+                estado["faltan"] -= largo(orden)
                 p.control.estado()  # que caduque el control de Claude si toca
+                if p.control.modo == "claude" or p.motor.tarea:
+                    await soltar()
+                    with contextlib.suppress(KeyError, TypeError, ValueError, OverflowError):
+                        anotar(orden)
                 if p.control.modo == "claude":
                     cuenta["rechazadas"] += 1
-                    await soltar()
                     await ws.send_json({"no": "Le diste el control a Claude: lo que hagas aquí no llega al Mac."})
                     continue
                 if p.motor.tarea:
                     # Sin cerrar: la tarea se corta en su siguiente tecla, o acaba.
                     cuenta["rechazadas"] += 1
-                    await soltar()
                     if not estado["esperando"]:
                         estado["esperando"] = True
                         await ws.send_json({"espera": f"Espera un momento: termina «{p.motor.tarea}». "
                                             "Lo que hagas mientras tanto no llega al Mac."})
                     continue
                 estado["esperando"] = False
+                if sobra:  # ya se dijo al llegar; se anota ahora, en su orden
+                    cuenta["rechazadas"] += 1
+                    with contextlib.suppress(KeyError, TypeError, ValueError, OverflowError):
+                        anotar(orden)
+                    continue
+                if await atrasada(orden, diferencia):
+                    continue
                 if not estado["desde"]:
                     estado["desde"] = time.time()
                 p.mando_hasta = time.time() + 3
                 try:
-                    if tipo == "raton":
-                        ancho = getattr(p.dispositivo, "ancho", 1920) or 1920
-                        alto = getattr(p.dispositivo, "alto", 1080) or 1080
-                        if "fx" in orden or "fy" in orden:
-                            # En qué punto de la imagen (0 a 1), con el tamaño
-                            # real del Mac de ahora: el que la página apuntó al
-                            # abrirse puede ser otro (C-0532).
-                            fx, fy = float(orden["fx"]), float(orden["fy"])
-                            if not (math.isfinite(fx) and math.isfinite(fy)):
-                                raise ValueError("proporción no válida")
-                            x, y = round(fx * ancho), round(fy * alto)
-                        else:
-                            x, y = int(orden["x"]), int(orden["y"])
-                        estado["x"] = max(0, min(x, ancho - 1))
-                        estado["y"] = max(0, min(y, alto - 1))
+                    if tipo == "latido":  # sigue ahí con algo pulsado: basta con que haya llegado
+                        estado["late"] = True
+                    elif tipo == "raton":
+                        situar(orden)
                         botones = int(orden.get("b", 0)) & 0x07
+                        # Un arrastre que soltó el plazo no se retoma donde vaya
+                        # ahora el puntero: hasta que la página lo suelte, no cuenta.
+                        estado["caducados"] &= botones
+                        botones &= ~estado["caducados"]
                         if botones & ~estado["botones"]:
                             cuenta["clics"] += 1  # un botón que baja; moverse no cuenta
                         estado["botones"] = botones
                         await p.dispositivo.raton(estado["x"], estado["y"], estado["botones"])
+                    elif tipo == "clic":
+                        situar(orden)
+                        boton = int(orden.get("b", 1)) & 0x07
+                        veces = max(1, min(int(orden.get("veces", 1)), 3))
+                        if boton:
+                            cuenta["clics"] += veces
+                            await clic(boton, veces)
                     elif tipo == "rueda":
                         pasos = max(-127, min(int(orden["pasos"]), 127))  # lo que cabe en un informe
                         if pasos:
@@ -2310,9 +2604,25 @@ def crear_app(dispositivo: Dispositivo | None = None, hosts: set[str] | None = N
                         if not TECLA_MIN <= codigo <= TECLA_MAX:
                             continue
                         abajo = bool(orden.get("abajo"))
+                        anotar(orden)
                         if codigo >= 0xE0:  # Ctrl, Mayús, ⌥ y ⌘: bits, no teclas
                             bit = 1 << (codigo - 0xE0)
                             estado["mods"] = estado["mods"] | bit if abajo else estado["mods"] & ~bit
+                            estado["avisada"] = False
+                            if not abajo and codigo in (0xE3, 0xE7):
+                                # Con ⌘ abajo, el navegador de un Mac no avisa de que se
+                                # soltó la C: sin ⌘, el Mac la repetiría como «c».
+                                teclas.clear()
+                        elif abajo and estado["mods_pagina"] & ~estado["mods"]:
+                            # 🔴 Para ella es ⌘C; al Mac llegaría una «c», que sustituye
+                            # lo seleccionado. Hasta que suelte ese modificador o lo
+                            # vuelva a pulsar, ninguna tecla.
+                            cuenta["rechazadas"] += 1
+                            if not estado["avisada"]:
+                                estado["avisada"] = True
+                                await ws.send_json({"espera": "Se soltó la tecla que mantenías (⌘, Ctrl, ⌥ o ⇧): "
+                                                    "suéltala y vuelve a pulsarla."})
+                            continue
                         elif abajo and codigo not in teclas:
                             cuenta["teclas"] += 1
                             teclas.append(codigo)
@@ -2322,10 +2632,11 @@ def crear_app(dispositivo: Dispositivo | None = None, hosts: set[str] | None = N
                         await p.dispositivo.informe_teclado(estado["mods"], list(teclas))
                     elif tipo == "soltar":
                         await soltar()
-                    elif tipo == "combinacion" and orden.get("atajo") in COMBINACIONES_MANDO:
+                        anotar(orden)
+                    elif tipo == "combinacion" and (pulsacion := combinacion_del_mando(orden.get("atajo"))):
                         cuenta["combinaciones"] += 1
                         await soltar()
-                        await pulsar(hid.combinacion(orden["atajo"]))
+                        await pulsar(pulsacion)
                     elif tipo == "pegar":
                         texto = str(orden.get("texto", ""))[:5000]
                         await soltar()
@@ -2339,23 +2650,44 @@ def crear_app(dispositivo: Dispositivo | None = None, hosts: set[str] | None = N
                             await ws.send_json({"no": f"No pegué nada: {e}"})
                             continue
                         cuenta["pegados"] += 1
-                        for pulsacion in pulsaciones:
-                            await pulsar(pulsacion)
-                        # Con qué teclado se tecleó, el de verdad: otra pestaña pudo cambiarlo.
-                        await ws.send_json({"hecho": "pegar", "teclado": teclados.nombre_corto(id_teclado)})
+                        quedan = len(pulsaciones)
+                        estado["faltan"] += quedan
+                        try:
+                            for pulsacion in pulsaciones:
+                                if yo.echado.is_set():  # un pegado largo son minutos: la otra pantalla no espera
+                                    break
+                                if lector.done():  # se fue: ni el resto, ni el Intro que venga detrás de medio texto
+                                    raise WebSocketDisconnect
+                                empezo = time.monotonic()
+                                await pulsar(pulsacion)
+                                quedan -= 1
+                                estado["faltan"] -= 1
+                                # Con lo que tarde el aparato, sin que un tirón suelto lo dispare.
+                                estado["ritmo"] += (time.monotonic() - empezo - estado["ritmo"]) / 5
+                            else:
+                                # Con qué teclado se tecleó, el de verdad: otra pestaña pudo cambiarlo.
+                                await ws.send_json({"hecho": "pegar", "teclado": teclados.nombre_corto(id_teclado)})
+                        finally:
+                            estado["faltan"] -= quedan
                 except hid.TextoIntraducible as e:
                     await ws.send_json({"no": f"No pegué nada: {e}"})
-                except (KeyError, TypeError, ValueError):
+                except (KeyError, TypeError, ValueError, OverflowError):
                     continue
                 except AparatoNoDisponible as e:
-                    await ws.send_json({"no": str(e)})
+                    await ws.send_json({"no": sin_direcciones(ws, str(e))})
         except WebSocketDisconnect:
             pass
         finally:
+            for futuro in (echado, recibido, lector):
+                if futuro is not None:
+                    futuro.cancel()
             p.mandos -= 1
+            if p.mando is yo:
+                p.mando = None
             if not p.mandos:
                 p.mando_hasta = 0.0  # nadie lo tiene abierto: el Mac ya no está en uso
             await soltar()
+            yo.suelto.set()
             if estado["desde"]:
                 minutos = max(1, round((time.time() - estado["desde"]) / 60))
                 p.bitacora.apuntar("mando", f"la persona usó el Mac desde la pantalla (~{minutos} min)",
@@ -2416,7 +2748,7 @@ def crear_app(dispositivo: Dispositivo | None = None, hosts: set[str] | None = N
                     continue
                 trama = siguiente.result()
                 if trama is None:
-                    await ws.send_json({"no": suscripcion.motivo or "se acabó el vídeo directo"})
+                    await ws.send_json({"no": sin_direcciones(ws, suscripcion.motivo) or "se acabó el vídeo directo"})
                     break
                 if trama.sps != enviado:
                     await ws.send_json({"codec": trama.codec, "ancho": getattr(aparato, "ancho", 0),
@@ -2508,25 +2840,64 @@ def _escucha(puerto: int):
     return s
 
 
+#: Cada cuánto se vuelve a probar el puerto de fuera si al arrancar estaba ocupado.
+REINTENTAR_S = 15.0
+
+
+class Servidor(uvicorn.Server):
+    """uvicorn, que además abre el puerto de fuera más tarde si no se pudo al
+    arrancar (lo tenía otro programa, o el puente anterior aún sin cerrar). Quien
+    lo usa puede estar lejos: sin esto, no entra hasta que alguien reinicie. Lo que
+    llega por él es de este mismo servidor, así que se para con él."""
+
+    _reintento: asyncio.Task | None = None
+
+    async def startup(self, sockets=None) -> None:
+        await super().startup(sockets)
+        if not movil.escucha:
+            self._reintento = asyncio.create_task(self._abrir_fuera())
+
+    async def shutdown(self, sockets=None) -> None:
+        if self._reintento is not None:
+            self._reintento.cancel()
+        await super().shutdown(sockets)
+
+    async def _abrir_fuera(self) -> None:
+        def protocolo() -> asyncio.Protocol:  # como el de `uvicorn.Server.startup`
+            return self.config.http_protocol_class(config=self.config, server_state=self.server_state,
+                                                   app_state=self.lifespan.state)
+        while not movil.escucha:
+            await asyncio.sleep(REINTENTAR_S)
+            try:
+                enchufe = _escucha(movil.PUERTO)
+            except OSError:
+                continue
+            self.servers.append(await asyncio.get_running_loop().create_server(protocolo, sock=enchufe))
+            movil.escucha = True
+            print(f"puente-kvm: abierto el puerto del teléfono ({movil.PUERTO})", flush=True)
+
+
 def servir() -> None:
-    """El servicio: la web del puente y, en su propio puerto, la del teléfono
-    (`movil.py`, decisión 472 del hub). Un solo servidor, dos sockets, y los
-    dos sólo en 127.0.0.1: el del teléfono lo publica la persona en su red
-    privada (`tailscale serve`); el de la web, nunca.
+    """El servicio: la web del puente y, en su propio puerto, lo que se usa desde
+    fuera (`fuera.py`: `/movil` y, con su interruptor, la web completa). Un solo
+    servidor, dos sockets, y los dos sólo en 127.0.0.1: el de fuera lo publica
+    la persona en su red privada (`tailscale serve`); el de la web, nunca.
 
     Al pararlo, 5 s como mucho esperando a las peticiones abiertas: el directo
     no termina mientras una pestaña lo mira, y el 17-nov un stop tardó 93 s,
     hasta que systemd lo mató. Con el botón «Reiniciar el puente», eso son 93 s
     con la página esperando."""
-    import uvicorn
-
     principal = crear_app()
-    aplicacion = movil.por_puerto(principal, movil.crear_app_movil(principal), movil.PUERTO)
-    servidor = uvicorn.Server(uvicorn.Config(aplicacion, log_level="warning", timeout_graceful_shutdown=5))
+    aplicacion = movil.por_puerto(principal, fuera.crear_app_fuera(principal), movil.PUERTO)
+    servidor = Servidor(uvicorn.Config(aplicacion, log_level="warning", timeout_graceful_shutdown=5))
     sockets = [_escucha(config.PUERTO)]
     try:
         sockets.append(_escucha(movil.PUERTO))
+        movil.escucha = True
     except OSError as e:
-        # Sin el del teléfono, el puente sigue: lo de siempre es lo que no puede faltar.
+        movil.escucha = False
+        # Sin el del teléfono, el puente sigue: lo de siempre es lo que no puede
+        # faltar. El estado lo dice (`movil.escucha`): el registro no lo mira nadie.
+        # Y `Servidor` lo vuelve a intentar.
         print(f"puente-kvm: el puerto del teléfono ({movil.PUERTO}) no se pudo abrir: {e}", flush=True)
     servidor.run(sockets=sockets)

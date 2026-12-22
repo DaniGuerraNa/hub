@@ -353,12 +353,12 @@ def test_dos_peticiones_a_la_vez_dejan_una_decision(casa, monkeypatch):
     assert transcribir.ruta_glosario().read_text().count("+ Grafana") == 1
 
 
-def test_nadie_mas_que_la_pantalla_decide():
-    """Nada se acepta solo (regla 3): ni el secretario, ni un ciclo, ni el MCP."""
+def test_solo_deciden_la_pantalla_y_el_juez():
+    """Nada se acepta por otro camino (regla 3): ni un ciclo, ni el MCP, ni el chat."""
     raiz = Path(vocabulario.__file__).parent
     quien = {str(p.relative_to(raiz)) for p in raiz.rglob("*.py")
              if re.search(r"vocabulario\.decidir\(|anadir_al_glosario\(", p.read_text(encoding="utf-8"))}
-    assert quien == {"web.py", "vocabulario.py", "transcribir.py"}
+    assert quien == {"web.py", "vocabulario.py", "transcribir.py", "secretario/juez_vocabulario.py"}
 
 
 # ── desde el dictado ─────────────────────────────────────────────────────────
@@ -381,9 +381,10 @@ def test_el_dictado_cuenta_lo_que_queda_despues_de_corregir_y_dice_cuanto_tardo(
 
 
 @pytest.mark.parametrize("como", [{"usar_glosario": False}, {"idioma": "en"}])
-def test_la_voz_de_otra_persona_no_se_cuenta(oye, casa, como):
+def test_la_voz_de_otra_persona_no_se_cuenta(oye, casa, monkeypatch, como):
+    monkeypatch.setattr(vocabulario, "apuntar", lambda t: pytest.fail("contó palabras"))
     transcribir.dictado(b"x", "a.webm", **como)
-    assert not (casa / "vocabulario.db").exists()
+    assert not (casa / "vocabulario.clave").exists()
 
 
 def test_una_base_rota_no_rompe_el_dictado_y_se_dice_sin_lo_dictado(oye, casa, capsys):
@@ -402,7 +403,9 @@ def test_una_base_ocupada_no_hace_esperar_al_dictado(oye, casa, capsys):
     t0 = time.perf_counter()
     assert transcribir.dictado(b"x", "a.webm")
     otra.close()
-    assert time.perf_counter() - t0 < 1 and "no se pudo contar" in capsys.readouterr().err
+    dicho = capsys.readouterr().err
+    assert time.perf_counter() - t0 < 1 and "no se pudo contar" in dicho
+    assert "no se pudo registrar" not in dicho   # no se la espera dos veces
 
 
 # ── la web ───────────────────────────────────────────────────────────────────
@@ -478,3 +481,92 @@ def test_una_clave_que_estaba_abierta_a_todos_se_cierra(casa):
     clave.chmod(0o644)
     _dicta("Hoy toca Grafana otra vez", 1)
     assert clave.stat().st_mode & 0o777 == 0o600 and clave.read_bytes() == antes
+
+
+# ── el registro de dictados: sin una palabra de lo dicho (decisión 521) ──────
+
+SECRETO = "La contraseña del Grafana es Zanahoria"
+
+
+def test_cada_dictado_que_sale_bien_deja_una_fila_sin_lo_dicho(oye, casa, monkeypatch):
+    def servidor(ruta, python, idioma, medidas, glosario):
+        medidas.update(modelo="large-v3-turbo", s_audio=3.2)
+        return "Dile a Cloud que abra Grafana."
+    monkeypatch.setattr(transcribir, "_servidor", servidor)
+    transcribir.dictado(b"x", "a.webm", medidas={"origen": "terminal"})
+    monkeypatch.setattr(transcribir, "_servidor", lambda *a: SECRETO)
+    transcribir.dictado(b"x", "a.webm", medidas={"origen": "secretario"})
+    segundo, primero = vocabulario.dictados()
+    assert primero.pop("cuando") and primero == {
+        "origen": "terminal", "s_audio": 3.2, "palabras": 6, "pares": 1, "modelo": "large-v3-turbo"}
+    # Uno que anuncia un secreto cuenta igual: la fila no lleva contenido.
+    assert segundo.pop("cuando") and segundo == {
+        "origen": "secretario", "s_audio": None, "palabras": 6, "pares": 0, "modelo": None}
+    todo = b"".join(p.read_bytes() for p in casa.glob("vocabulario.db*")).lower()
+    for dicho in ("claude", "cloud", "grafana", "contrase", "zanahoria", "dile"):
+        assert dicho.encode() not in todo, dicho
+
+
+def test_el_registro_no_acepta_el_texto():
+    """Sólo recibe números y nombres cerrados: el texto no tiene por dónde entrar."""
+    import inspect
+    assert set(inspect.signature(vocabulario.registrar_dictado).parameters) == {
+        "origen", "palabras", "s_audio", "pares", "modelo"}
+
+
+def test_dictar_en_ingles_se_registra_y_el_audio_de_otra_persona_no(oye):
+    transcribir.dictado(b"x", "a.webm", "en", {"origen": "secretario"})
+    transcribir.dictado(b"x", "a.webm", medidas={"origen": "estudio"}, usar_glosario=False)
+    [uno] = vocabulario.dictados()
+    assert uno["origen"] == "secretario" and uno["pares"] is None, "en inglés no hay correcciones"
+
+
+def test_lo_que_no_se_entendio_no_deja_fila(oye, monkeypatch):
+    monkeypatch.setattr(transcribir, "_servidor", lambda *a: "Gracias por ver el video.")
+    with pytest.raises(transcribir.NoSeEntendio):
+        transcribir.dictado(b"x", "a.webm")
+    assert vocabulario.dictados() == []
+
+
+@pytest.mark.parametrize("fallo", [sqlite3.OperationalError("database is locked"), OSError(28, "sin sitio"),
+                                   ValueError("Grafana"), RuntimeError("Grafana")])
+def test_si_el_registro_falla_el_dictado_sale_igual_y_se_dice_sin_lo_dictado(oye, casa, monkeypatch, capsys, fallo):
+    def rompe(**_):
+        raise fallo
+    monkeypatch.setattr(vocabulario, "registrar_dictado", rompe)
+    assert transcribir.dictado(b"x", "a.webm") == "Dile a Claude que abra Grafana."
+    dicho = capsys.readouterr().err
+    assert "[voz] no se pudo registrar el dictado" in dicho and "Grafana" not in dicho
+    assert not list(casa.glob("*.webm"))
+
+
+def test_una_base_de_antes_del_registro_se_lee_callada_y_gana_su_tabla_sin_perder_nada(casa, capsys):
+    _dicta("Mira Grafana otra vez")
+    assert vocabulario.dictados() == [] and capsys.readouterr().err == ""
+    vocabulario.registrar_dictado(origen="terminal", palabras=4)
+    vocabulario.registrar_dictado(origen="tablero", palabras=5)
+    assert [d["palabras"] for d in vocabulario.dictados()] == [5, 4]
+    assert [d["palabras"] for d in vocabulario.dictados(1)] == [5]
+    assert _propuestas() == [("Grafana", "")]
+    assert stat.S_IMODE(os.stat(casa / "vocabulario.db").st_mode) == 0o600
+
+
+def test_un_origen_que_no_es_de_la_lista_queda_como_desconocido(casa):
+    vocabulario.registrar_dictado(origen="<b>lo que dije</b>", palabras=4)
+    assert vocabulario.dictados()[0]["origen"] == "desconocido"
+
+
+def test_la_orden_dictados_los_ensena(casa, capsys):
+    assert vocabulario.main(["dictados"]) == 0
+    assert "ningún dictado" in capsys.readouterr().out
+    vocabulario.registrar_dictado(origen="terminal", palabras=34, s_audio=12.44, pares=2, modelo="small")
+    vocabulario.main(["dictados"])
+    linea = capsys.readouterr().out
+    assert "terminal" in linea and "34 palabras" in linea and "12.4 s" in linea and "2 corregidas" in linea
+
+
+def test_la_orden_dictados_los_ensena_todos(casa, capsys):
+    for i in range(205):
+        vocabulario.registrar_dictado(origen="terminal", palabras=i)
+    vocabulario.main(["dictados"])
+    assert len(capsys.readouterr().out.splitlines()) == 205

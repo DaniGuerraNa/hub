@@ -45,6 +45,7 @@ from . import admin_pc
 from . import de_proyectos
 from . import delegados
 from . import huecos
+from . import juez_vocabulario
 
 CICLO = 30
 #: Lo que se espera, al parar, a que acabe lo que está a medias (C-0266). Menos
@@ -412,6 +413,9 @@ def una_vuelta(con: sqlite3.Connection, parar: threading.Event | None = None) ->
     paso("fuentes", leer_fuentes)
     paso("triaje", triaje.triar, conversacion._dueno())
     paso("cerrar_hilos", conversacion.cerrar_inactivos)
+    # Las palabras del dictado que esperan, si él encendió al juez (520): como
+    # mucho una llamada al día, y ni una frase suya en ella.
+    paso("vocabulario", juez_vocabulario.revisar)
     # Lo que sólo vive aquí se copia una vez al día, como `hub.db` (regla dura 1).
     # Una vez por racha si falla (C-0417), no en cada vuelta.
     paso("copia", copia_diaria)

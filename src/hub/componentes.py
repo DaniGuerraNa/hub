@@ -342,26 +342,33 @@ ENCARGOS = {
         "--sin-entrar (sin --sin-entrar entraría en el JetKVM y le cerraría su web), y dime que "
         "vuelva a la pantalla Puente KVM del hub, que dice si contesta."
     ),
-    # 🔴 Publicar en la red privada SÓLO el puerto del teléfono del puente (su
-    # `/movil`: la imagen del Mac y nada más, decisión 472), nunca el de su
-    # web, que tiene una terminal y el teclado del Mac. El puerto lo dice el
-    # propio puente (`puente-kvm movil`): el hub no lo escribe aquí. Lo ejecuta
-    # la sesión con la persona delante, como el de Acceso (465): `hub-web`
-    # nunca ejecuta `tailscale serve`.
+    # 🔴 Publicar en la red privada SÓLO el puerto que el puente tiene para
+    # otros aparatos, nunca el de su web en esta PC, que no pregunta por el
+    # aparato. El suyo sí: lleva `/movil` (472) y, sólo si la persona enciende
+    # aparte el interruptor, el puente completo (522). Encenderlos es de ella:
+    # el encargo publica y se para. El puerto lo dice el propio puente
+    # (`puente-kvm movil`): el hub no lo escribe aquí. Lo ejecuta la sesión con
+    # la persona delante, como el de Acceso (465): `hub-web` nunca ejecuta
+    # `tailscale serve`.
     "puente-kvm-movil": (
-        "Prepara esta máquina para ver el Mac del Puente KVM desde el teléfono, por la red privada de "
+        "Prepara esta máquina para usar el Puente KVM desde el teléfono u otro aparato, por la red privada de "
         "Tailscale. Desde WSL, Tailscale es el de Windows (tailscale.exe); si no, tailscale. 1) En esta "
-        "carpeta, uv run --frozen puente-kvm movil dice el puerto del teléfono del puente y la orden "
-        "exacta para publicarlo; publica SÓLO ese puerto, con esa orden (tailscale serve --bg "
-        "--https=<puerto> http://127.0.0.1:<puerto>), y compruébalo con tailscale serve status. Si pide "
+        "carpeta, uv run --frozen puente-kvm movil dice el puerto del puente para otros aparatos, si contesta y la "
+        "orden exacta para publicarlo. Si no contesta con el puente en marcha, mira qué programa lo tiene y dímelo "
+        "antes de cerrar nada; con el puerto libre, reinicia el puente con bash scripts/servicio.sh reiniciar "
+        "--si-libre. Después publica SÓLO ese puerto, con esa orden (tailscale serve --bg "
+        "--https=<puerto> http://127.0.0.1:<puerto>), y compruébalo con tailscale serve status: puede que ya "
+        "estuviera publicado, y entonces pasa al 2. Si pide "
         "activar serve o https en la consola de Tailscale, dame el enlace y espera a que lo haga yo. "
         "2) Comprueba que el hub ya está publicado en la red privada (tailscale serve status lo dice); si "
         "no, dime que antes vaya a la pantalla Acceso del hub y siga «Preparar con Claude» de allí. "
-        "🔴 Nunca publiques el puerto de la web del puente (la que se abre en esta PC; puente-kvm movil también lo dice): tiene "
-        "una terminal con Claude Code y el teclado del Mac. Nunca tailscale funnel, nunca escuchar en "
-        "0.0.0.0, abrir puertos ni tocar el cortafuegos. Al terminar "
-        "dime que en el teléfono abra el hub, pantalla Puente KVM, «Ver el Mac», y lo encienda allí "
-        "(o en Ajustes de la web del puente): se queda encendido aunque el puente se reinicie."
+        "🔴 Nunca publiques el puerto de la web del puente (la que se abre en esta PC; puente-kvm movil también "
+        "lo dice): ésa no pregunta qué aparato entra. Nunca tailscale funnel, nunca escuchar en "
+        "0.0.0.0, abrir puertos ni tocar el cortafuegos. No enciendas nada por mí: ni «Ver el Mac desde el "
+        "teléfono», ni «Usar el puente completo desde fuera», ni la terminal remota del hub; no edites "
+        "movil.json. Al terminar dime que esos dos interruptores están en Ajustes, en la web del puente, que el "
+        "segundo deja manejar el Mac y usar su Claude desde el aparato y viene apagado, y que después en el "
+        "teléfono abra el hub, pantalla Puente KVM."
     ),
 }
 

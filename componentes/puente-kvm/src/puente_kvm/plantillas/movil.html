@@ -8,7 +8,7 @@
 <title>Mac del trabajo · Puente KVM</title>
 <script src="/movil/colores.js?v=1"></script>
 <link rel="stylesheet" href="/movil/colores.css">
-<link rel="stylesheet" href="/movil/app.css?v=19">
+<link rel="stylesheet" href="/movil/app.css?v=21">
 <style>
   /* El teléfono (decisión 472 del hub): sólo mirar. Una columna, la imagen
      del Mac a lo ancho y lo nuevo de Teams debajo. Con los tokens de app.css. */
@@ -18,6 +18,9 @@
   .movil-cabeza h1 { margin: 0; flex: 1 1 auto; }
   .movil-pantalla { background: var(--superficie); border: 1px solid var(--borde); border-radius: var(--r-tarjeta);
                     overflow: auto; line-height: 0; max-height: 72vh; -webkit-overflow-scrolling: touch; }
+  /* El hueco de la imagen, desde el principio: si la página bajara al llegar, un toque en
+     «Usar el puente completo» caería en otro botón (pasó, en «Apagar»). */
+  .movil-pantalla:has(#movil-imagen[hidden]) { aspect-ratio: 16 / 9; }
   .movil-pantalla img { width: 100%; height: auto; display: block; }
   .movil-pantalla.cerca img { width: 220%; max-width: none; }
   .movil-pantalla .sin { line-height: 1.5; padding: 28px 16px; color: var(--texto-3); }
@@ -32,15 +35,33 @@
   .movil-respuestas > li { border-top: 1px solid var(--borde); padding-top: 8px; }
   .movil-respuestas .pregunta { color: var(--texto-3); margin: 0 0 4px; }
   .movil-respuestas .respuesta { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .movil button, .movil .boton, .movil select { min-height: 44px; }
   .movil-colores > label { color: var(--texto-3); margin: 0; }
 </style>
 </head>
+{% macro completo_desde_fuera() %}
+  {# C-0601 del hub: la web entera del puente, por este mismo puerto y con su propio interruptor. #}
+  <section class="tarjeta" aria-labelledby="movil-completo">
+    <h2 id="movil-completo">El puente completo</h2>
+    {% if completo %}
+    <p class="movil-nota">Usar el Mac con el dedo, las lecturas, los cambios y Claude.</p>
+    <div class="fila" style="margin-top:10px"><a class="boton cta" id="movil-abrir-completo" href="/">Abrir el puente completo</a></div>
+    {% else %}
+    <p class="movil-nota">Además de mirar: usar el Mac con el dedo, las lecturas, los cambios y Claude. Está apagado.</p>
+    <div class="fila" style="margin-top:10px"><button type="button" id="movil-completo-encender">Usar el puente completo</button></div>
+    {% endif %}
+    <p class="aviso riesgo" id="movil-completo-motivo" role="status" style="margin:12px 0 0" hidden></p>
+  </section>
+{% endmacro %}
 <body>
 <main class="movil">
 {% if cerrada %}
   <section class="tarjeta movil-cerrada" id="cerrada">
     <h1>Puente KVM</h1>
     <p>{{ cerrada }}</p>
+    {# La web completa apagada (`fuera.py`): `/movil` es otro interruptor y puede
+       estar encendido. `_top`: puede tocarle al marco de la izquierda. #}
+    {% if ir_a_movil %}<p><a class="boton" href="/movil" target="_top">Ir a «Ver el Mac desde el teléfono»</a></p>{% endif %}
   </section>
 {% elif apagado %}
   <section class="tarjeta movil-cerrada" id="apagado">
@@ -52,6 +73,7 @@
     </div>
     {% if aparato %}<p class="movil-nota">{{ aparato }}</p>{% endif %}
   </section>
+  {{ completo_desde_fuera() }}
 {% else %}
   <header class="movil-cabeza">
     <h1>Mac del trabajo</h1>
@@ -65,6 +87,8 @@
     <button type="button" id="movil-cerca">Acercar</button>
     <span class="movil-nota" id="movil-hora"></span>
   </div>
+  {# Antes de lo que cambia de alto (las respuestas, lo nuevo de Teams): no se mueve bajo el dedo. #}
+  {{ completo_desde_fuera() }}
   <section class="tarjeta" aria-labelledby="movil-claude">
     <h2 id="movil-claude">Pedirle a Claude que mire</h2>
     <form id="movil-pedir" class="movil-pedir">
@@ -83,7 +107,7 @@
     <h2 id="movil-teams">Lo nuevo en Teams</h2>
     <ul class="movil-novedades" id="movil-novedades"><li>Nada desde que arrancó el puente.</li></ul>
   </section>
-  <p class="movil-nota">Desde aquí no se toca el Mac: lo mira Claude, sin escribir nada{% if aparato %} · {{ aparato }}{% endif %}.</p>
+  <p class="movil-nota">En esta página no se toca el Mac: lo mira Claude, sin escribir nada{% if aparato %} · {{ aparato }}{% endif %}.</p>
   <div class="fila">
     <button type="button" id="movil-apagar">Apagar «Ver el Mac desde el teléfono»</button>
     <span class="movil-nota" id="movil-interruptor-estado" role="status"></span>
@@ -94,6 +118,6 @@
   </div>
 {% endif %}
 </main>
-{% if not cerrada %}<script src="/movil/movil.js?v=3"></script>{% endif %}
+{% if not cerrada %}<script src="/movil/movil.js?v=4"></script>{% endif %}
 </body>
 </html>

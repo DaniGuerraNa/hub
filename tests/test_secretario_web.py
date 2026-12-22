@@ -1526,6 +1526,61 @@ def test_lo_dictado_al_cuadro_y_enviado_sin_tocar_va_marcado_y_lo_editado_no(tmp
     assert editado["texto"] == "abre lo de Brisa" and "dictado" not in editado
 
 
+@pytest.mark.parametrize("editar, marcado", [
+    ("", True),
+    # Corregirlo a mano no quita que lo dictara.
+    ("nodo('sec-texto').value = 'abre lo de Brisa'; nodo('sec-texto').disparar('input', {});", True),
+    # Vaciar el cuadro y escribir otra cosa, sí.
+    ("nodo('sec-texto').value = ''; nodo('sec-texto').disparar('input', {});"
+     " nodo('sec-texto').value = 'otra cosa'; nodo('sec-texto').disparar('input', {});", False),
+    # Seleccionarlo todo y escribir encima es vaciarlo, sin pasar por el vacío.
+    ("Object.assign(nodo('sec-texto'), {selectionStart: 0, selectionEnd: 'abre lo de prisa'.length});"
+     " nodo('sec-texto').disparar('beforeinput', {}); nodo('sec-texto').value = 'o';"
+     " nodo('sec-texto').disparar('input', {}); nodo('sec-texto').value = 'otra cosa';", False),
+])
+def test_lo_que_lleva_algo_dictado_se_manda_como_por_voz_y_al_vaciar_el_cuadro_no(tmp_path, editar, marcado):
+    """C-0594: por_voz es «lo dictó», también corregido; `dictado`, «sin tocar»."""
+    assert _dictar_al_cuadro(tmp_path, editar).get("por_voz", False) is marcado
+
+
+def test_lo_escrito_despues_de_mandar_algo_dictado_ya_no_va_por_voz(tmp_path):
+    accion = ("nodo('sec-hablar').disparar('click'); setTimeout(() => global.REC.stop(), 2);"
+              "setTimeout(() => nodo('sec-escribir').disparar('submit', {preventDefault(){}}), 8);"
+              "setTimeout(() => { nodo('sec-texto').value = 'esto lo tecleo';"
+              " nodo('sec-escribir').disparar('submit', {preventDefault(){}}); }, 16);")
+    r = ejecutar(GUION, tmp_path, {"POST /api/voz": {"ok": True, "texto": "abre lo de prisa"},
+                                   "POST /api/secretario/mensaje": {"ok": True}},
+                 previo=PREVIO + VOZ_FALSA + _MICRO_CON_AUDIO, accion=accion)
+    assert r["errores"] == []
+    assert [(e["cuerpo"]["texto"], e["cuerpo"].get("por_voz")) for e in r["enviados"]
+            if e["url"] == "/api/secretario/mensaje"] == [("abre lo de prisa", True), ("esto lo tecleo", None)]
+
+
+def test_un_mensaje_por_voz_queda_guardado_y_vuelve_al_recargar(cliente):
+    """C-0594: el icono sale de la base, así que recargar no lo pierde."""
+    ids = [cliente.post("/api/secretario/mensaje", json=j).json()["turno"] for j in (
+        {"texto": "corregido a mano", "por_voz": True}, {"texto": "tal cual", "dictado": True},
+        {"texto": "tecleado", "por_voz": "si"}, {"texto": "tecleado y con lectura", "voz": True})]
+    turnos = {t["id"]: t["por_voz"] for t in cliente.get("/api/secretario/turnos").json()["turnos"]}
+    assert [turnos[i] for i in ids] == [1, 1, 0, 0]
+    globos = re.findall(r'data-turno="(\d+)"[^>]*data-por-voz="(\d?)"', cliente.get("/secretario").text)
+    assert [dict(globos)[str(i)] for i in ids] == ["1", "1", "", ""]
+
+
+def test_el_globo_por_voz_lleva_su_microfono_con_nombre_y_el_tecleado_no(tmp_path):
+    turnos = {"hilo": 1, "turnos": [
+        {"id": 1, "rol": "dueno", "texto": "dictado", "estado": "listo", "tarjetas": [], "por_voz": 1},
+        {"id": 2, "rol": "dueno", "texto": "tecleado", "estado": "listo", "tarjetas": [], "por_voz": 0}]}
+    r = ejecutar(GUION, tmp_path, {"/api/secretario/turnos": turnos, "POST /api/secretario/mensaje": {"ok": True}},
+                 previo=PREVIO, accion=(
+        "nodo('sec-texto').value = 'x'; nodo('sec-escribir').disparar('submit', {preventDefault(){}});"
+        "setTimeout(() => { const c = nodo('sec-chat'); registro.valores.push(['globos',"
+        " c.querySelector('[data-turno=\"1\"]').innerHTML, c.querySelector('[data-turno=\"2\"]').innerHTML]); }, 20);"))
+    assert r["errores"] == []
+    [(_, uno, dos)] = [v for v in r["valores"] if isinstance(v, list) and v[0] == "globos"]
+    assert 'class="por-voz" role="img" aria-label="Dictado" title="Dictado"' in uno and "por-voz" not in dos
+
+
 def test_entrar_al_modo_voz_y_el_microfono_calientan_el_whisper_una_vez_cada_rato(tmp_path):
     """C-0292: al empezar a grabar, no al mandar. Cada escucha del modo voz
     no vuelve a pedirlo: con una vez cada 30 s basta, el servidor dura 15 min."""

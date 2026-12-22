@@ -194,6 +194,9 @@ por aparato; la última medida sale también en la sección «Medir» de la
 pantalla. `--tipos float16,int8_float16` prueba tipos de cálculo y
 `--dispositivo cpu` fuerza la CPU.
 
+En la misma pantalla, **«Últimos dictados»** enseña cuándo dictaste, desde
+dónde y cuánto, sin lo que dijiste (sale en cuanto hay alguno).
+
 Las grabaciones viven en `~/.local/share/hub/voz/banco/`, sólo para tu
 usuario; no caducan ni van en la copia diaria de la base. Nada sale de tu
 máquina.

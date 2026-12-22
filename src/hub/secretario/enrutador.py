@@ -47,10 +47,13 @@ POR_OMISION = {
     # El revisor de lo que corre con administrador (C-0575, 508): sin
     # herramientas, sólo ve la orden. Que la entienda importa más que el coste.
     "riesgo_pc": "sonnet",
+    # Una lista corta de palabras sueltas, como mucho una vez al día (C-0594, 520).
+    "vocabulario": "haiku",
 }
 #: El esfuerzo de pensar: poco para lo mecánico, lo normal para hablar.
 ESFUERZO = {"triaje": "low", "cierre": "low", "conversacion": "medium", "consultas": "medium",
-            "mayor": "high", "investigar": "medium", "investigar_a_fondo": "medium", "riesgo_pc": "medium"}
+            "mayor": "high", "investigar": "medium", "investigar_a_fondo": "medium", "riesgo_pc": "medium",
+            "vocabulario": "low"}
 
 
 def tabla() -> dict[str, str]:

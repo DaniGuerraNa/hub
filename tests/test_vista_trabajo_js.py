@@ -31,6 +31,8 @@ CONTEXTO = {
     # Sin esto el script sale con `ev.code === )` y node no lo parsea: el hueco
     # se ve aquí como error de sintaxis, que es justo para lo que está.
     "cierre_sin_sesion": web.CIERRE_SIN_SESION,
+    "cierre_sin_aparato": web.CIERRE_SIN_APARATO,
+    "cierre_terminal_cerrada": web.CIERRE_TERMINAL_CERRADA,
     "titulo": "back",
 }
 
@@ -673,6 +675,24 @@ def test_una_sesion_que_ya_no_existe_lo_dice_y_no_reintenta(tmp_path):
     assert "reintento" not in texto
 
 
+def test_si_quitan_el_aparato_con_la_terminal_abierta_lo_dice_y_no_reintenta(tmp_path):
+    """C-0602. El hub la corta con su código, y reintentar daría el mismo no."""
+    salida = _al_cerrarse_el_socket({"de_casa": False, "remota_abierta": True}, tmp_path,
+                                    codigo=web.CIERRE_SIN_APARATO)
+    assert "ya no está dado de alta" in _texto_del_estado(salida)
+    assert 1000 not in salida["temporizadores"]
+
+
+def test_si_cierran_la_terminal_remota_con_ella_abierta_lo_dice_y_se_engancha_sola(tmp_path):
+    """C-0602. Lo dice el código, sin preguntar; y al volver a abrirla en
+    Acceso tiene que volver sola, así que sigue reintentando."""
+    salida = _al_cerrarse_el_socket({"de_casa": False, "remota_abierta": True}, tmp_path,
+                                    codigo=web.CIERRE_TERMINAL_CERRADA)
+    texto = _texto_del_estado(salida)
+    assert "cerrada" in texto and "/acceso" in texto
+    assert 1000 in salida["temporizadores"]
+
+
 def test_en_casa_un_corte_sigue_siendo_un_corte(tmp_path):
     """No se puede arreglar la mentira mintiendo al revés."""
     texto = _texto_del_estado(
@@ -1144,31 +1164,82 @@ _RATON = """
 """
 
 
-def test_el_clic_derecho_pega_el_portapapeles_y_no_llega_a_xterm(tmp_path_factory):
-    """🔴 15-dic: con Claude a pantalla completa el clic derecho le llegaba como
-    evento de ratón y pegaba su selección interna, no lo que había copiado en
-    Windows. Ahora pega el portapapeles por `term.paste` y xterm no lo ve.
+def test_el_clic_derecho_no_llega_a_xterm_ni_pega_y_deja_salir_el_menu(tmp_path_factory):
+    """🔴 Con Claude a pantalla completa el clic derecho le llegaba como evento de
+    ratón y pegaba su selección interna; después, el hub pegaba el portapapeles.
+    Quien lo usa quería lo de cualquier página: el menú del navegador (21-dic).
     Orden de Windows: mousedown, mouseup y después contextmenu."""
     r = _con_socket_abierto(tmp_path_factory, _RATON + """
-      globalThis.CLIPBOARD_TEXTO = 'copiado en windows';
       const abajo = ev({ button: 2, buttons: 2 }), mueve = ev({ buttons: 2 }),
             arriba = ev({ button: 2 }), menu = ev({ button: 2 });
       lienzo.disparar('mousedown', abajo);
       lienzo.disparar('mousemove', mueve);
       ventana('mouseup', arriba);
       lienzo.disparar('contextmenu', menu);
-      registro.frenos = [abajo, mueve, arriba, menu].map(e => e.frenado && e.prevenido);
+      registro.frenos = [abajo, mueve, arriba].map(e => e.frenado && e.prevenido);
+      registro.menu = [menu.frenado, menu.prevenido];
+      registro.caja = [TERM.textarea.enfocada > 0, TERM.textarea.elegida > 0];
     """)
     assert r["errores"] == []
-    assert r["pegados"] == ["copiado en windows"]
-    assert r["frenos"] == [True, True, True, True]
-    assert r["avisos"] == []
+    assert r["pegados"] == [] and r["tecleado"] == []
+    assert r["frenos"] == [True, True, True]
+    assert r["menu"] == [False, False]
+    assert r["caja"] == [True, True]      # sin la caja enfocada, el menú no ofrece «Pegar»
+
+
+# Lo que copia Claude Code por dentro llega por OSC 52, en base64.
+_COPIA = "TERM.parser._osc[52]('c;' + Buffer.from('lo que copió Claude').toString('base64'));"
+
+
+@pytest.mark.parametrize("antes, espera", [
+    (_COPIA, "lo que copió Claude"),
+    (_COPIA + "globalThis.SELECCION = 'lo elegido en xterm';", "lo elegido en xterm"),
+    (_COPIA + "lienzo.disparar('mousedown', ev({ button: 0, buttons: 1 }));", ""),
+    (_COPIA + "ventana('blur', {});", ""),
+])
+def test_copiar_del_menu_lleva_lo_ultimo_que_se_eligio_y_nunca_algo_viejo(tmp_path_factory, antes, espera):
+    r = _con_socket_abierto(tmp_path_factory, _RATON + antes + """
+      lienzo.disparar('mousedown', ev({ button: 2, buttons: 2 }));
+      ventana('mouseup', ev({ button: 2 }));
+      lienzo.disparar('contextmenu', ev({ button: 2 }));
+      registro.caja = TERM.textarea.value;
+    """)
+    assert r["errores"] == []
+    assert r["caja"] == espera
+
+
+def test_al_teclear_tras_el_menu_la_caja_ya_esta_vacia(tmp_path_factory):
+    """Una tilde se compone a partir de lo que hay en la caja: con el texto de
+    «Copiar» dentro, xterm la leería mal."""
+    r = _con_socket_abierto(tmp_path_factory, _RATON + _COPIA + """
+      lienzo.disparar('mousedown', ev({ button: 2, buttons: 2 }));
+      lienzo.disparar('keydown', { key: 'Dead' });
+      registro.caja = TERM.textarea.value;
+    """)
+    assert r["errores"] == []
+    assert r["caja"] == ""
+
+
+def test_lo_que_se_escribe_por_composicion_no_se_toca(tmp_path_factory):
+    """🔴 El teclado del teléfono y las tildes compuestas escriben a través de la
+    caja: vaciarla en cada tecla se comía lo tecleado, aunque nadie hubiera usado
+    el clic derecho."""
+    r = _con_socket_abierto(tmp_path_factory, _RATON + """
+      registro.caja = [];
+      const tecla = (o) => { TERM.textarea.value = 'hol'; lienzo.disparar('keydown', { key: 'Unidentified', ...o });
+                             registro.caja.push(TERM.textarea.value); };
+      tecla({ keyCode: 229 });                                   // sin clic derecho antes
+      lienzo.disparar('mousedown', ev({ button: 2, buttons: 2 }));
+      tecla({ keyCode: 229, isComposing: true });                // a mitad de una composición
+      tecla({ key: 'a' }); tecla({ key: 'b' });                  // la primera la vacía; la segunda, no
+    """)
+    assert r["errores"] == []
+    assert r["caja"] == ["hol", "hol", "", "hol"]
 
 
 def test_shift_clic_derecho_no_se_toca(tmp_path_factory):
     """Shift+clic derecho es la selección forzada de xterm y el menú del navegador."""
     r = _con_socket_abierto(tmp_path_factory, _RATON + """
-      globalThis.CLIPBOARD_TEXTO = 'no debe salir';
       const abajo = ev({ button: 2, buttons: 2, shiftKey: true }),
             arriba = ev({ button: 2, shiftKey: true }), menu = ev({ button: 2, shiftKey: true });
       lienzo.disparar('mousedown', abajo);
@@ -1197,37 +1268,16 @@ def test_el_mouseup_del_boton_derecho_se_frena_y_el_del_izquierdo_no(tmp_path_fa
     assert r["frenos"] == [True, False, False]
 
 
-def test_un_contextmenu_sin_clic_derecho_no_pega_y_deja_el_menu_nativo(tmp_path_factory):
-    """Un toque largo o la tecla de menú abren `contextmenu` sin `mousedown`:
-    no es el gesto de pegar, y el menú nativo sigue saliendo (en el teléfono
-    es el único «Pegar»)."""
+def test_un_toque_largo_deja_el_menu_nativo_como_estaba(tmp_path_factory):
+    """En el teléfono `contextmenu` llega sin clic derecho (`button` 0)."""
     r = _con_socket_abierto(tmp_path_factory, _RATON + """
-      globalThis.CLIPBOARD_TEXTO = 'no debe salir';
       const menu = ev({ button: 0 });
       lienzo.disparar('contextmenu', menu);
-      registro.frenos = [menu.prevenido];
+      registro.frenos = [menu.prevenido, TERM.textarea.enfocada];
     """)
     assert r["errores"] == []
     assert r["pegados"] == []
-    assert r["frenos"] == [False]
-
-
-def test_si_el_portapapeles_no_se_deja_leer_avisa_una_vez_y_no_pega(tmp_path_factory):
-    """Permiso denegado: un diálogo la primera vez y el aviso pequeño después."""
-    r = _con_socket_abierto(tmp_path_factory, _RATON + """
-      globalThis.CLIPBOARD_FALLA = true;
-      const clic = () => { lienzo.disparar('mousedown', ev({ button: 2, buttons: 2 }));
-                           lienzo.disparar('contextmenu', ev({ button: 2 }));
-                           ventana('mouseup', ev({ button: 2 })); };
-      clic();
-      setTimeout(clic, 1);
-      setTimeout(() => { registro.pequeno = nodo('copiado').textContent; }, 20);
-    """)
-    assert r["errores"] == []
-    assert r["pegados"] == []
-    assert len(r["avisos"]) == 1
-    assert "portapapeles" in r["avisos"][0]["titulo"]
-    assert r["pequeno"] == "no se pudo pegar"
+    assert r["frenos"] == [False, 0]
 
 
 def test_una_captura_que_llega_como_mapa_de_bits_tambien_se_adjunta(tmp_path_factory):

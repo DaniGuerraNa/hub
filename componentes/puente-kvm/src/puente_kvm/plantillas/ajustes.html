@@ -7,13 +7,16 @@
 <form id="ajustes" class="rejilla-2" autocomplete="off">
   <section class="tarjeta">
     <h2>Aparato</h2>
+    {% if fuera %}<p class="aviso" data-sin-terminal style="margin:0 0 10px" {{ 'hidden' if fuera.terminal }}>Esto sólo se cambia
+      con la <b>terminal remota</b> abierta: es como tener una terminal en tu PC. Lo demás de Ajustes sí se guarda.
+      <a href="{{ fuera.hub }}/puente" target="_blank" rel="noopener">Abrirla en el hub</a></p>{% endif %}
     <label for="tipo">Tipo</label>
     <select id="tipo" name="dispositivo.tipo">
       <option value="simulador" {{ 'selected' if ajustes.dispositivo.tipo == 'simulador' }}>Simulador (Mac de prueba, sin aparato)</option>
       <option value="jetkvm" {{ 'selected' if ajustes.dispositivo.tipo == 'jetkvm' }}>JetKVM</option>
     </select>
     <label for="url">Dirección del JetKVM</label>
-    <input id="url" name="dispositivo.url" value="{{ ajustes.dispositivo.url }}" placeholder="http://192.168.1.50">
+    <input id="url" name="dispositivo.url" value="{{ ajustes.dispositivo.url }}" {% if fuera and not fuera.terminal %}data-oculta placeholder="Oculta desde fuera"{% else %}placeholder="http://192.168.1.50"{% endif %}>
     <label for="clave_env">Variable de entorno con la contraseña</label>
     <input id="clave_env" name="dispositivo.clave_env" class="mono" value="{{ ajustes.dispositivo.clave_env }}">
     <p class="sub" style="margin:6px 0 0">La contraseña no se guarda aquí; el servicio la lee de esa variable.
@@ -53,6 +56,9 @@
     <p class="sub" style="margin:6px 0 0">Márcala si en el Mac la rueda va al revés (pasa con el «desplazamiento natural» de macOS). Vale para Claude y para cuando usas el Mac desde aquí.</p>
 
     <h2 style="margin-top:20px">Claude Code</h2>
+    {% if fuera %}<p class="aviso" data-sin-terminal style="margin:0 0 10px" {{ 'hidden' if fuera.terminal }}>Esto sólo se cambia
+      con la <b>terminal remota</b> abierta: es como tener una terminal en tu PC. Lo demás de Ajustes sí se guarda.
+      <a href="{{ fuera.hub }}/puente" target="_blank" rel="noopener">Abrirla en el hub</a></p>{% endif %}
     <label for="modelo">Modelo de Claude</label>
     <select id="modelo" name="claude.modelo">
       {% for id, texto in modelos %}<option value="{{ id }}" {{ 'selected' if ajustes.claude.modelo == id }}>{{ texto }}{{ ' (' ~ id ~ ')' if id }}</option>{% endfor %}
@@ -67,6 +73,9 @@
     <p class="sub" style="margin:6px 0 0">Con esta casilla marcada, el diálogo «Dar el control» sale con las correcciones pequeñas ya marcadas; la ves y la puedes desmarcar antes de aceptar, y «Trabajo delicado» las quita todas.
       Mientras tenga el control, Claude escribe sin tu clic un cambio que corrige lo que hay, hasta <b>{{ tope_lineas }} líneas y {{ '{:,}'.format(tope_caracteres).replace(',', ' ') }} caracteres en total</b> en ese encargo, sólo en la región del editor marcada abajo. Lo demás espera tu aprobación, como siempre.
       «Leer» y «Escribir» dan el control sin este permiso.</p>
+    {% if fuera %}<p class="aviso" data-sin-terminal style="margin:12px 0 0" {{ 'hidden' if fuera.terminal }}>Esto sólo se cambia
+      con la <b>terminal remota</b> abierta: es como tener una terminal en tu PC. Lo demás de Ajustes sí se guarda.
+      <a href="{{ fuera.hub }}/puente" target="_blank" rel="noopener">Abrirla en el hub</a></p>{% endif %}
     <label class="casilla" style="margin-top:12px"><input type="checkbox" id="saltar_permisos" name="claude.saltar_permisos" {{ 'checked' if ajustes.claude.saltar_permisos }}> Sin pedir permisos (Claude Code)</label>
     <p class="sub" style="margin:6px 0 0">Claude Code usa sus herramientas en este equipo (leer y escribir archivos, órdenes de terminal) sin preguntarte cada vez: <code>--dangerously-skip-permissions</code>.
       Tampoco te pregunta antes de cada clic o tecla en el Mac: lo que lo frena es el control, que sólo tiene cuando se lo das aquí. Se aplica a la siguiente conversación nueva o retomada; la primera vez Claude Code te pide confirmarlo.</p>
@@ -91,7 +100,7 @@
     </div>
     <p class="sub" style="margin:6px 0 10px">Arrastra sobre la captura para rodear el editor <b>con su columna de números</b> y sin la barra de estado.</p>
     <div class="pantalla" id="pantalla-ajustes" data-ancho="{{ estado.dispositivo.ancho or 1920 }}" data-alto="{{ estado.dispositivo.alto or 1080 }}" style="cursor:crosshair">
-      <img id="captura-ajustes" src="/api/pantalla.jpg?ancho=1600" alt="Captura de la pantalla del Mac" draggable="false">
+      <img id="captura-ajustes" class="superficie" src="/api/pantalla.jpg?ancho=1600" alt="Captura de la pantalla del Mac" draggable="false">
       <div class="region" id="region"></div>
       <div class="seleccion" id="seleccion" hidden></div>
     </div>
@@ -160,7 +169,7 @@
 <section class="tarjeta" style="margin-top:16px" id="movil" aria-labelledby="ajustes-movil">
   <h2 id="ajustes-movil">Ver el Mac desde el teléfono</h2>
   <p class="sub" style="margin:0">Desde tu teléfono, en el hub → <b>Puente KVM</b> → «Ver el Mac»: la pantalla del Mac
-    y lo nuevo de Teams, <b>sólo para mirar</b> (desde allí no se toca el Mac, ni esta web, ni la terminal de Claude).
+    y lo nuevo de Teams, <b>sólo para mirar</b> (con esto no se toca el Mac, ni esta web, ni la terminal de Claude).
     Entra sólo un teléfono dado de alta en el Acceso del hub, por tu red privada. Se queda como lo dejes, también
     si el puente se reinicia, y desde ese teléfono también se enciende y se apaga.</p>
   <div class="fila" style="margin-top:12px">
@@ -170,6 +179,20 @@
   <p class="sub" id="movil-vistos" style="margin:8px 0 0">{% for v in estado.movil.vistos %}{% if loop.first %}Lo han mirado: {% endif %}{{ v.nombre }}{{ ', ' if not loop.last }}{% endfor %}</p>
   <p class="sub" style="margin:8px 0 0">La primera vez hay que publicar su puerto ({{ estado.movil.puerto }}) en la red privada:
     en el hub, pantalla Puente KVM, «Preparar con Claude» en «Ver el Mac desde el teléfono».</p>
+  {# C-0601 del hub: esta web entera, por el mismo puerto y con su propio interruptor. #}
+  <h3 style="margin:18px 0 6px">Usar el puente completo desde fuera</h3>
+  <p class="sub" style="margin:0">Todo lo de esta web desde tu teléfono, una tablet u otra PC: <b>usar el Mac</b> con el dedo o con
+    teclado y ratón, las lecturas, los cambios y <b>hablar con Claude</b>. Entran los mismos aparatos: los dados de alta en el
+    Acceso del hub, por tu red privada. La terminal de Claude pide además que abras la <b>terminal remota</b> en el hub,
+    pantalla Puente KVM: se cierra sola cada vez que el hub se reinicia.</p>
+  <div class="fila" style="margin-top:12px">
+    <span class="placa" id="completo-placa">{{ 'encendido' if estado.movil.completo else 'apagado' }}</span>
+    <button type="button" id="completo-boton" data-encendido="{{ 'si' if estado.movil.completo else 'no' }}">{{ 'Apagar' if estado.movil.completo else 'Encender' }}</button>
+  </div>
+  <p class="aviso riesgo" id="completo-motivo" role="status" style="margin:12px 0 0" hidden></p>
+  <p class="aviso riesgo" id="movil-sin-puerto" style="margin:12px 0 0" {{ '' if estado.movil.escucha is defined and estado.movil.escucha is false else 'hidden' }}>
+    <b>Ahora mismo no se puede entrar desde fuera:</b> el puente no pudo abrir su puerto ({{ estado.movil.puerto }}), seguramente
+    porque lo tiene otro programa. Reinicia esta PC; si sigue saliendo, cuéntalo en el hub, en «Avisar de un fallo del puente».</p>
 </section>
 <section class="tarjeta" style="margin-top:16px" aria-labelledby="ajustes-colores">
   <h2 id="ajustes-colores">Colores</h2>
@@ -201,4 +224,4 @@
 </section>
 <script>window.PERFIL = {{ estado.perfil | tojson }};</script>
 {% endblock %}
-{% block guiones %}<script src="/static/vigilancia.js?v=3"></script>{% endblock %}
+{% block guiones %}<script src="/static/vigilancia.js?v=4"></script>{% endblock %}

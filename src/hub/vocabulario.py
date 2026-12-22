@@ -4,15 +4,21 @@ Whisper falla sobre todo en nombres propios y términos técnicos, y cuáles son
 los suyos sólo se ve en lo que dicta. Aquí se cuentan, y lo que se repite se le
 propone junto al micrófono: un término que enseñarle al dictado, o una
 corrección («Cloude» → «Claude»). **Nada entra en el glosario sin su
-«Aceptar»**, no se avisa a nadie y no hay cifras fuera del menú (regla 3).
+«Aceptar»**, salvo que encienda al juez (abajo); no se avisa a nadie y no hay
+cifras fuera del menú (regla 3).
 
 - **Contar** (`apuntar`): lo llama `transcribir.dictado` al acabar bien, con el
   texto ya corregido: lo que los pares arreglan no hace falta proponerlo, y lo
   que queda es justo lo que falta por arreglar.
 - **Proponer** (`candidatos`): lo que sale en tres dictados distintos, con el
   término conocido al que suena, si lo hay.
-- **Decidir** (`decidir`): sólo desde su menú. Aceptar escribe una línea en
+- **Decidir** (`decidir`): desde su menú, o el juez. Aceptar escribe una línea en
   `voz/glosario.txt` por `transcribir.anadir_al_glosario`.
+- **Aprender de lo escrito** (`aprender_de_conversaciones`): la primera cuenta no
+  empieza de cero, sale de sus mensajes en las conversaciones de Claude Code.
+- **El juez** (decisión 520, apagado de fábrica): un modelo pequeño de la nube revisa
+  la lista y decide (`secretario.juez_vocabulario`). Recibe sólo lo que devuelve
+  `para_el_juez`, y lo que hizo se deshace con un botón (`deshacer`).
 
 🔴 **Lo dictado no se guarda**, ni la frase, ni el orden, ni la hora. Y una
 palabra **no se escribe legible hasta que sale en tres dictados distintos**: antes
@@ -28,12 +34,11 @@ en tres dictados y no parezca una llave.
 reinicia los recuentos y vuelve a proponer lo descartado; perder la base, además,
 el registro. Lo aceptado vive en el glosario.
 
-La puerta del juez que falta (entrega 4 de C-0594): lo único que podrá salir de
-la máquina es lo que devuelve `candidatos`, y decidirá por `decidir` con su
-`quien`. Antes hay que resolver que ahí también salen nombres de personas.
-
     uv run python -m hub.vocabulario candidatos
+    uv run python -m hub.vocabulario para-el-juez      # lo único que saldría de la máquina
     uv run python -m hub.vocabulario decisiones
+    uv run python -m hub.vocabulario aprender
+    uv run python -m hub.vocabulario dictados
 """
 
 from __future__ import annotations
@@ -92,9 +97,31 @@ CREATE TABLE IF NOT EXISTS vocabulario_decision (
     que       TEXT NOT NULL,
     quien     TEXT NOT NULL
 );
+-- Lo que el juez miró y dejó para el dueño: no se le vuelve a mandar. Se borra al decidirla.
+CREATE TABLE IF NOT EXISTS vocabulario_juzgada (
+    palabra TEXT PRIMARY KEY
+) WITHOUT ROWID;
+-- `juez` («si» si lo encendió), `intentado` y `juzgado` (el día en que se le preguntó
+-- y el día en que contestó) y `aprendido` (el día en que se contó lo escrito). Perderlo apaga al juez, como viene.
+CREATE TABLE IF NOT EXISTS vocabulario_ajuste (
+    clave TEXT PRIMARY KEY,
+    valor TEXT NOT NULL
+) WITHOUT ROWID;
 """
 
 DECISIONES = ("aceptada", "descartada")
+JUEZ = "juez"
+#: Cuántas cosas suyas puede haber a la vez en el glosario antes de que deje de añadir
+#: términos: la lista de Whisper va llena, y cada uno deja fuera nombres de proyectos.
+#: Las correcciones no son suyas: se las deja al dueño (`secretario.juez_vocabulario`).
+TERMINOS_DEL_JUEZ = 5
+#: Cada cuánto se le pregunta, y cuántas nuevas adelantan la vez.
+JUZGAR_CADA_DIAS = 7
+JUZGAR_CON = 20
+#: Lo más que se le manda de una vez.
+AL_JUEZ = 80
+#: Hasta cuándo se mira hacia atrás en lo escrito.
+APRENDER_DIAS = 60
 
 
 def ruta() -> Path:
@@ -163,6 +190,8 @@ def _leer(leer) -> list:
         con.row_factory = sqlite3.Row
         return leer(con)
     except sqlite3.DatabaseError as exc:
+        if "no such table" in str(exc):
+            return []   # de una versión anterior: la tabla nace al escribir
         print(f"[voz] no se pudo leer {r.name}: {exc}", file=sys.stderr, flush=True)
         return []
     finally:
@@ -394,18 +423,22 @@ def _por_revisar(con: sqlite3.Connection) -> list[dict]:
     return salida
 
 
-def decidir(palabra: str, propuesta: str, que: str, quien: str = "dueno") -> list[str]:
+def decidir(palabra: str, propuesta: str, que: str, quien: str = "dueno", como_termino: bool = False) -> list[str]:
     """Acepta o descarta UNA de `candidatos`, tal como se enseñaba, y lo apunta.
 
     Aceptar la escribe en el glosario; devuelve los términos que por eso dejan
-    de caber en lo que se le da a Whisper. De lo descartado no queda la palabra,
-    sólo su huella. `ValueError` si ya no estaba por revisar, si la base está
+    de caber en lo que se le da a Whisper. De lo que descarta el dueño no queda la
+    palabra, sólo su huella; de lo que descarta el juez sí, para poder deshacerlo.
+    `como_termino`: no era un error de oído sino una palabra suya («WSL», que suena a
+    «WAL»), y se añade tal cual en vez de corregirla. Nunca si suena a algo que ya
+    hubo que corregir: enseñarle «cloud» a Whisper estropea «Claude». `ValueError` si ya no estaba por revisar, si la base está
     ocupada o si no se pudo escribir el glosario: entonces no cambió nada."""
     from . import reloj, transcribir
 
     if que not in DECISIONES:
         raise ValueError(f"no sé qué es «{que}»: {' o '.join(DECISIONES)}")
     aceptada = que == "aceptada"
+    legible = aceptada or quien == JUEZ
     fuera: list[str] = []
     try:
         with _abrir(ESPERA_DECIDIR_S) as con:
@@ -414,13 +447,18 @@ def decidir(palabra: str, propuesta: str, que: str, quien: str = "dueno") -> lis
             con.execute("BEGIN EXCLUSIVE")
             if not any((c["palabra"], c["propuesta"]) == (palabra, propuesta) for c in _por_revisar(con)):
                 raise ValueError("esa palabra ya no está por revisar")
+            if como_termino:
+                if propuesta in {p.bien for p in transcribir.glosario()["pares"]}:
+                    raise ValueError(f"«{palabra}» se confunde con «{propuesta}»: no se le enseña al dictado")
+                propuesta = ""
             con.execute("INSERT INTO vocabulario_decision (cuando, huella, palabra, propuesta, que, quien)"
                         " VALUES (?, ?, ?, ?, ?, ?)",
-                        (reloj.ahora(), _huella(_clave(), palabra), palabra if aceptada else "",
-                         propuesta if aceptada else "", que, quien))
+                        (reloj.ahora(), _huella(_clave(), palabra), palabra if legible else "",
+                         propuesta if legible else "", que, quien))
             con.execute("DELETE FROM palabra WHERE palabra = ?", (palabra,))
+            con.execute("DELETE FROM vocabulario_juzgada WHERE palabra = ?", (palabra,))
             if aceptada:   # lo último: si falla, cerrar la conexión deshace lo de arriba
-                fuera = transcribir.anadir_al_glosario(f"{palabra} → {propuesta}" if propuesta else f"+ {palabra}")
+                fuera = transcribir.anadir_al_glosario(_linea(palabra, propuesta))
             try:
                 con.execute("COMMIT")
             except sqlite3.Error as exc:
@@ -436,19 +474,324 @@ def decidir(palabra: str, propuesta: str, que: str, quien: str = "dueno") -> lis
     return fuera
 
 
+def _linea(palabra: str, propuesta: str) -> str:
+    return f"{palabra} → {propuesta}" if propuesta else f"+ {palabra}"
+
+
 def decisiones(n: int = 200) -> list[dict]:
-    """El registro de lo decidido, lo último primero. Lo descartado, sin la palabra."""
+    """El registro de lo decidido, lo último primero. Lo que descartó el dueño, sin la palabra."""
     return _leer(lambda con: [dict(f) for f in con.execute(
-        "SELECT cuando, palabra, propuesta, que, quien FROM vocabulario_decision ORDER BY id DESC LIMIT ?", (n,))])
+        "SELECT id, cuando, palabra, propuesta, que, quien FROM vocabulario_decision ORDER BY id DESC LIMIT ?", (n,))])
+
+
+# ───────────────────────────── aprender de lo escrito ─────────────────────────────
+
+#: Un pegado (código, un registro, una tabla) no es algo que dijera, y llenaría la
+#: cuenta de nombres de variables.
+_PEGADO = re.compile(r"[{}`|$=<>\\]|https?:|(?<!\w)[~.]?/\w|\w\(\)|\w_\w")
+#: Lo que escribió otra persona y el hub pegó con su marco (`entrega.marcar`).
+_DE_OTRO = re.compile(r"^(?:Respuestas? de «|\[)")
+_ADJUNTO = re.compile(r"\[[^\]]*#\d+[^\]]*\]")
+
+
+def _es_prosa(texto: str) -> bool:
+    return (6 <= len(texto.split()) and len(texto) <= 2500 and texto.count("\n") <= 6
+            and not _PEGADO.search(texto) and not _DE_OTRO.match(texto))
+
+
+def _solo_inicial(p: str) -> bool:
+    return len(p) > 1 and p[0].isupper() and p[1:].islower()
+
+
+def _contar_escrito(textos) -> dict[str, tuple[int, int]]:
+    """`{palabra: (mensajes, veces)}` de unos mensajes, cada palabra de una sola forma. Pura.
+
+    A mano se escribe «aws» y «AWS»: gana la que lleva más mayúsculas de las que se
+    repiten. 🔴 Salvo que salga alguna vez con sólo la inicial: puede ser un nombre
+    de persona, y así es como no sale de la máquina (`puede_salir`)."""
+    from . import transcribir
+
+    pares = transcribir.glosario()["pares"]
+    mensajes: Counter = Counter()
+    veces: Counter = Counter()
+    formas: dict[str, Counter] = {}
+    corrientes: Counter = Counter()
+    for texto in textos:
+        texto = _ADJUNTO.sub(" ", texto)
+        if not _es_prosa(texto):
+            continue
+        texto = transcribir.aplicar_pares(texto, pares)[0]
+        corrientes.update({p for p in re.findall(r"[^\W\d_]+", texto) if p.islower()})
+        contadas = palabras(texto)
+        for p, n in contadas.items():
+            veces[p.lower()] += n
+            formas.setdefault(p.lower(), Counter())[p] += 1
+        mensajes.update({p.lower() for p in contadas})
+    salida = {}
+    for baja, cuantos in mensajes.items():
+        f = formas[baja]
+        iniciales = sum(n for p, n in f.items() if _solo_inicial(p))
+        if corrientes[baja] and iniciales == sum(f.values()):
+            continue   # «Ya», «Esto»: español corriente con una mayúscula de más
+        siglas = f[baja.upper()] >= MIN_DICTADOS and len(baja) <= 5   # «QA», aunque una vez pusiera «Qa»
+        if iniciales and not siglas:
+            forma = baja.capitalize()
+        else:
+            repetidas = [p for p, n in f.items() if n >= 2] or list(f)
+            forma = baja.upper() if siglas else max(repetidas, key=lambda p: (sum(c.isupper() for c in p), f[p]))
+        salida[forma] = (cuantos, veces[baja])
+    return salida
+
+
+def aprender_de_conversaciones(dias: int = APRENDER_DIAS) -> dict:
+    """Cuenta lo que el dueño escribió en sus conversaciones de Claude Code, como si
+    lo hubiera dictado: `{mensajes, nuevas}`. Todo en esta máquina.
+
+    Sólo se guarda lo que sale en `MIN_DICTADOS` mensajes distintos; del resto, ni la
+    huella. Repetirlo no suma dos veces: lo que ya está o ya se decidió no se toca."""
+    from . import transcripts
+
+    n = 0
+
+    def textos():
+        nonlocal n
+        for t in transcripts.escrito_a_mano(time.time() - dias * 86400):
+            n += 1
+            yield t
+
+    contadas = {p: c for p, c in _contar_escrito(textos()).items() if c[0] >= MIN_DICTADOS}
+    hoy, nuevas = _hoy(), 0
+    with _abrir(ESPERA_DECIDIR_S) as con:
+        clave = _clave()
+        con.execute("BEGIN IMMEDIATE")
+        for p, (mensajes, veces) in contadas.items():
+            h = _huella(clave, p)
+            if con.execute("SELECT 1 FROM vocabulario_decision WHERE huella = ?", (h,)).fetchone():
+                continue
+            nuevas += con.execute("INSERT OR IGNORE INTO palabra (palabra, veces, dictados, primera, ultima)"
+                                  " VALUES (?, ?, ?, ?, ?)", (p, veces, mensajes, hoy, hoy)).rowcount
+            con.execute("DELETE FROM recuento WHERE huella = ?", (h,))
+        _poner(con, "aprendido", hoy)
+        con.execute("COMMIT")
+    return {"mensajes": n, "nuevas": nuevas}
+
+
+# ───────────────────────────── el juez ─────────────────────────────
+
+
+def _poner(con: sqlite3.Connection, clave: str, valor: str) -> None:
+    con.execute("INSERT INTO vocabulario_ajuste (clave, valor) VALUES (?, ?)"
+                " ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor", (clave, valor))
+
+
+def ajustes() -> dict[str, str]:
+    """`juez`, `juzgado` y `aprendido`, los que haya."""
+    return {f["clave"]: f["valor"] for f in _leer(
+        lambda con: con.execute("SELECT clave, valor FROM vocabulario_ajuste").fetchall())}
+
+
+def encender_juez(si: bool) -> None:
+    """Que el juez revise la lista, o que deje de hacerlo. Lo que ya decidió se queda."""
+    with _abrir(ESPERA_DECIDIR_S) as con:
+        _poner(con, "juez", "si" if si else "no")
+
+
+def _de_proyectos() -> frozenset[str]:
+    """Las palabras de los nombres e ids de TODOS los proyectos, también los que ya no
+    están activos: un nombre de cliente no sale (regla 22). Lanza si no se puede leer."""
+    from . import nombres_persona, registry
+
+    return frozenset(nombres_persona.llana(p) for x in registry.cargar(estricto=True) for t in (x.id, x.nombre)
+                     for p in re.findall(r"[^\W\d_]+", t or ""))
+
+
+def puede_salir(palabra: str, propuesta: str, reservadas: frozenset[str]) -> bool:
+    """Si esa fila puede ir a un modelo de la nube. `reservadas`, en minúscula y sin
+    tildes: las personas que el hub conoce y los nombres de los proyectos. Pura.
+
+    🔴 Una palabra con sólo la inicial en mayúscula no sale nunca: así escribe
+    Whisper el nombre de una persona, y no hay forma de saber si «Aurora» es
+    alguien o una base de datos. Salen las siglas, lo que lleva mayúsculas dentro y
+    lo que va en minúscula, salvo que sea el nombre de alguien (`nombres_persona`) o de
+    un proyecto. El término al que suena cumple lo mismo o es de la lista genérica: si
+    no, la fila entera se queda, porque «zorwex» ya dice «zorvex»."""
+    from . import nombres_persona, transcribir
+
+    def libre(p: str) -> bool:
+        # «DaniG»: también cada trozo de una palabra con mayúsculas dentro.
+        trozos = {nombres_persona.llana(x) for x in (p, *re.findall(r"[^\W\d_][a-záéíóúüñ]+", p))}
+        return (p.isalpha() and not _solo_inicial(p) and not _parece_llave(p)
+                and not trozos & (reservadas | nombres_persona.COMUNES))
+
+    genericos = {p.casefold() for t in transcribir.GLOSARIO_BASE for p in t.split()}
+    return libre(palabra) and (not propuesta or propuesta.casefold() in genericos or libre(propuesta))
+
+
+def para_el_juez() -> list[dict]:
+    """Lo único que puede salir de la máquina: `{palabra, propuesta, veces, dictados}`
+    de lo que está por revisar, no ha visto ya el juez y `puede_salir`. Lanza si
+    no se puede saber a quién conoce el hub o qué proyectos hay: entonces no se manda
+    nada."""
+    from . import nombres_persona
+
+    vistas = {f["palabra"] for f in _leer(
+        lambda con: con.execute("SELECT palabra FROM vocabulario_juzgada").fetchall())}
+    quedan = [c for c in candidatos() if c["palabra"] not in vistas]
+    if not quedan:
+        return []
+    reservadas = nombres_persona.conocidas() | _de_proyectos()
+    return [c for c in quedan if puede_salir(c["palabra"], c["propuesta"], reservadas)][:AL_JUEZ]
+
+
+def toca_juzgar() -> list[dict]:
+    """La lista para el juez si está encendido y le toca, o nada. Barato si no."""
+    a = ajustes()
+    if a.get("juez") != "si" or a.get("intentado") == _hoy():
+        return []
+    dias = (date.fromisoformat(_hoy()) - date.fromisoformat(a["juzgado"])).days if a.get("juzgado") else None
+    if dias is not None and dias < 1:
+        return []
+    lista = para_el_juez()
+    return lista if dias is None or dias >= JUZGAR_CADA_DIAS or len(lista) >= JUZGAR_CON else []
+
+
+def huecos_del_juez() -> int:
+    """Cuántos términos más puede añadir."""
+    return max(0, TERMINOS_DEL_JUEZ - sum(d["que"] == "aceptada" for d in del_juez()))
+
+
+def intento_de_juicio() -> None:
+    """Hoy ya se le preguntó, conteste o no. Se apunta ANTES de llamar: si después algo
+    falla, no se repite una llamada que cuesta en cada vuelta del servicio."""
+    with _abrir(ESPERA_DECIDIR_S) as con:
+        _poner(con, "intentado", _hoy())
+
+
+def juzgado(dejadas: list[str]) -> None:
+    """El juez ya miró hoy, y ésas las deja para el dueño."""
+    with _abrir(ESPERA_DECIDIR_S) as con:
+        con.execute("BEGIN IMMEDIATE")
+        _poner(con, "juzgado", _hoy())
+        con.executemany("INSERT OR IGNORE INTO vocabulario_juzgada (palabra)"
+                        " SELECT palabra FROM palabra WHERE palabra = ?", [(p,) for p in dejadas])
+        con.execute("COMMIT")
+
+
+def del_juez() -> list[dict]:
+    """Lo que decidió el juez y el dueño no ha cambiado, lo último primero."""
+    return _leer(lambda con: [dict(f) for f in con.execute(
+        "SELECT id, cuando, palabra, propuesta, que, quien FROM vocabulario_decision WHERE quien = ?"
+        " ORDER BY id DESC", (JUEZ,))])
+
+
+def deshacer(id_: int) -> dict:
+    """Deshace lo que decidió el juez en esa fila, y devuelve cómo estaba.
+
+    Lo que añadió se quita del glosario y queda descartado por el dueño. Lo que
+    descartó vuelve a la lista, para que decida él: añadirlo sin más escribiría la
+    corrección a la que sonaba, que quizá es justo lo que estaba mal. `ValueError`
+    si no es suya o si el glosario no se deja escribir."""
+    from . import reloj, transcribir
+
+    with _abrir(ESPERA_DECIDIR_S) as con:
+        con.execute("BEGIN EXCLUSIVE")
+        f = con.execute("SELECT id, palabra, propuesta, que FROM vocabulario_decision WHERE id = ? AND quien = ?",
+                        (id_, JUEZ)).fetchone()
+        if f is None:
+            raise ValueError("eso ya no está por deshacer")
+        d = dict(f)
+        if d["que"] == "aceptada":
+            con.execute("UPDATE vocabulario_decision SET cuando = ?, que = 'descartada', quien = 'dueno',"
+                        " palabra = '', propuesta = '' WHERE id = ?", (reloj.ahora(), id_))
+            # Lo último, como en `decidir`: si falla, cerrar la conexión deshace lo de arriba.
+            transcribir.quitar_del_glosario(_linea(d["palabra"], d["propuesta"]))
+        else:
+            con.execute("DELETE FROM vocabulario_decision WHERE id = ?", (id_,))
+            # Sus cuentas se fueron al descartarla: vuelve con lo mínimo para salir.
+            con.execute("INSERT OR IGNORE INTO palabra (palabra, veces, dictados, primera, ultima)"
+                        " VALUES (?, ?, ?, ?, ?)", (d["palabra"], MIN_DICTADOS, MIN_DICTADOS, _hoy(), _hoy()))
+            con.execute("INSERT OR IGNORE INTO vocabulario_juzgada (palabra) VALUES (?)", (d["palabra"],))
+        con.execute("COMMIT")
+    return d
+
+
+# ───────────────────────────── el registro de dictados ─────────────────────────────
+#
+# Qué se dictó y cuándo, para revisarlo después (decisión 521). Va aparte de los
+# recuentos: aquí hay hora y ninguna palabra; allí, palabras y ninguna hora.
+
+#: Aparte de `ESQUEMA`: la crea el primer dictado que se registra.
+ESQUEMA_DICTADOS = """
+-- Fuente: no se rehace y la copia diaria no la lleva. Una fila por dictado que salió
+-- bien. Nunca el texto ni una palabra suelta: sólo cuántas y cuántas corrigió un par
+-- (NULL, en inglés no se corrige). `s_audio` y `modelo`, NULL si no se saben.
+CREATE TABLE IF NOT EXISTS dictado (
+    id       INTEGER PRIMARY KEY,
+    cuando   TEXT NOT NULL,
+    origen   TEXT NOT NULL,
+    s_audio  REAL,
+    palabras INTEGER NOT NULL,
+    pares    INTEGER,
+    modelo   TEXT
+);
+"""
+
+
+def registrar_dictado(*, origen: str | None, palabras: int, s_audio: float | None = None,
+                      pares: int | None = None, modelo: str | None = None) -> None:
+    """Apunta UN dictado. 🔴 No recibe el texto, para que no pueda guardarlo.
+
+    Lanza si no puede: quien dicta lo atrapa y lo dice (`transcribir`)."""
+    from . import reloj, transcribir
+
+    with _abrir(ESPERA_S) as con:
+        con.executescript(ESQUEMA_DICTADOS)
+        con.execute("INSERT INTO dictado (cuando, origen, s_audio, palabras, pares, modelo) VALUES (?, ?, ?, ?, ?, ?)",
+                    (reloj.ahora(), transcribir.origen_valido(origen), s_audio, palabras, pares, modelo))
+
+
+def dictados(n: int = 200) -> list[dict]:
+    """Los `n` últimos dictados, el último primero. Sin tabla aún, ninguno."""
+    def leer(con: sqlite3.Connection) -> list[dict]:
+        if not con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'dictado'").fetchone():
+            return []
+        return [dict(f) for f in con.execute(
+            "SELECT cuando, origen, s_audio, palabras, pares, modelo FROM dictado ORDER BY id DESC LIMIT ?", (n,))]
+
+    return _leer(leer)
+
+
+def _ensenar_dictados() -> int:
+    from . import reloj
+
+    filas = dictados(-1)   # todos: SQLite no limita con un negativo
+    if not filas:
+        print("Todavía no hay ningún dictado registrado.")
+    for d in filas:
+        partes = [reloj.cuando(d["cuando"])["local"], d["origen"], f"{d['palabras']} palabras"]
+        if d["s_audio"] is not None:
+            partes.append(f"{d['s_audio']:.1f} s")
+        if d["pares"]:
+            partes.append(f"{d['pares']} corregidas")
+        if d["modelo"]:
+            partes.append(d["modelo"])
+        print(" · ".join(partes))
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
     import argparse
 
     ap = argparse.ArgumentParser(prog="python -m hub.vocabulario", description=__doc__.split("\n\n")[0])
-    ap.add_argument("orden", choices=("candidatos", "decisiones"))
-    if ap.parse_args(argv).orden == "candidatos":
-        for c in candidatos():
+    ap.add_argument("orden", choices=("candidatos", "para-el-juez", "decisiones", "aprender", "dictados"))
+    orden = ap.parse_args(argv).orden
+    if orden == "dictados":
+        return _ensenar_dictados()
+    if orden == "aprender":
+        r = aprender_de_conversaciones()
+        print(f"{r['mensajes']} mensajes tuyos leídos; {r['nuevas']} palabras nuevas por revisar")
+    elif orden != "decisiones":
+        for c in candidatos() if orden == "candidatos" else para_el_juez():
             print(f"{c['palabra']}{' → ' + c['propuesta'] if c['propuesta'] else ''}  "
                   f"({c['veces']} veces en {c['dictados']} dictados)")
     else:

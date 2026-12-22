@@ -6,7 +6,7 @@
 - `diagnostico`: un informe sin secretos ni contenido del trabajo, para mandar.
 - `ocupado`: sale con 3 (y dice por qué) si el puente en marcha no se debe reiniciar ahora.
 - `mediciones resumir <zip>`: lo que dice un paquete de mediciones de uso (C-0483), legible.
-- `movil`: el puerto del teléfono (`/movil`, sólo mirar) y cómo publicarlo en la red privada.
+- `movil`: el puerto de fuera (`/movil` y, si se enciende, la web completa) y cómo publicarlo en la red privada.
 - `version`: la versión del código.
 """
 

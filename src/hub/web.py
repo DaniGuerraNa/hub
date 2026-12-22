@@ -1200,6 +1200,11 @@ def api_acceso_aparato(request: Request):
     que llegó el teléfono, y aquí se contesta sí o no y el nombre del aparato.
     Ni el testigo ni su hash salen de aquí, y no hay segunda alta de aparatos.
 
+    `terminal` es si la terminal remota está abierta (163), y sólo va con un
+    aparato reconocido: el puente completo desde fuera tiene una terminal con
+    Claude, y la rige el mismo interruptor que la del hub (decisión 522). Sin
+    la clave, quien pregunta la da por cerrada.
+
     🔴 **Sólo desde esta máquina**, con el criterio de la terminal: el nombre
     de casa y la conexión de loopback, y sin `Origin` (no la pide un
     navegador). Desde fuera serviría para probar testigos."""
@@ -1209,9 +1214,10 @@ def api_acceso_aparato(request: Request):
     dispositivo = acceso.reconocer(request.headers.get("x-hub-dispositivo")) if de_fuera else None
     if dispositivo:
         acceso.marcar_uso(str(dispositivo.get("id")))
-    return {"host": de_fuera,
-            "aparato": {"id": str(dispositivo.get("id")), "nombre": str(dispositivo.get("nombre") or "")}
-            if dispositivo else None}
+    if not dispositivo:
+        return {"host": de_fuera, "aparato": None}
+    return {"host": de_fuera, "terminal": acceso.terminal_remota(),
+            "aparato": {"id": str(dispositivo.get("id")), "nombre": str(dispositivo.get("nombre") or "")}}
 
 
 @app.post("/acceso/revocar")
@@ -1220,10 +1226,19 @@ def revocar_dispositivo(dispositivo_id: str = Form(...)):
     return RedirectResponse("/acceso", status_code=303)
 
 
+#: Desde qué pantallas se abre o se cierra la terminal remota, y por tanto a
+#: cuáles se vuelve. Cerrada: un destino del formulario sin comprobar mandaría
+#: a cualquier sitio justo después de abrir una shell.
+VUELVEN_DE_LA_TERMINAL = ("/acceso", "/puente")
+
+
 @app.post("/acceso/terminal")
-def interruptor_terminal(abrir: int = Form(...)):
-    acceso.abrir_terminal_remota(bool(abrir))
-    return RedirectResponse("/acceso", status_code=303)
+def interruptor_terminal(abrir: int = Form(...), volver: str = Form("/acceso")):
+    abierta = acceso.abrir_terminal_remota(bool(abrir))
+    if volver not in VUELVEN_DE_LA_TERMINAL or volver == "/acceso":
+        return RedirectResponse("/acceso", status_code=303)
+    return _volver(volver, "La terminal desde fuera está "
+                           f"{'abierta hasta que se reinicie el hub' if abierta else 'cerrada'}.", fugaz=True)
 
 
 @app.get("/tablero")
@@ -2415,11 +2430,12 @@ def api_componentes():
 def puente_vista(request: Request):
     """El Puente KVM, si está encendido: cómo está y cómo se abre (decisión 438).
 
-    Abrirlo sólo se ofrece desde la PC donde corre. Con el mismo criterio que
-    la terminal: el nombre de casa **y** la conexión desde esta máquina, y sin
-    `Host` no cuenta como de casa. Detrás de `tailscale serve` la conexión es
-    de loopback pero el nombre es el de fuera, y ahí la web del puente no
-    llega: escucha sólo en 127.0.0.1 y no pasa por la puerta de /acceso."""
+    Por su dirección de casa sólo se ofrece desde la PC donde corre, con el
+    mismo criterio que la terminal: el nombre de casa **y** la conexión desde
+    esta máquina, y sin `Host` no cuenta como de casa. Desde fuera se abre por
+    su puerto del teléfono, el único publicado en la red privada, y sólo si la
+    persona encendió en el puente usarlo completo (decisión 522): su puerta
+    vuelve a preguntar al hub por el aparato y por la terminal remota."""
     local = _desde_casa(request)
     return _vista(request, "puente.html", {"p": api.puente(local, _nombre_de_fuera(request, local)),
                                            "titulo": "Puente KVM", "seccion": "puente"})
@@ -2969,8 +2985,9 @@ def api_voz_vocabulario():
 
 @app.post("/api/voz/vocabulario")
 def api_voz_vocabulario_decidir(palabra: str = Form(...), propuesta: str = Form(""), que: str = Form(...)):
-    """Aceptar o descartar una, la que se estaba enseñando (decisión 518). Es el
-    único sitio que lo decide. El `Origin` lo mira el middleware, como en todo POST."""
+    """Aceptar o descartar una, la que se estaba enseñando (decisión 518). Aquí decide
+    el dueño; el juez, en `secretario.juez_vocabulario`. El `Origin` lo mira el
+    middleware, como en todo POST."""
     import sqlite3
 
     from . import vocabulario
@@ -2981,6 +2998,54 @@ def api_voz_vocabulario_decidir(palabra: str = Form(...), propuesta: str = Form(
         return JSONResponse({"ok": False, "error": str(exc), **api.voz_vocabulario()})
     aviso = (f"Para que quepa, Whisper deja de recibir: {', '.join(fuera)}." if fuera else "")
     return JSONResponse({"ok": True, "aviso": aviso, **api.voz_vocabulario()})
+
+
+def _con_vocabulario(hacer):
+    """Lo que hace un botón del vocabulario, y la lista ya al día: `hacer()` devuelve
+    qué decirle. Lo que falla se dice en el menú, no con un 500."""
+    import sqlite3
+
+    try:
+        dicho = hacer()
+    except (ValueError, OSError, sqlite3.Error) as exc:
+        return JSONResponse({"ok": False, "error": str(exc), **api.voz_vocabulario()})
+    return JSONResponse({"ok": True, "dicho": dicho, **api.voz_vocabulario()})
+
+
+@app.post("/api/voz/vocabulario/juez")
+def api_voz_vocabulario_juez(encendido: int = Form(...)):
+    """Encender o apagar al juez del vocabulario (decisión 520)."""
+    from . import vocabulario
+
+    def hacer() -> str:
+        vocabulario.encender_juez(bool(encendido))
+        return ("Encendido. Claude la mira en unos minutos y después una vez por semana."
+                if encendido else "Apagado. Lo que ya decidió se queda.")
+    return _con_vocabulario(hacer)
+
+
+@app.post("/api/voz/vocabulario/deshacer")
+def api_voz_vocabulario_deshacer(id: int = Form(...)):
+    """Lo contrario de lo que decidió el juez en una palabra (decisión 520)."""
+    from . import vocabulario
+
+    def hacer() -> str:
+        d = vocabulario.deshacer(id)
+        return f"«{d['palabra']}» " + ("ya no está en el dictado." if d["que"] == "aceptada"
+                                       else "vuelve a la lista: decides tú.")
+    return _con_vocabulario(hacer)
+
+
+@app.post("/api/voz/vocabulario/aprender")
+def api_voz_vocabulario_aprender():
+    """Contar lo que escribió en sus conversaciones de Claude Code, en esta máquina
+    (C-0594). `def`: lee los archivos de dos meses y tarda unos segundos."""
+    from . import vocabulario
+
+    def hacer() -> str:
+        r = vocabulario.aprender_de_conversaciones()
+        return f"Leídos {r['mensajes']} mensajes tuyos: {r['nuevas']} palabras nuevas por revisar."
+    return _con_vocabulario(hacer)
 
 
 @app.post("/api/voz/descargar")
@@ -3926,6 +3991,8 @@ def trabajo(
                 "ancho_completo": True,
                 "seccion": "trabajo",
                 "cierre_sin_sesion": CIERRE_SIN_SESION,
+                "cierre_sin_aparato": CIERRE_SIN_APARATO,
+                "cierre_terminal_cerrada": CIERRE_TERMINAL_CERRADA,
                 "titulo": (ctx["slot"] or {}).get("nombre") or ctx["session"] or "Trabajo",
             },
         )
@@ -4130,6 +4197,16 @@ async def api_editar_ventana(session: str, indice: int, request: Request):
 # contexto en vez de escribirse dos veces: un 4404 cambiado en un solo lado no
 # falla, se queda reintentando.
 CIERRE_SIN_SESION = 4404
+# Y los dos con que se corta una terminal de fuera que ya estaba abierta
+# (C-0602): el aparato ya no puede entrar, o se cerró la terminal remota. Son
+# los mismos números que usa el Puente KVM en la suya (C-0601).
+CIERRE_SIN_APARATO = 4403
+CIERRE_TERMINAL_CERRADA = 4410
+#: Cada cuánto se vuelve a comprobar que una terminal de fuera, ya abierta,
+#: sigue pudiendo estarlo. Se pregunta en vez de avisar porque un aparato
+#: también se quita con `python -m hub.acceso quitar`, que es otro proceso. Es
+#: leer un archivo de unos KB por cada terminal abierta desde fuera.
+VIGILAR_TERMINAL_S = 2.0
 
 
 def _control_de_terminal(adjunto, espejo: str, texto: str) -> None:
@@ -4182,25 +4259,12 @@ async def terminal_socket(ws: WebSocket, session: str, ventana: int | None = Non
     tener razón. Lo que aquel razonamiento defiende sigue en pie y sigue escrito
     en la decisión 173: contra un `Host: localhost` forjado desde la red privada
     quien defiende es el `tailnet lock`, no esta comprobación.
+
+    Y se vuelven a mirar mientras está abierta (`_perder_el_permiso`, C-0602).
     """
-    if not origen_permitido(ws.headers.get("origin"), ws.headers.get("host")):
+    if _cierre_de_terminal(ws) is not None:
         await ws.close(code=1008)
         return
-    # 🔴 Sin `Host` NO cuenta como de casa, al revés que en el resto del hub.
-    # `acceso.es_host_local(None)` devuelve `True` a propósito —lo mandan `curl`
-    # y el CLI del asistente, que no son navegadores— y para leer proyectos eso
-    # está bien. Aquí no: éste es el endpoint que da una shell, y un valor por
-    # defecto que abre es la clase de descuido que sólo se ve cuando ya pasó.
-    anfitrion = ws.headers.get("host")
-    if not anfitrion or not _es_de_casa(anfitrion, _ip(ws)):
-        if not acceso.reconocer(ws.cookies.get(acceso.COOKIE)):
-            await ws.close(code=1008)
-            return
-        # El interruptor de la decisión 163: apagado de fábrica y apagado otra
-        # vez cada vez que `hub-web` reinicia.
-        if not acceso.terminal_remota():
-            await ws.close(code=1008)
-            return
     await ws.accept()
     try:
         espejo = terminal.crear_espejo(session, ventana)
@@ -4216,21 +4280,89 @@ async def terminal_socket(ws: WebSocket, session: str, ventana: int | None = Non
 
     adjunto = terminal.Adjunto(espejo)
     salida = asyncio.create_task(terminal.bombear(adjunto, ws.send_bytes))
+    # Lo que se teclea va en su tarea para poder dejar de atenderlo en cuanto
+    # se pierde el permiso, sin esperar a que el otro lado mande algo ni a que
+    # conteste al cierre: a quien se está echando no se le puede pedir nada.
+    entrada = asyncio.create_task(_teclear(ws, adjunto, espejo))
+    # 🔴 La de casa no se vigila (decisión 178): no hay nada que pueda perder.
+    vigia = None if _terminal_de_casa(ws) else asyncio.create_task(_perder_el_permiso(ws))
+    cierre = None
     try:
-        while True:
-            mensaje = await ws.receive()
-            if mensaje["type"] == "websocket.disconnect":
-                break
-            if mensaje.get("bytes") is not None:
-                adjunto.escribir(mensaje["bytes"])
-            elif mensaje.get("text"):
-                _control_de_terminal(adjunto, espejo, mensaje["text"])
+        await asyncio.wait({entrada, vigia} - {None}, return_when=asyncio.FIRST_COMPLETED)
+        if vigia is not None and vigia.done():
+            cierre = vigia.result()
+        else:
+            entrada.result()
     except WebSocketDisconnect:
         pass
     finally:
+        for tarea in (entrada, vigia):
+            if tarea is not None:
+                tarea.cancel()
         # El orden importa y no se ve: `terminal.soltar` lo documenta y lo fija.
         await terminal.soltar(adjunto, salida)
         terminal.destruir_espejo(espejo)
+    if cierre is not None:
+        # Después de soltar la shell, no antes: un cliente que no contesta al
+        # cierre hace esperar aquí, y para entonces ya no tiene nada.
+        with contextlib.suppress(RuntimeError, WebSocketDisconnect):
+            await ws.close(code=cierre)  # se fue justo a la vez: nada que cerrar
+
+
+def _terminal_de_casa(ws: WebSocket) -> bool:
+    """🔴 Sin `Host` NO cuenta como de casa, al revés que en el resto del hub.
+    `acceso.es_host_local(None)` devuelve `True` a propósito —lo mandan `curl`
+    y el CLI del asistente, que no son navegadores— y para leer proyectos eso
+    está bien. Aquí no: éste es el endpoint que da una shell, y un valor por
+    defecto que abre es la clase de descuido que sólo se ve cuando ya pasó."""
+    anfitrion = ws.headers.get("host")
+    return bool(anfitrion) and _es_de_casa(anfitrion, _ip(ws))
+
+
+def _cierre_de_terminal(ws: WebSocket) -> int | None:
+    """Con qué código se cierra esta terminal, o None si puede estar abierta.
+
+    La única puerta de la terminal: decide al abrirla y otra vez cada
+    `VIGILAR_TERMINAL_S` mientras lo está (C-0602). Mirarla sólo al abrir
+    dejaba viva la shell de un teléfono perdido después de quitarlo."""
+    if not origen_permitido(ws.headers.get("origin"), ws.headers.get("host")):
+        return CIERRE_SIN_APARATO
+    if _terminal_de_casa(ws):
+        return None
+    if not acceso.reconocer(ws.cookies.get(acceso.COOKIE)):
+        return CIERRE_SIN_APARATO
+    # El interruptor de la decisión 163: apagado de fábrica y apagado otra vez
+    # cada vez que `hub-web` reinicia.
+    if not acceso.terminal_remota():
+        return CIERRE_TERMINAL_CERRADA
+    return None
+
+
+async def _perder_el_permiso(ws: WebSocket) -> int:
+    """Espera a que esta terminal deje de poder estar abierta y dice con qué
+    código cerrarla. No poder comprobarlo cuenta como haberlo perdido: es una
+    shell, y una vigilancia que muere callada la deja abierta para siempre."""
+    while True:
+        await asyncio.sleep(VIGILAR_TERMINAL_S)
+        try:
+            cierre = _cierre_de_terminal(ws)
+        except Exception as exc:  # noqa: BLE001 — se cierra y se dice
+            print(f"[terminal] no se pudo comprobar el permiso de una terminal de fuera: {exc}", flush=True)
+            cierre = CIERRE_SIN_APARATO
+        if cierre is not None:
+            return cierre
+
+
+async def _teclear(ws: WebSocket, adjunto, espejo: str) -> None:
+    """Lo que llega del navegador, a la terminal, hasta que se desconecta."""
+    while True:
+        mensaje = await ws.receive()
+        if mensaje["type"] == "websocket.disconnect":
+            return
+        if mensaje.get("bytes") is not None:
+            adjunto.escribir(mensaje["bytes"])
+        elif mensaje.get("text"):
+            _control_de_terminal(adjunto, espejo, mensaje["text"])
 
 
 # ───────────────────────── canal de encargos ─────────────────────────
@@ -5287,7 +5419,7 @@ async def api_secretario_mensaje(request: Request):
         r = conversacion.recibir(con, str(datos.get("texto") or ""), str(datos.get("pantalla") or ""),
                                  voz=datos.get("voz") is True, enfoque=str(datos.get("enfoque") or ""),
                                  adjuntos=datos.get("adjuntos") or [], responde_a=datos.get("responde_a"),
-                                 dictado=datos.get("dictado") is True)
+                                 dictado=datos.get("dictado") is True, por_voz=datos.get("por_voz") is True)
     except ValueError as exc:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
     finally:

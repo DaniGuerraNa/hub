@@ -7,6 +7,7 @@
 #   bash scripts/servicio.sh unidad      # enseña la unidad que instalaría, sin tocar nada
 #   bash scripts/servicio.sh instalar    # la escribe en ~/.config/systemd/user y arranca el puente
 #   bash scripts/servicio.sh reiniciar | estado | registro | quitar
+#                                      # (reiniciar pone al día una unidad de una versión anterior)
 #   bash scripts/servicio.sh reiniciar --si-libre   # no lo corta a mitad de una tarea (sale con 3)
 #
 # Sin systemd (WSL sin systemd, macOS): bash scripts/arrancar.sh
@@ -27,6 +28,9 @@ generar() {
 # Generada por scripts/servicio.sh desde $codigo: no la edites, vuelve a instalar.
 [Unit]
 Description=Puente KVM (Claude Code y un Mac por JetKVM)
+# Sin tope de intentos: quien lo usa puede estar lejos de esta PC, y con el tope
+# de systemd se quedaría parado hasta que alguien lo arrancara a mano.
+StartLimitIntervalSec=0
 
 [Service]
 WorkingDirectory=$codigo
@@ -39,18 +43,32 @@ UNIDAD
   # PUENTE_SERVICIO también: el botón «Reiniciar el puente» mira por ese nombre
   # si el proceso es el de su unidad. HUB_HOME, si el hub no está en su sitio
   # de siempre: de ahí lee el puente los colores del hub (decisión 498 del hub).
-  for v in PUENTE_PUERTO PUENTE_HOME PUENTE_TRABAJO PUENTE_ENTORNO PUENTE_SERVICIO HUB_HOME; do
+  for v in PUENTE_PUERTO PUENTE_PUERTO_MOVIL PUENTE_HUB_PUERTO PUENTE_HOME PUENTE_TRABAJO PUENTE_ENTORNO PUENTE_SERVICIO HUB_HOME; do
     if [ -n "${!v:-}" ]; then echo "Environment=\"$v=${!v}\""; fi
   done
   cat <<UNIDAD
 ExecStart=$uv run --frozen puente-kvm web
-Restart=on-failure
+Restart=always
+RestartSec=10
 # Al pararlo (stop, restart) sale con 143 por SIGTERM: es un final normal, no un fallo.
 SuccessExitStatus=143
 
 [Install]
 WantedBy=default.target
 UNIDAD
+}
+
+# Una unidad instalada antes de que el puente se levantara siempre solo: se le
+# cambian esas líneas y nada más. No se genera otra vez, porque llevaría el PATH y
+# las variables de quien actualiza, no las de quien instaló (con otra
+# PUENTE_TRABAJO, su carpeta de trabajo). No corta nada: vale desde el
+# `daemon-reload`, sin reiniciar, así que se hace aunque el puente esté ocupado.
+poner_al_dia() {
+  if ! grep -q '^# Generada por scripts/servicio.sh' "$unidad" 2>/dev/null \
+     || ! grep -qx 'Restart=on-failure' "$unidad"; then return 0; fi
+  sed -e 's/^Restart=on-failure$/Restart=always\nRestartSec=10/' \
+      -e 's/^\[Unit\]$/[Unit]\nStartLimitIntervalSec=0/' "$unidad" > "$unidad.tmp" && mv "$unidad.tmp" "$unidad"
+  systemctl --user daemon-reload
 }
 
 case "${1:-}" in
@@ -65,6 +83,7 @@ case "${1:-}" in
     echo "Puente en http://127.0.0.1:${PUENTE_PUERTO:-8794} (unidad: $unidad)"
     ;;
   reiniciar)
+    poner_al_dia
     if [ "${2:-}" = "--si-libre" ]; then
       # Lo pide quien actualiza el repositorio que contiene al puente: un reinicio a
       # mitad de una lectura o una escritura la corta. Si está ocupado, sale con 3 y

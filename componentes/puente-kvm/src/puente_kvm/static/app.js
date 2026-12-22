@@ -26,6 +26,38 @@
     return datos;
   }
 
+  // ── desde fuera de casa (C-0601 del hub) ────────────────────────────────
+  // `{terminal, hub}` si se entró por la puerta del teléfono; null en casa, y
+  // también con un puente que aún no lo diga. Lo pone la plantilla y lo lleva al
+  // día el sondeo: la terminal remota del hub se abre y se cierra sin recargar.
+  let fuera = null;
+  try { fuera = JSON.parse(document.body.dataset.fuera || 'null'); } catch (e) { fuera = null; }
+
+  // Una barra de teclas no puede quitarle el foco al campo donde se escribe (el
+  // teclado del teléfono se cerraría), y con `repite`, mantenerla pulsada repite.
+  function botonTecla(b, hacer, repite) {
+    let reloj = 0, repetido = false;
+    const parar = () => { clearTimeout(reloj); reloj = 0; };
+    b.addEventListener('mousedown', (e) => e.preventDefault());
+    if (repite) {
+      b.addEventListener('pointerdown', () => {
+        repetido = false;
+        const otra = () => {
+          if (b.offsetParent === null) { parar(); return; }  // se escondió con el dedo encima: no hay «soltar»
+          repetido = true; hacer(); reloj = setTimeout(otra, 90);
+        };
+        reloj = setTimeout(otra, 450);
+      });
+      for (const fin of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(fin, parar);
+      b.addEventListener('contextmenu', (e) => e.preventDefault());
+      // Ni sigue repitiendo sola al volver la red o la página.
+      document.addEventListener('puente-soltado', parar);
+      window.addEventListener('blur', parar);
+      document.addEventListener('visibilitychange', parar);
+    }
+    b.addEventListener('click', () => { if (repetido) repetido = false; else hacer(); });
+  }
+
   // ── avisos y diálogos ────────────────────────────────────────────────────
   // Un aviso a la vez: dos seguidos se pintaban uno encima del otro e ilegibles.
   let avisoFugaz = null;
@@ -165,7 +197,8 @@
   function pintarJiggler(encendido, texto, forzar) {
     const b = $('#jiggler');
     if (!b || (b.disabled && !forzar)) return;  // el sondeo no pisa lo que se está cambiando
-    b.textContent = 'Jiggler: ' + texto;
+    // Con el dedo no hay letrero al pasar por encima que diga qué es: se dice en el botón.
+    b.textContent = (window.PuenteVista.tactil() ? 'Que el Mac no se duerma: ' : 'Jiggler: ') + texto;
     b.setAttribute('aria-pressed', encendido ? 'true' : 'false');
   }
 
@@ -233,6 +266,8 @@
   let zonaPintada = '';
   function pintarEstado(e) {
     ultimoEstado = e;
+    if ('fuera' in e) fuera = e.fuera || null;
+    document.dispatchEvent(new CustomEvent('puente-estado', { detail: e }));
     // El tamaño del Mac cambia al conectar el aparato o al cambiar su
     // resolución: el de la página no puede ser el de cuando se abrió (C-0532).
     const disp = e.dispositivo || {};
@@ -387,8 +422,27 @@
       const e = await api('/api/estado');
       if (n < sondeoPintado) return;
       sondeoPintado = n;
+      sinPaso('');
       pintarEstado(e);
-    } catch (e) { /* el servicio se reinicia: se reintenta */ }
+    } catch (e) {
+      // 403 es que este aparato ya no puede entrar; lo demás, que se reinicia: se reintenta.
+      if (e.status === 403 && n >= sondeoPintado) sinPaso(e.message);
+    }
+  }
+  // Quitado en el hub, o apagado el interruptor, con la página abierta: se dice
+  // arriba en vez de dejar una imagen quieta y botones que no hacen nada.
+  let cajaSinPaso = null;
+  function sinPaso(motivo) {
+    if (!motivo) { if (cajaSinPaso) cajaSinPaso.hidden = true; return; }
+    if (document.documentElement.classList.contains('en-marco')) return;  // ya lo dice la de fuera
+    if (!cajaSinPaso) {
+      cajaSinPaso = document.createElement('p');
+      cajaSinPaso.className = 'aviso riesgo aviso-sin-paso';
+      cajaSinPaso.setAttribute('role', 'alert');
+      $('.cabecera').after(cajaSinPaso);
+    }
+    cajaSinPaso.hidden = false;
+    cajaSinPaso.textContent = 'Este aparato ya no puede usar el puente desde fuera. ' + (/^HTTP/.test(motivo) ? '' : motivo);
   }
 
   // ── tras actualizar: reiniciar el puente y reabrir la conversación ──────
@@ -624,7 +678,9 @@
       try {
         const r = await accion(() => api('/api/jiggler', { encendido: encender }));
         pintarJiggler(r.jiggler && r.jiggler.encendido, r.texto, true);
-        fugaz(encender ? 'Jiggler encendido (' + r.texto + '). Lo hace el JetKVM: sigue aunque cierres el puente.' : 'Jiggler apagado.');
+        if (window.PuenteVista.tactil()) {
+          fugaz(encender ? 'El Mac no se dormirá solo, aunque cierres esta página.' : 'El Mac ya puede dormirse solo.');
+        } else fugaz(encender ? 'Jiggler encendido (' + r.texto + '). Lo hace el JetKVM: sigue aunque cierres el puente.' : 'Jiggler apagado.');
       } catch (e) { /* ya lo dijo accion */ } finally { b.disabled = false; }
       return;
     }
@@ -780,6 +836,7 @@
     if ('marcarRegion' in d) {
       const img = $('#captura-ajustes');
       $('#pantalla-ajustes').hidden = false;
+      $('#pantalla-ajustes').classList.add('marcando');
       $('#sin-imagen').hidden = true;
       img.src = '/api/pantalla.jpg?ancho=1600&t=' + Date.now();
       fugaz('Arrastra sobre la captura para marcar el editor');
@@ -1056,70 +1113,281 @@
     const teclado = $('#mando-teclado');
     let pegadoConAcentos = false;
     let ws = null, activo = false, botones = 0, acumulado = 0, movido = null, cuadroMov = 0;
+    const abajo = new Set();  // las teclas que esta página tiene pulsadas
     try { casillaCtrl.checked = localStorage.getItem('puente-mando-ctrl') !== 'no'; } catch (e) { /* sin almacenamiento */ }
     casillaCtrl.addEventListener('change', () => {
       try { localStorage.setItem('puente-mando-ctrl', casillaCtrl.checked ? 'si' : 'no'); } catch (e) { /* idem */ }
     });
 
-    // Lo que se hace antes de que abra (un clic justo después de «Usar el Mac»)
-    // espera a que abra, en vez de perderse.
-    const antesDeAbrir = [];
-    const enviar = (o) => {
-      if (ws && ws.readyState === 1) ws.send(JSON.stringify(o));
-      else if (ws && ws.readyState === 0 && antesDeAbrir.length < 200) antesDeAbrir.push(o);
+    // Lo que se toca o llega ya, o no llega (C-0601 del hub). Un clic guardado
+    // —mientras se conecta, o en un túnel sin cobertura— caería segundos después,
+    // sobre lo que hubiera entonces en el Mac. Por eso no se guarda nada; cada orden
+    // lleva a los cuántos ms de abrirse salió (`ms`), y el puente tira las atrasadas;
+    // y un eco cada medio segundo dice si hay alguien al otro lado: un WebSocket sin
+    // cobertura sigue «abierto» durante minutos. Le vale también al puente: si deja de
+    // oírlo con algo pulsado, a los 2 s lo suelta, en vez de que el Mac repita solo.
+    const ECO_MS = 500, SIN_ECO_MS = 2000, CONECTAR_MS = 8000;
+    const sinRedCaja = $('#mando-sin-red');
+    const SIN_CONEXION = sinRedCaja.textContent;
+    const MUY_LENTA = 'La conexión va muy lenta: lo que toques no llega al Mac';
+    let oidoEn = 0, lenta = false;  // cuándo se oyó al puente por última vez
+    let conectando = false, relojConectar = 0;
+    let abiertoEn = 0, abiertoFecha = 0, dormido = 0;
+    let nEco = 0, conEco = false, sinRed = false, ultimoEco = 0;
+    const ecos = new Map();  // los que esperan respuesta: número → cuándo salió
+    const ahora = () => performance.now();
+    // El reloj monótono de un teléfono se para mientras duerme, y el del puente no: lo
+    // dormido se suma, o al despertar todo parecería atrasado.
+    const ms = () => {
+      dormido = Math.max(dormido, Date.now() - abiertoFecha - (ahora() - abiertoEn));
+      return Math.round(ahora() - abiertoEn + (dormido > 300 ? dormido : 0));
     };
+    const mandarYa = (o) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ ...o, ms: ms() })); };
+    const listo = () => activo && !sinRed && !!ws && ws.readyState === 1;
+    // 🔴 El Enter de un texto que no llegó mandaría otra cosa (un mensaje a medias, un
+    // diálogo por omisión), y el puente no puede saberlo: sólo mira el atraso de cada
+    // orden. Una tecla detrás de un texto espera a que el puente diga que lo tecleó, y
+    // con ella lo que venga después, para no cambiar el orden. Si no lo dice, se tira.
+    //
+    // Un toque no espera así: caería cuando acabe el texto, sobre lo que haya entonces.
+    // Con mucho por teclear no se guarda (el puente hace lo mismo con el que le llega).
+    let enVuelo = 0, relojVuelo = 0, finVuelo = 0, finTecleo = 0;
+    const ESPERA_GESTO_MS = 500, GESTO_VIEJO_MS = 1500;
+    const esGesto = (o) => o.t === 'clic' || o.t === 'rueda' || (o.t === 'raton' && !!o.b);
+    const detras = [];  // {o, en}: la orden y cuándo se quiso mandar
+    const olvidarDetras = () => { enVuelo = finVuelo = finTecleo = 0; detras.length = 0; clearTimeout(relojVuelo); };
+    // La pausa entre teclas de ahora: se cambia en Ajustes, quizá desde otro aparato.
+    const pausaTecla = () => Number(((ultimoEstado && ultimoEstado.perfil) || window.PERFIL || {}).retardo_tecla_ms) || 12;
+    const enviar = (o, en = ahora()) => {
+      if (!listo()) return;
+      if (detras.length || (enVuelo && o.t === 'combinacion')) {
+        if (esGesto(o) && finTecleo - ahora() > ESPERA_GESTO_MS) { aunEscribiendo(); return; }
+        // De los movimientos, el último: importa dónde acaba el ratón y si va pulsado.
+        const u = detras.length && detras[detras.length - 1].o;
+        if (u && u.t === 'raton' && o.t === 'raton' && u.b === o.b) detras.pop();
+        detras.push({ o, en });
+        return;
+      }
+      if (o.t === 'pegar') {
+        enVuelo++;
+        clearTimeout(relojVuelo);
+        // Se teclean uno tras otro: el plazo de éste se suma al de los de delante. Cada
+        // tecla son dos pausas, y una letra con acento puede llevar dos teclas; el resto,
+        // lo que tarde el aparato.
+        finTecleo = Math.max(finTecleo, ahora()) + 2 * pausaTecla() * o.texto.length;
+        finVuelo = Math.max(finVuelo, ahora() + 4000) + (4 * pausaTecla() + 50) * o.texto.length;
+        relojVuelo = setTimeout(() => {
+          const habia = detras.length;
+          olvidarDetras();
+          if (habia && activo) fugaz('Lo último que escribiste no llegó al Mac. Míralo y escríbelo otra vez.', true);
+        }, finVuelo - ahora());
+      }
+      mandarYa(o);
+    };
+    function tecleado() {
+      if (enVuelo) enVuelo--;
+      if (enVuelo) return;
+      clearTimeout(relojVuelo); finVuelo = finTecleo = 0;
+      const esperaban = detras.splice(0);
+      const viejo = esperaban.some((e) => esGesto(e.o) && ahora() - e.en > GESTO_VIEJO_MS);
+      for (const e of esperaban) if (!viejo || !esGesto(e.o)) enviar(e.o, e.en);
+      if (viejo) { soltarGesto(); toquePerdido(); }
+    }
+    // Lo pulsado deja de estarlo: el gesto en curso (tactil.js) acaba ahí, y no
+    // vuelve a pulsar donde esté el dedo cuando se pueda otra vez. Con el ⌘ que siga
+    // bajo el dedo, tampoco: su C llegaría como «c» y sustituiría lo seleccionado.
+    let modsMuertos = false;
+    const olvidarPulsado = () => {
+      modsMuertos = modsMuertos || [...abajo].some((c) => c >= 0xE0);
+      botones = 0; abajo.clear(); movido = null;
+      olvidarDetras();
+      document.dispatchEvent(new CustomEvent('puente-soltado'));
+    };
+    // Sólo el dedo o el ratón: lo tecleado sigue su camino. Después de lo que esté en
+    // marcha, que puede ser el propio gesto que lo mandó.
+    const soltarGesto = () => setTimeout(() => {
+      botones = 0; movido = null;
+      document.dispatchEvent(new CustomEvent('puente-soltado', { detail: { gesto: true } }));
+    }, 0);
+    let avisadoAtraso = -1e9, avisadasLetras = -1e9, avisadaEspera = -1e9;
+    function aunEscribiendo() {
+      soltarGesto();
+      if (ahora() - avisadaEspera > 1000) { avisadaEspera = ahora(); fugaz('Espera: aún se está escribiendo'); }
+    }
+    function toquePerdido() {
+      // Si en el mismo parón faltaron letras, ese aviso es el que importa: no se tapa.
+      if (ahora() - avisadoAtraso < 5000 || ahora() - avisadasLetras < 1000) return;
+      avisadoAtraso = ahora();
+      fugaz('La conexión va lenta: lo último que tocaste no llegó al Mac. Hazlo otra vez.', true);
+    }
+    // El puente tiró algo por atrasado. Lo que se escribió después sí llega, para que no
+    // falte más de lo que ya falta; lo que contaba con lo tirado (un Enter, un borrado,
+    // un toque que esperaba detrás), no.
+    function atrasado(tipo) {
+      const siguen = detras.splice(0).filter(({ o }) => o.t === 'pegar' || o.t === 'soltar'
+        || (o.t === 'raton' && !o.b) || (o.t === 'tecla' && !o.abajo));
+      detras.push(...siguen);
+      if (tipo !== 'pegar' && tipo !== 'combinacion') {
+        modsMuertos = modsMuertos || [...abajo].some((c) => c >= 0xE0);
+        abajo.clear();
+      }
+      if (!['pegar', 'combinacion', 'tecla'].includes(tipo)) { soltarGesto(); toquePerdido(); return; }
+      document.dispatchEvent(new CustomEvent('puente-faltan-letras'));
+      if (tipo === 'pegar') tecleado();
+      // Cada parón se dice, siempre; sus letras llegan juntas y son un solo aviso.
+      if (ahora() - avisadasLetras > 1000) fugaz('Faltan letras en lo que escribiste: revísalo en el Mac', true);
+      avisadasLetras = ahora();
+    }
+    // Contesta, pero tarde: decir que no hay conexión manda a buscar el fallo donde no está.
+    function decirRed() {
+      lenta = ahora() - oidoEn < (lenta ? 2500 : 1000);
+      const texto = lenta ? MUY_LENTA : SIN_CONEXION;
+      if (sinRedCaja.textContent !== texto) sinRedCaja.textContent = texto;
+    }
+    function ponerSinRed(si) {
+      if (sinRed === si) return;
+      sinRed = si;
+      lenta = false;
+      if (si) decirRed();
+      sinRedCaja.hidden = !si;
+      pantallaMando.classList.toggle('sin-red', si);
+      if (si) { olvidarPulsado(); return; }
+      mandarYa({ t: 'soltar' });
+      soltarGesto();  // el dedo que se puso sin conexión no empieza a pulsar al volver
+    }
+    function eco() {
+      if (!activo || !ws || ws.readyState !== 1) return;
+      const t = ahora();
+      if (sinRed) decirRed();
+      if (document.hidden) { ecos.clear(); return; }  // escondida, el navegador la frena: no dice nada de la red
+      const primero = ecos.values().next().value;
+      // Con el programa de antes corriendo aún en el puente nadie contesta: sin una
+      // respuesta por medio no se juzga. Y se mira en la vuelta siguiente: tras un
+      // tirón de la página, las respuestas pueden estar esperando su turno.
+      if (conEco && primero !== undefined && t - primero > SIN_ECO_MS) setTimeout(() => {
+        const p = ecos.values().next().value;
+        if (activo && p !== undefined && ahora() - p > SIN_ECO_MS) ponerSinRed(true);
+      }, 0);
+      if (sinRed && t - ultimoEco < 2 * ECO_MS - 50) return;
+      ultimoEco = t;
+      ecos.set(++nEco, t);
+      if (ecos.size > 200) ecos.delete(ecos.keys().next().value);
+      mandarYa({ t: 'eco', n: nEco });
+    }
+    function contestado(n) {
+      const salio = ecos.get(n);
+      for (const k of [...ecos.keys()]) if (k <= n) ecos.delete(k);
+      if (salio === undefined) return;
+      conEco = true;
+      // Los que se quedaron en el túnel vuelven tarde, todos juntos: sólo uno reciente dice que ya va bien.
+      if (ahora() - salio < 1500) ponerSinRed(false);
+    }
+    setInterval(eco, ECO_MS);
     // Al puente va en qué punto de la imagen está (`fx`, `fy`, de 0 a 1) y él lo
     // pasa a píxeles con el tamaño real del Mac: con el que la página apuntó al
     // abrirse, el puntero se quedaba por encima de la cruz cuanto más abajo
     // (C-0532). `x`, `y` quedan para la medición del retraso.
-    const punto = (e) => {
-      const r = Directo.superficie().getBoundingClientRect();
+    const puntoEn = (px, py) => {
       const ancho = Number(pantallaMando.dataset.ancho) || 1920;
       const alto = Number(pantallaMando.dataset.alto) || 1080;
-      const fx = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
-      const fy = Math.min(1, Math.max(0, (e.clientY - r.top) / r.height));
+      const fx = Math.min(1, Math.max(0, px)), fy = Math.min(1, Math.max(0, py));
       return { fx, fy, x: Math.round(fx * ancho), y: Math.round(fy * alto) };
+    };
+    const punto = (e) => {
+      const r = Directo.superficie().getBoundingClientRect();
+      return puntoEn((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
     };
     const codigoDe = (e) => (casillaCtrl.checked && e.code in CAMBIO_CTRL) ? CAMBIO_CTRL[e.code] : HID[e.code];
     const bitDe = (boton) => ({ 0: 1, 2: 2, 1: 4 })[boton] || 0;
 
     function parar(motivo) {
+      if (conectando) {
+        conectando = false;
+        clearTimeout(relojConectar);
+        const v = ws; ws = null;
+        v.close();
+        pintarBoton();
+        if (motivo) fugaz(motivo, true);
+        return;
+      }
       if (!activo) return;
+      mandarYa({ t: 'soltar' });
       activo = false;
-      enviar({ t: 'soltar' });
       if (ws) { const v = ws; ws = null; setTimeout(() => v.close(), 50); }
       botones = 0;
-      pantallaMando.classList.remove('usando');
-      botonUsar.textContent = 'Usar el Mac desde aquí';
+      abajo.clear();
+      ecos.clear();
+      olvidarDetras();
+      modsMuertos = false;
+      sinRed = false;
+      sinRedCaja.hidden = true;
+      pantallaMando.classList.remove('usando', 'sin-red');
+      pintarBoton();
       extras.forEach((b) => { b.hidden = true; });
       ayuda.textContent = ayudaQuieto;
       if (motivo) fugaz(motivo, true);
+      avisarMando();
+    }
+    const avisarMando = () => document.dispatchEvent(new CustomEvent('puente-mando', { detail: { activo } }));
+    function pintarBoton() {
+      botonUsar.textContent = conectando ? 'Conectando…' : activo ? 'Dejar de usar' : 'Usar el Mac desde aquí';
+      botonUsar.classList.toggle('en-uso', activo);
     }
     function empezar() {
       const v = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws/mando');
       ws = v;
-      antesDeAbrir.length = 0;
-      v.onopen = () => { if (ws === v) for (const o of antesDeAbrir.splice(0)) v.send(JSON.stringify(o)); };
+      conectando = true;
+      pintarBoton();
+      relojConectar = setTimeout(() => {
+        if (ws === v && conectando) parar('No se pudo conectar con el puente. Mira si tienes conexión y prueba otra vez.');
+      }, CONECTAR_MS);
+      v.onopen = () => { if (ws === v) abierto(); };
       v.onmessage = (m) => {
         let d = {}; try { d = JSON.parse(m.data); } catch (e) { return; }
-        if (d.no) parar(d.no);
+        if (ws !== v) return;
+        oidoEn = ahora();
+        if ('eco' in d) { contestado(d.eco); return; }
+        if (d.atrasado) { atrasado(d.tipo); return; }
+        // Un carácter que el teclado del Mac no tiene, escrito desde el teléfono, no
+        // es motivo para dejar de usar el Mac: lo dice tactil.js y se sigue.
+        if (d.hecho === 'pegar') tecleado();
+        else if (/^No pegué nada/.test(d.no || '')) olvidarDetras();
+        if (d.no && !(window.PuenteMando.alNoPoder && window.PuenteMando.alNoPoder(d.no))) parar(d.no);
         // Al abrir, si Claude tenía el control, el puente lo retoma (C-0484).
         if (d.aviso) { fugaz(d.aviso); sondear(); }
-        if (d.espera) fugaz(d.espera);
+        if (d.tecleando) aunEscribiendo();
+        else if (d.espera) { olvidarPulsado(); fugaz(d.espera); }  // el puente ya soltó lo que hubiera
         // Lo que no es ASCII depende de la fuente de entrada del Mac: si no es
         // la elegida, sale otro carácter y sólo ella lo ve (C-0466).
         if (d.hecho === 'pegar' && pegadoConAcentos) {
-          fugaz('Tecleado con el teclado «' + (d.teclado || teclado.selectedOptions[0].textContent) + '». Si los acentos salieron cambiados, el Mac usa otro: cámbialo en «Teclado del Mac».');
+          fugaz(window.PuenteVista.tactil()
+            ? 'Escrito en el Mac. Si los acentos salieron cambiados, dile al puente qué teclado tiene el Mac: Ajustes, «Teclado del Mac».'
+            : 'Tecleado con el teclado «' + (d.teclado || teclado.selectedOptions[0].textContent) + '». Si los acentos salieron cambiados, el Mac usa otro: cámbialo en «Teclado del Mac».');
         }
       };
-      v.onclose = () => { if (ws === v) parar('Se cortó la conexión con el puente.'); };
+      v.onclose = (ev) => {
+        if (ws !== v) return;
+        parar(ev.code === 4403 ? 'Este aparato ya no puede usar el Mac desde fuera.'
+          : ev.code === 1013 ? 'El hub no contesta, y sin él no se sabe si este aparato puede entrar. Prueba otra vez en unos segundos.'
+            : conectando ? 'No se pudo conectar con el puente. Prueba otra vez en unos segundos.'
+              : 'Se cortó la conexión con el puente.');
+      };
+    }
+    function abierto() {
+      conectando = false;
+      clearTimeout(relojConectar);
+      abiertoEn = ahora(); abiertoFecha = Date.now(); dormido = 0;
+      ecos.clear();
+      sinRed = false;
       activo = true;
       pantallaMando.classList.add('usando');
-      botonUsar.textContent = 'Dejar de usar';
+      pintarBoton();
+      eco();
       extras.forEach((b) => { b.hidden = false; });
       ayuda.textContent = 'Usando el Mac: lo que teclees y hagas sobre la imagen va al Mac. Para parar, «Dejar de usar» o un clic fuera de la imagen.';
+      avisarMando();
     }
-    botonUsar.addEventListener('click', () => (activo ? parar() : cortado ? null : empezar()));
+    botonUsar.addEventListener('click', () => (activo || conectando ? parar() : cortado ? null : empezar()));
     alCortar.push([() => parar(), () => {}]);  // al reanudar, la persona lo vuelve a pedir si quiere
 
     // Sólo lo que pasa sobre la imagen (o el vídeo): con zoom, la caja tiene
@@ -1129,6 +1397,8 @@
     // donde paró la mano (C-0469).
     pantallaMando.addEventListener('mousemove', (e) => {
       if (!activo || !Directo.esSuperficie(e.target)) return;
+      // Un botón que se soltó donde esta página no lo vio: el latido lo dejaría pulsado para siempre.
+      if (botones && !e.buttons) botones = 0;
       movido = punto(e);
       if (cuadroMov) return;
       cuadroMov = requestAnimationFrame(() => {
@@ -1147,6 +1417,7 @@
       // estaba: en la terminal de Claude, que es de la página de fuera, lo
       // tecleado seguía yendo a ella (20-nov). Se trae aquí a mano.
       if (document.activeElement !== pantallaMando || !document.hasFocus()) pantallaMando.focus({ preventScroll: true });
+      if (!listo()) return;  // sin conexión: al volver no puede aparecer pulsado
       botones |= bitDe(e.button);
       enviar({ t: 'raton', ...punto(e), b: botones });
     });
@@ -1173,19 +1444,56 @@
     }, { passive: false });
     // Un clic fuera de la imagen y de sus barras (la del mando y la del zoom) suelta el Mac.
     document.addEventListener('mousedown', (e) => {
-      if (activo && !e.target.closest('#pantalla, #mando, .zoom, #ampliar, #reunion, .velo')) parar();
+      if (!activo || e.target.closest('#pantalla, #mando, #mando-teclas, .zoom, #ampliar, #reunion, .velo')) return;
+      // Con el dedo y la pantalla en grande no hay «fuera»: un toque que cae entre
+      // dos botones no puede quitarle el Mac a quien lo está usando.
+      if (document.documentElement.classList.contains('tactil') && e.target.closest('.ampliada')) return;
+      parar();
     }, true);
     const tecla = (e) => {
       if (!activo || $('.velo')) return;  // con un diálogo del puente abierto, el teclado es suyo
+      // El teclado del teléfono no dice qué tecla es (sin `code`, casi siempre 229):
+      // lo que escribe llega por su campo (tactil.js). Un teclado de verdad, por aquí.
+      if (e.target.id === 'mando-campo' && !codigoDe(e)) return;
       e.preventDefault();
       e.stopPropagation();
       if (e.repeat) return;  // la repetición la hace el Mac mientras la tecla siga abajo
       const codigo = codigoDe(e);
-      if (codigo) enviar({ t: 'tecla', codigo, abajo: e.type === 'keydown' });
+      if (!codigo) return;
+      if (!listo()) return;
+      if (e.type === 'keydown' && modsMuertos) {
+        if (codigo < 0xE0 && (e.ctrlKey || e.metaKey || e.altKey)) {
+          fugaz('Suelta la tecla que mantienes (⌘, Ctrl o ⌥) y vuelve a pulsarla.');
+          return;
+        }
+        modsMuertos = false;
+      }
+      if (e.type === 'keydown') abajo.add(codigo); else abajo.delete(codigo);
+      // Con ⌘ abajo, el navegador de un Mac no avisa de que se soltaron las demás.
+      if (e.type === 'keyup' && e.key === 'Meta') for (const c of [...abajo]) if (c < 0xE0) abajo.delete(c);
+      enviar({ t: 'tecla', codigo, abajo: e.type === 'keydown' });
     };
     document.addEventListener('keydown', tecla, true);
     document.addEventListener('keyup', tecla, true);
-    window.addEventListener('blur', () => { if (activo) { botones = 0; enviar({ t: 'soltar' }); } });
+    const soltarTodo = () => { if (activo) { enviar({ t: 'soltar' }); olvidarPulsado(); } };
+    window.addEventListener('blur', soltarTodo);
+    // En el teléfono, pasar a otra app esconde la página sin quitarle el foco.
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) soltarTodo(); else { ecos.clear(); eco(); }
+    });
+    // Lo que necesita el dedo (tactil.js): el mismo camino que el ratón y el teclado.
+    window.PuenteMando = {
+      activo: () => activo, listo, enviar: (o) => enviar(o), parar: () => parar(), puntoEn,
+      punto: (x, y) => punto({ clientX: x, clientY: y }),
+      raton(p, b) {
+        if (!listo()) return;
+        botones = b;
+        enviar({ t: 'raton', ...p, b });
+        if (Medir && !b) Medir.movido(p);
+      },
+      acentos() { pegadoConAcentos = true; },
+      alNoPoder: null,
+    };
 
     $$('[data-mando-atajo]').forEach((b) => b.addEventListener('click', () => enviar({ t: 'combinacion', atajo: b.dataset.mandoAtajo })));
     $('#mando-pegar').addEventListener('click', async () => {
@@ -1222,7 +1530,7 @@
     let zoom = null;  // null: ajustada a la ventana
     try {
       const z = Number(localStorage.getItem('puente-zoom'));
-      if (PASOS.includes(z)) zoom = z;
+      if (z >= PASOS[0] && z <= PASOS[PASOS.length - 1]) zoom = z;  // pellizcando queda entre dos pasos
     } catch (e) { /* sin almacenamiento: se empieza ajustada */ }
     const real = () => [Number(pant.dataset.ancho) || 1920, Number(pant.dataset.alto) || 1080];
     const ajuste = () => { const [an, al] = real(); return Math.min(pant.clientWidth / an, pant.clientHeight / al); };
@@ -1252,8 +1560,22 @@
     };
     const fijarZoom = (z) => {
       zoom = z;
-      try { if (z === null) localStorage.removeItem('puente-zoom'); else localStorage.setItem('puente-zoom', String(z)); } catch (e) { /* idem */ }
+      guardarZoom();
       pintar();
+    };
+    const guardarZoom = () => {
+      const z = zoom;
+      try { if (z === null) localStorage.removeItem('puente-zoom'); else localStorage.setItem('puente-zoom', String(z)); } catch (e) { /* idem */ }
+    };
+    // Ampliar con dos dedos: el punto de la imagen que había entre ellos al empezar
+    // (`fx`, `fy`, de 0 a 1) sigue entre ellos, aunque se muevan. El del principio y
+    // no el de cada paso: mientras la imagen cabe va centrada, y se iría corriendo.
+    const acercar = (z, x, y, fx, fy) => {
+      zoom = z <= ajuste() * 1.03 ? null : Math.min(z, PASOS[PASOS.length - 1]);
+      pintar();
+      const ahora = marcoMac.getBoundingClientRect();
+      pant.scrollLeft += ahora.left + fx * ahora.width - x;
+      pant.scrollTop += ahora.top + fy * ahora.height - y;
     };
     const ampliar = (si) => {
       tarjeta.classList.toggle('ampliada', si);
@@ -1265,6 +1587,7 @@
       try { if (window.top !== window && window.top.PuenteEspacio) window.top.PuenteEspacio.ampliar(si); } catch (e) { /* otro origen */ }
       requestAnimationFrame(() => requestAnimationFrame(pintar));  // el marco cambia de tamaño antes
     };
+    window.PuenteZoom = { ampliada, ampliar, acercar, repintar: pintar, guardar: guardarZoom, actual: () => (zoom === null ? ajuste() : zoom) };
     botonAmpliar.addEventListener('click', () => ampliar(!ampliada()));
     $('#zoom-mas').addEventListener('click', () => {
       const ahora = zoom === null ? ajuste() : zoom;
@@ -1305,12 +1628,28 @@
   // ── ajustes: guardar y marcar la región arrastrando ─────────────────────
   const form = $('#ajustes');
   if (form) {
+    // Desde fuera y con la terminal remota cerrada, el puente no deja cambiar a qué
+    // aparato se conecta ni cómo corre Claude, y con ello rechazaría el formulario
+    // entero: esas dos partes no se mandan, y se ven cerradas con su porqué.
+    const CON_TERMINAL = ['dispositivo', 'claude'];
+    const sinTerminal = () => !!fuera && !fuera.terminal;
+    const cerrarCampos = () => {
+      for (const campo of $$('[name]', form)) {
+        if (CON_TERMINAL.includes(campo.name.split('.')[0])) campo.disabled = sinTerminal();
+      }
+      for (const a of $$('[data-sin-terminal]', form)) a.hidden = !sinTerminal();
+      for (const c of $$('[data-oculta]', form)) c.placeholder = sinTerminal() ? 'Oculta desde fuera' : 'Oculta desde fuera: recarga la página para verla';
+    };
+    cerrarCampos();
+    document.addEventListener('puente-estado', cerrarCampos);  // se abre y se cierra sin recargar
     form.addEventListener('submit', async (ev) => {
       ev.preventDefault();
       // Una sección por prefijo del nombre del campo (dispositivo., perfil., claude.).
       const datos = {};
       for (const campo of $$('[name]', form)) {
         const [seccion, clave] = campo.name.split('.');
+        if (sinTerminal() && CON_TERMINAL.includes(seccion)) continue;
+        if ('oculta' in campo.dataset && !campo.value) continue;  // no se borró: no se enseñó
         let v = campo.type === 'checkbox' ? campo.checked : campo.value;
         if (clave === 'region_editor' || clave === 'aparcar_raton') v = v.split(',').map((x) => Number(x.trim()));
         if (clave === 'retardo_tecla_ms' || clave === 'retardo_video_ms') v = Number(v);
@@ -1354,8 +1693,14 @@
       return { x: Math.round((e.clientX - r.left) * ex), y: Math.round((e.clientY - r.top) * ey),
                px: e.clientX - r.left, py: e.clientY - r.top };
     };
-    cont.addEventListener('mousedown', (e) => { e.preventDefault(); inicio = punto(e); sel.hidden = false; });
-    window.addEventListener('mousemove', (e) => {
+    // Con el ratón, siempre; con el dedo, sólo tras «Marcarla en la pantalla»: si
+    // no, bajar por la página pasando por la imagen movería la región.
+    cont.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'touch' && !cont.classList.contains('marcando')) return;
+      e.preventDefault(); inicio = punto(e); sel.hidden = false;
+    });
+    window.addEventListener('pointercancel', () => { inicio = null; });
+    window.addEventListener('pointermove', (e) => {
       if (!inicio) return;
       const p = punto(e);
       Object.assign(sel.style, {
@@ -1363,8 +1708,9 @@
         width: Math.abs(p.px - inicio.px) + 'px', height: Math.abs(p.py - inicio.py) + 'px',
       });
     });
-    window.addEventListener('mouseup', (e) => {
+    window.addEventListener('pointerup', (e) => {
       if (!inicio) return;
+      cont.classList.remove('marcando');
       const p = punto(e);
       const r = [Math.min(p.x, inicio.x), Math.min(p.y, inicio.y), Math.abs(p.x - inicio.x), Math.abs(p.y - inicio.y)];
       inicio = null;
@@ -1495,5 +1841,5 @@
     });
   }
 
-  window.PuenteUI = { api, confirmar, pedir, fugaz, cambiarConversacion, cortar, reanudar };
+  window.PuenteUI = { api, confirmar, pedir, fugaz, cambiarConversacion, cortar, reanudar, botonTecla, fuera: () => fuera };
 })();

@@ -276,11 +276,11 @@ def test_el_diagnostico_para_una_incidencia_no_lleva_la_direccion_del_jetkvm():
 
 
 def test_el_diagnostico_publico_tapa_tambien_las_direcciones_viejas_de_la_bitacora():
-    from puente_kvm.comprobar import _sin_direcciones
+    from puente_kvm.comprobar import sin_direcciones
 
     texto = ("no conecta: el JetKVM no responde en http://10.0.0.9 (antes)\n"
              "acceso: https://mi-pc.cola-rara.ts.net y 192.168.0.4; el puente, http://127.0.0.1:8794")
-    limpio = _sin_direcciones(texto, "http://192.168.1.77")
+    limpio = sin_direcciones(texto, "http://192.168.1.77")
     for fuera in ("10.0.0.9", "cola-rara", "192.168.0.4"):
         assert fuera not in limpio
     assert "http://127.0.0.1:8794" in limpio  # la del propio puente no es de su red

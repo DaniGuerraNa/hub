@@ -231,6 +231,12 @@
          + `<span class="txt">${escapar(c.texto || '')}</span></button>`;
   }
 
+  /* Lo dictado lleva un micrófono tras su texto (C-0594, decisión 521), también
+   * si luego lo corregiste. El dato viene de la base: recargar lo conserva. */
+  const icoPorVoz = document.getElementById('sec-ico-por-voz');
+  const porVozHtml = (t) => (t.rol === 'dueno' && Number(t.por_voz)
+    ? `<span class="por-voz" role="img" aria-label="Dictado" title="Dictado">${icoPorVoz ? icoPorVoz.innerHTML.trim() : ''}</span>` : '');
+
   function pintar(nodo, t) {
     const aMedias = t.estado === 'escribiendo' && !!t.texto;
     nodo.className = `burbuja ${t.rol}` + (t.estado === 'error' ? ' error' : '') + (t.estado === 'escribiendo' ? ' escribiendo' : '')
@@ -249,7 +255,7 @@
     }
     nodo.dataset.texto = t.texto || '';
     nodo.dataset.rol = t.rol;
-    nodo.innerHTML = citaHtml(t.cita) + formatear(t.texto || '') + adjuntosHtml(t.adjuntos)
+    nodo.innerHTML = citaHtml(t.cita) + formatear(t.texto || '') + porVozHtml(t) + adjuntosHtml(t.adjuntos)
                      + (t.estado === 'listo' && t.texto
                         ? '<button type="button" class="citar" data-citar aria-label="Responder a este mensaje"'
                           + ' title="Responder a este mensaje (o doble clic al lado)">↩</button>' : '');
@@ -272,7 +278,7 @@
     try { cita = JSON.parse(n.dataset.cita || 'null'); } catch (e) { /* cita rota: sin cita */ }
     pintar(n, { id: n.dataset.turno, hilo: n.dataset.hilo, rol: n.classList.contains('dueno') ? 'dueno' : 'secretario',
                 texto: n.dataset.texto, tarjetas, adjuntos, cita, estado: n.dataset.estado,
-                modelo: n.dataset.modelo, segundos: n.dataset.segundos });
+                modelo: n.dataset.modelo, segundos: n.dataset.segundos, por_voz: n.dataset.porVoz });
   });
   /* Pegado al final (C-0303). Bajar una vez al cargar no basta: lo que llega
    * después cambia el alto —el globo «Te espera» sale encima y encoge el chat
@@ -1102,6 +1108,8 @@
   }
   async function enviarYa(texto, conCita = true, dictado = false, delCuadro = false) {
     texto = (texto || '').trim();
+    // Antes de esperar a las subidas: vale lo que había al mandar (C-0594).
+    const porVoz = !!texto && (dictado || (delCuadro && vozEnCuadro));
     const pendiente = { texto, conCita, dictado, delCuadro };
     if (subidas.length) {
       avisar('terminando de subir…');
@@ -1118,6 +1126,7 @@
     // `voz`: se le va a leer, en el modo voz o con la casilla (VOZ-23).
     const cuerpo = { texto, voz: continuo || leerEnVoz() };
     if (dictado) cuerpo.dictado = true;
+    if (porVoz) cuerpo.por_voz = true;
     // Lo que pregunta «Guíame» no contesta a nada: la cita espera a lo suyo.
     if (cita && conCita) cuerpo.responde_a = cita.id;
     const mandados = adjuntos.map(a => a.ruta);
@@ -1140,6 +1149,7 @@
       despachado(pendiente);
       cuadro.value = '';
       dictadoEnCuadro = null;
+      vozEnCuadro = false;
       cuadro.style.height = '';
       if (conCita) quitarCita();
       // Sólo lo mandado: lo que terminó de subir mientras tanto espera al siguiente.
@@ -1159,6 +1169,14 @@
   /* Lo dictado al cuadro (C-0291): si se manda tal cual, sigue siendo lo que
    * oyó Whisper y va marcado; si lo tocó, ya es suyo. */
   let dictadoEnCuadro = null;
+  /* Si lo del cuadro lleva algo dictado (C-0594), para el icono: corregirlo no
+   * lo quita; vaciar el cuadro, sí, y seleccionarlo todo para escribir o pegar
+   * encima es vaciarlo. */
+  let vozEnCuadro = false;
+  cuadro.addEventListener('beforeinput', () => {
+    if (cuadro.value && cuadro.selectionStart === 0 && cuadro.selectionEnd === cuadro.value.length) vozEnCuadro = false;
+  });
+  cuadro.addEventListener('input', () => { if (!cuadro.value.trim()) vozEnCuadro = false; });
   const enviarCuadro = () => enviar(cuadro.value, true, dictadoEnCuadro !== null && cuadro.value === dictadoEnCuadro, true);
   // Lo decide lo que hay ahora y no cómo quedó pintado: un texto dictado al
   // cuadro no dispara `input`, y el botón no puede tragarse lo que él escribió.
@@ -1495,6 +1513,7 @@
     cuadro.value = (cuadro.value ? cuadro.value + ' ' : '') + d.texto;
     pintarEnviar();
     dictadoEnCuadro = cuadro.value;
+    if (String(d.texto || '').trim()) vozEnCuadro = true;
     cuadro.focus();
     if (estado) estado.textContent = 'revísalo y pulsa Enviar';
   }

@@ -38,6 +38,24 @@ def test_la_base_vive_en_su_carpeta_y_no_en_hub_db(con):
         assert not tablas & {"evento", "turno", "compromiso", "bitacora"}
 
 
+def test_una_memoria_de_antes_gana_la_columna_por_voz_sin_perder_sus_mensajes(tmp_path):
+    """C-0594: lo de antes no se sabe si se dictó, y queda sin marca. Abrirla otra vez no cambia nada."""
+    ruta = tmp_path / "vieja.db"
+    c = memoria.conectar(ruta)
+    c.execute("INSERT INTO hilo (id, abierto, ultimo) VALUES (1, 'x', 'x')")
+    for texto, voz in (("lo de ayer", 0), ("lo del modo voz", 1)):
+        c.execute("INSERT INTO turno (hilo, rol, texto, voz, creado) VALUES (1, 'dueno', ?, ?, 'x')", (texto, voz))
+    c.execute("ALTER TABLE turno DROP COLUMN por_voz")
+    antes = [tuple(f) for f in c.execute("SELECT * FROM turno ORDER BY id")]
+    c.close()
+    for _ in range(2):
+        c = memoria.conectar(ruta)
+        filas = c.execute("SELECT * FROM turno ORDER BY id").fetchall()
+        assert [f["por_voz"] for f in filas] == [0, 0]
+        assert [tuple(f)[:len(antes[0])] for f in filas] == antes
+        c.close()
+
+
 def test_un_evento_repetido_no_se_guarda_dos_veces(con):
     assert memoria.guardar_evento(con, _ev(1, "hola")) is not None
     assert memoria.guardar_evento(con, _ev(1, "hola")) is None
@@ -167,3 +185,29 @@ def test_una_asignacion_en_forma_de_json_tambien_se_tapa(texto):
 def test_lo_que_cuenta_tokens_no_es_una_llave():
     texto = '{"input_tokens": 123456, "cache_read_input_tokens": 654321, "max_tokens": 4096, "token_count": 999999}'
     assert memoria.ocultar_secretos(texto) == texto
+
+
+def test_dos_procesos_que_abren_a_la_vez_una_base_de_antes_no_se_estorban(tmp_path):
+    """Al actualizar, `hub-web` y `hub-secretario` abren la memoria casi a la vez, y
+    los dos ven que falta la columna: el segundo no puede morir por eso (C-0594)."""
+    import sqlite3
+    import subprocess
+    import sys
+
+    for vuelta in range(4):
+        r = tmp_path / f"m{vuelta}.db"
+        memoria.conectar(r).close()
+        with sqlite3.connect(r) as con:
+            con.execute("ALTER TABLE turno DROP COLUMN por_voz")
+        orden = ("import sys, time; from hub.secretario import memoria; print('ya', flush=True); sys.stdin.readline();"
+                 f" memoria.conectar({str(r)!r}).close()")
+        dos = [subprocess.Popen([sys.executable, "-c", orden], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True) for _ in range(2)]
+        for p in dos:
+            p.stdout.readline()
+        for p in dos:
+            p.stdin.write("\n")
+            p.stdin.flush()
+        assert [(p.communicate(timeout=30)[1], p.returncode) for p in dos] == [("", 0), ("", 0)]
+        with sqlite3.connect(r) as con:
+            assert "por_voz" in {f[1] for f in con.execute("PRAGMA table_info(turno)")}

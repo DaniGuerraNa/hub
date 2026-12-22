@@ -66,6 +66,8 @@ def _cargar_cuda() -> None:
                     pass
 
 
+#: A cuántas muestras por segundo decodifica el audio `faster_whisper`.
+MUESTRAS_S = 16000
 #: El tipo de cálculo de siempre en cada sitio, si no se pide otro.
 TIPO_GPU = "float16"
 TIPO_CPU = "int8"
@@ -133,6 +135,59 @@ def _glosario(pedido) -> tuple[dict, str]:
             or len(texto) > TOPE_GLOSARIO:
         return {}, "no"
     return {"hotwords" if modo == "hotwords" else "initial_prompt": texto.strip()}, modo
+
+
+# ── Los tramos en los que Whisper no se cree a sí mismo (C-0605) ─────────────
+# Con un tramo que se repite o en el que no confía, `transcribe` lo reintenta
+# subiendo la temperatura hasta 1,0, que es elegir palabras casi al azar; y si
+# ninguna convence, se queda con una de ésas. Pasa en la última ventana de un
+# dictado largo, con poca voz dentro: arrastra el texto de antes y se engancha.
+# Quitar sólo el azar deja el bucle («no, no, no…»); quitar siempre el contexto
+# pierde el glosario desde la segunda ventana. Se rehace aparte sólo ese tramo.
+AZAR = 0.4            # hasta aquí un reintento aún sigue lo que se oye
+BUCLE = 2.4           # la compresión con la que Whisper da un texto por repetido
+CONFIANZA = -1.0      # la suya, por debajo de la cual reintenta
+
+
+def _creible(t) -> bool:
+    return getattr(t, "compression_ratio", 0) <= BUCLE and getattr(t, "avg_logprob", 0) >= CONFIANZA
+
+
+def _dudoso(t) -> bool:
+    return getattr(t, "temperature", 0) > AZAR or not _creible(t)
+
+
+def _sin_tramos_al_azar(modelo, audio: str, trozos: list, pedido: dict) -> tuple[list, int]:
+    """Los trozos, con cada tramo dudoso vuelto a oír solo: sin el texto de
+    antes, con el glosario y sin azar. Devuelve también cuántos rehízo.
+
+    Lo que siga sin ser creíble se quita. Si no sale nada, vale lo primero que
+    se oyó, pero sólo una frase en la que confiaba: un «Gracias.» suelto es lo
+    que Whisper dice cuando no hay nadie hablando."""
+    if not any(_dudoso(t) for t in trozos):
+        return trozos, 0
+    from faster_whisper.audio import decode_audio
+
+    onda, salida, rehechos, i = decode_audio(audio), [], 0, 0
+    while i < len(trozos):
+        if not _dudoso(trozos[i]):
+            salida.append(trozos[i])
+            i += 1
+            continue
+        j = i
+        while j < len(trozos) and _dudoso(trozos[j]):
+            j += 1
+        desde = int((trozos[i - 1].end if i else 0) * MUESTRAS_S)
+        hasta = int(trozos[j].start * MUESTRAS_S) if j < len(trozos) else len(onda)
+        nuevos: list = []
+        if hasta - desde > MUESTRAS_S // 10:
+            nuevos = list(modelo.transcribe(onda[desde:hasta], **{
+                **pedido, "condition_on_previous_text": False, "temperature": [0.0, 0.2, AZAR]})[0])
+        salida += [t for t in nuevos if _creible(t)] or [
+            t for t in trozos[i:j] if _creible(t) and len(t.text.split()) > 3]
+        rehechos += 1
+        i = j
+    return salida, rehechos
 
 
 def _disponibles(nombres: list[str]) -> dict:
@@ -273,13 +328,19 @@ def main() -> int:
                     else:
                         t0 = time.perf_counter()
                         extra, glosario = _glosario(pedido.get("glosario"))
-                        trozos, info = modelo.transcribe(str(audio), language=idioma, vad_filter=True, **extra)
+                        como = {"language": idioma, "vad_filter": True, **extra}
+                        trozos, info = modelo.transcribe(str(audio), **como)
+                        trozos, rehechos = list(trozos), 0
+                        try:
+                            trozos, rehechos = _sin_tramos_al_azar(modelo, str(audio), trozos, como)
+                        except Exception as exc:  # noqa: BLE001 — repasar es un extra: el texto ya está
+                            print(f"no se pudo repasar un tramo ({type(exc).__name__})", file=sys.stderr, flush=True)
                         texto = " ".join(t.text.strip() for t in trozos).strip()
                         # Lo que se midió, nunca el texto (C-0246). El generador de
                         # `transcribe` es perezoso: el tiempo cuenta tras leerlo entero.
                         respuesta = {"texto": texto, "medidas": {
                             "ms_whisper": round((time.perf_counter() - t0) * 1000),
-                            "modelo": args.modelo, "tipo": tipo, "dispositivo": dispositivo,
+                            "modelo": args.modelo, "tipo": tipo, "dispositivo": dispositivo, "rehechos": rehechos,
                             "s_audio": _segundos(getattr(info, "duration", None)),
                             "s_voz": _segundos(getattr(info, "duration_after_vad", None)),
                             # Lo que se aplicó de verdad: el banco lo comprueba (C-0036).

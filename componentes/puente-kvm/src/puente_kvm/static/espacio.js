@@ -10,6 +10,7 @@
 
   const $ = (s, r) => (r || document).querySelector(s);
   const UI = window.PuenteUI;
+  const V = window.PuenteVista;
   const marco = $('#marco');
   const rejilla = $('#espacio');
 
@@ -91,6 +92,7 @@
   });
 
   let ws = null;
+  let cortada = false, cerradaPor = '', recibidos = 0;
   let espera = 500;
   const placa = $('#placa-terminal');
   const codificar = new TextEncoder();
@@ -98,12 +100,47 @@
   function estadoTerminal(texto, clase) {
     placa.textContent = texto;
     placa.className = 'placa ' + clase;
+    pintarSinConexion();
   }
 
+  // Con el dedo la placa no cabe, y con el teclado abierto no hay ni barra: si no hay
+  // conexión se dice encima del cuadro de escribir. Un WebSocket sin cobertura sigue
+  // «abierto» durante minutos: lo que avisa es que el puente deje de contestar.
+  const CALLADO_MS = 4500;
+  const sinConexion = $('#terminal-sin-conexion');
+  let oido = performance.now(), desdeCuando = 0;
+  const callado = () => !document.hidden && performance.now() - oido > CALLADO_MS;
+  function pintarSinConexion() {
+    const mal = !cerradaPor && aLaVista() && (callado() || !ws || ws.readyState !== 1);
+    if (!mal) { desdeCuando = 0; sinConexion.hidden = true; return; }
+    desdeCuando = desdeCuando || performance.now();
+    // Al abrirla se conecta en nada: decirlo entonces sería un parpadeo.
+    if (performance.now() - desdeCuando < 900 && !callado()) return;
+    sinConexion.textContent = callado() ? 'Sin conexión con el puente: lo que escribas se queda aquí'
+      : cortada ? 'El puente se está reiniciando…' : 'Volviendo a conectar con Claude: lo que escribas se queda aquí';
+    sinConexion.hidden = false;
+  }
+  setInterval(pintarSinConexion, 500);
+  document.addEventListener('puente-estado', () => { oido = performance.now(); });
+
+  // En estrecho hay una pestaña para cada parte; en ancho, las dos a la vez, salvo
+  // plegada o apartada por la pantalla grande.
+  let pestana = leer('puente.pestana', 'mac') === 'claude' ? 'claude' : 'mac';
+  const aLaVista = () => (V.estrecho() ? pestana === 'claude'
+    : !rejilla.classList.contains('plegado') && !document.body.classList.contains('pantalla-grande'));
+  let anchoEncajado = 0;
+
   function encajar() {
-    // Plegada o apartada por la pantalla grande, la terminal mide cero: encajarla
-    // ahí le quitaría columnas a la sesión de Claude, que se repinta a lo estrecho.
-    if (rejilla.classList.contains('plegado') || document.body.classList.contains('pantalla-grande')) return;
+    // Sin verse, la terminal mide cero: encajarla ahí le quitaría columnas a la
+    // sesión de Claude, que se repinta a lo estrecho.
+    if (!aLaVista()) return;
+    // Con el teclado del teléfono abierto queda la mitad de alto: decírselo a tmux
+    // repintaría la conversación entera dos veces por mensaje, y encogería también
+    // la de la PC. Se queda como estaba y terminal-tactil.js enseña su final. Sí se
+    // encaja si cambió el ancho: es que giraron el teléfono.
+    const ancho = $('#terminal').clientWidth;
+    if (V.tactil() && ancho === anchoEncajado && window.PuenteTerminalTactil && window.PuenteTerminalTactil.escribiendo()) return;
+    anchoEncajado = ancho;
     try { ajuste.fit(); } catch (e) { return; }
     // Si aun así la pantalla de xterm no cabe en su caja, se quitan columnas:
     // una letra cortada en silencio es peor que una columna de menos.
@@ -113,12 +150,78 @@
     while (pantalla && caja && pantalla.offsetWidth > caja.clientWidth - celda * 1.5 && term.cols > 20 && guardia-- > 0) {
       term.resize(term.cols - 1, term.rows);
     }
+    decirTamano();
+  }
+  function decirTamano() {
     if (ws && ws.readyState === 1) ws.send(JSON.stringify({ filas: term.rows, columnas: term.cols }));
   }
 
   // Cortada mientras el puente se reinicia (app.js, «Reiniciar el puente»): no
   // se reengancha al viejo mientras para; al reanudar, al nuevo.
-  let cortada = false;
+  // (Es `cortada`, de arriba.)
+
+  // Un 1013 (el hub no contesta ahora) es un corte como otro: se reintenta, cada vez
+  // más despacio. Cerrada con motivo (C-0601 del hub): 4410, el hub tiene cerrada la terminal
+  // remota; 4403, este aparato ya no puede entrar. No se reintenta en bucle: se
+  // dice qué hacer, y se prueba al volver a la página, con el botón, o cuando el
+  // estado diga que ya está abierta.
+  const cajaCerrada = $('#terminal-cerrada');
+  let cerradaEn = 0;
+  function cerradaCon(motivo, dicho) {
+    cerradaPor = motivo;
+    cerradaEn = Date.now();
+    ws = null;
+    const deLaTerminal = motivo === 'terminal';
+    const hub = (UI.fuera() || {}).hub || '';
+    $('#terminal-cerrada-titulo').textContent = deLaTerminal ? 'La terminal está cerrada a propósito.'
+      : 'Este aparato ya no puede entrar.';
+    $('#terminal-cerrada-texto').textContent = deLaTerminal
+      ? 'Ábrela en el hub, en la pantalla «Puente KVM». La conversación con Claude sigue ahí: al volver aquí la verás donde estaba.'
+      : dicho || 'Lo quitaron en el hub, o se apagó «Usar el puente completo desde fuera». En casa, desde la PC, se vuelve a permitir.';
+    const enlace = $('#terminal-cerrada-hub');
+    enlace.hidden = !deLaTerminal || !/^https?:\/\//.test(hub);
+    if (!enlace.hidden) enlace.href = hub.replace(/\/+$/, '') + '/puente';
+    cajaCerrada.hidden = false;
+    estadoTerminal('cerrada', 'riesgo');
+  }
+  function volverAProbar() {
+    if (!cerradaPor || cortada) return;
+    cerradaPor = '';
+    espera = 500;
+    abrirSiToca();
+  }
+  // Si se cierra antes de abrirse, el navegador no da el código: se pregunta.
+  async function porQueNoAbre() {
+    // Con plazo: sin cobertura esta pregunta no acabaría nunca, y con ella pendiente
+    // no se vuelve a intentar.
+    const plazo = new AbortController();
+    const reloj = setTimeout(() => plazo.abort(), 5000);
+    try {
+      const r = await fetch('/api/estado', { signal: plazo.signal });
+      if (r.status === 403) return 'aparato';
+      const f = r.ok ? (await r.json()).fuera : null;
+      return f && f.terminal === false ? 'terminal' : '';
+    } catch (e) { return ''; } finally { clearTimeout(reloj); }  // el puente se reinicia: se reintenta
+  }
+  // Volver a la página (de otra app, de la pantalla apagada): no se espera al
+  // siguiente intento. Y tras un rato fuera, la conexión del teléfono suele estar
+  // muerta sin que se sepa: se hace otra. La conversación vive en tmux.
+  let escondidaEn = 0;
+  function volver() {
+    if (cerradaPor) { volverAProbar(); return; }
+    const fuera = escondidaEn ? Date.now() - escondidaEn : 0;
+    escondidaEn = 0;
+    if (!V.tactil() || cortada) return;
+    if (ws && (ws.readyState > 1 || fuera > 15000)) { const v = ws; ws = null; v.close(); }
+    if (!ws) { espera = 500; abrirSiToca(); }
+  }
+
+  // En estrecho se conecta la primera vez que se abre su pestaña, y no se vuelve a
+  // enganchar con ella escondida: tmux tomaría el tamaño con que nace la conexión.
+  function abrirSiToca() {
+    if (ws || cortada || cerradaPor || (V.estrecho() && !aLaVista())) return;
+    conectar();
+  }
 
   function conectar() {
     const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
@@ -126,24 +229,44 @@
     ws = este;
     este.binaryType = 'arraybuffer';
     estadoTerminal('conectando…', 'espera');
+    let abrio = false;
+    // Sin cobertura, el navegador puede tardar minutos en rendirse.
+    const plazo = setTimeout(() => { if (este.readyState === 0) este.close(); }, 8000);
     este.onopen = () => {
-      espera = 500;
+      abrio = true;
+      clearTimeout(plazo);
       estadoTerminal('conectada', 'ok');
       encajar();
-      term.focus();
+      // Una conexión nueva nace a 120 columnas. Con el teclado abierto no se encaja,
+      // pero el tamaño que ya tenía hay que decírselo, o Claude pinta a lo ancho.
+      decirTamano();
+      if (!V.tactil()) term.focus();  // con el dedo, el foco es del cuadro de escribir
     };
     este.onmessage = (ev) => {
+      if (ws !== este) return;  // ya hay otra
+      espera = 500;  // al primer dato, no al abrir: puede abrirse sólo para decir que no
+      recibidos++;
+      oido = performance.now();
+      cajaCerrada.hidden = true;
       term.write(typeof ev.data === 'string' ? ev.data : new Uint8Array(ev.data));
     };
-    este.onclose = () => {
+    este.onclose = async (ev) => {
+      clearTimeout(plazo);
       if (ws !== este) return;  // ya hay otra: la de reanudar
-      if (cortada) { estadoTerminal('en pausa', 'espera'); return; }
+      if (cortada) { ws = null; estadoTerminal('en pausa', 'espera'); return; }
+      const motivo = ev.code === 4410 ? 'terminal' : ev.code === 4403 ? 'aparato' : abrio ? '' : await porQueNoAbre();
+      if (ws !== este) return;
+      // El motivo viaja recortado a lo que cabe en un cierre: a medias, mejor el nuestro.
+      if (motivo) { cerradaCon(motivo, /[.]$/.test(ev.reason || '') ? ev.reason : ''); return; }
+      ws = null;
       estadoTerminal('reconectando…', 'riesgo');
-      setTimeout(conectar, espera);
+      setTimeout(abrirSiToca, espera);
       espera = Math.min(espera * 2, 8000);
     };
   }
-  term.onData((d) => { if (ws && ws.readyState === 1) ws.send(codificar.encode(d)); });
+  const abierta = () => !!ws && ws.readyState === 1;
+  const mandar = (d) => { if (abierta()) ws.send(codificar.encode(d)); };
+  term.onData(mandar);
   term.onBinary((d) => {
     if (!ws || ws.readyState !== 1) return;
     const b = new Uint8Array(d.length);
@@ -156,9 +279,18 @@
   // reinicio del puente, y reengancharla tras reabrir la conversación.
   window.PuenteTerminal = {
     escribir(texto) {
-      if (ws && ws.readyState === 1) ws.send(codificar.encode(texto));
+      if (V.tactil() && window.PuenteTerminalTactil) {  // en su cuadro: ahí se completa y se envía
+        ponerPestana('claude');
+        window.PuenteTerminalTactil.proponer(texto);
+        return;
+      }
+      mandar(texto);
       term.focus();
     },
+    term, mandar, encajar,
+    abierta: () => abierta() && !callado(),
+    // Para saber si lo mandado llegó: qué conexión es, y cuánto se ha recibido.
+    conexion: () => ws, recibidos: () => recibidos,
     cortar() {
       cortada = true;
       if (ws) ws.close();
@@ -167,7 +299,8 @@
       if (!cortada) return;
       cortada = false;
       espera = 500;
-      conectar();
+      ws = null;  // la de antes puede estar aún cerrándose
+      abrirSiToca();
     },
     reenganchar() { reenganchar(); },
   };
@@ -181,22 +314,63 @@
     },
   };
 
-  new ResizeObserver(() => encajar()).observe($('#terminal'));
-  conectar();
+  // Con el dedo, los cambios de tamaño vienen a ráfagas (la barra de direcciones, el
+  // teclado que sube): sólo cuenta el último.
+  let relojEncaje = 0;
+  new ResizeObserver(() => {
+    if (!V.tactil()) { encajar(); return; }
+    clearTimeout(relojEncaje);
+    relojEncaje = setTimeout(encajar, 250);
+  }).observe($('#terminal'));
+
+  // ── las pestañas de la pantalla estrecha ─────────────────────────────────
+  const botonesPestana = Array.from(document.querySelectorAll('[role=tab][data-pestana]'));
+  function pintarPestana() {
+    document.body.dataset.pestana = pestana;
+    for (const b of botonesPestana) b.setAttribute('aria-selected', b.dataset.pestana === pestana ? 'true' : 'false');
+  }
+  function ponerPestana(cual) {
+    pestana = cual;
+    guardar('puente.pestana', cual);
+    pintarPestana();
+    if (!aLaVista()) { if (document.activeElement) document.activeElement.blur(); return; }
+    abrirSiToca();
+    requestAnimationFrame(encajar);
+  }
+  for (const b of botonesPestana) b.addEventListener('click', () => ponerPestana(b.dataset.pestana));
+  // Lo que se abre en el marco, en estrecho, es para verlo: a su pestaña.
+  function verMarco() { if (V.estrecho()) ponerPestana('mac'); }
+  for (const a of document.querySelectorAll('[data-nav]')) a.addEventListener('click', verMarco);
+
+  // Plegar es de la pantalla ancha: en estrecho escondería la terminal en su pestaña.
+  function acomodar() {
+    rejilla.classList.toggle('plegado', !V.estrecho() && leer('puente.plegado', '0') === '1');
+    abrirSiToca();
+    requestAnimationFrame(encajar);
+  }
+  pintarPestana();
+  document.addEventListener('puente-vista', acomodar);
+  acomodar();
+
+  $('#terminal-reintentar').addEventListener('click', volverAProbar);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { escondidaEn = Date.now(); return; }
+    oido = performance.now();
+    volver();
+  });
+  window.addEventListener('focus', volver);
+  document.addEventListener('puente-estado', (e) => {
+    // El estado dice si ya está abierta, y sólo contesta a quien puede entrar. Con un
+    // respiro: si dijera una cosa y la terminal otra, sería un bucle de una por segundo.
+    if (!cerradaPor || Date.now() - cerradaEn < 5000) return;
+    const f = e.detail.fuera;
+    if (cerradaPor === 'aparato' || (f && f.terminal)) volverAProbar();
+  });
 
   // ── reparto entre el puente y la terminal ───────────────────────────────
   const anchoGuardado = leer('puente.dock', '');
   if (anchoGuardado) rejilla.style.setProperty('--ancho-dock', anchoGuardado);
-  const altoGuardado = leer('puente.dock.alto', '');
-  if (altoGuardado) rejilla.style.setProperty('--alto-dock', altoGuardado);
-  if (leer('puente.plegado', '0') === '1') rejilla.classList.add('plegado');
-
-  // En pantallas estrechas el puente y la terminal van uno encima del otro
-  // (ver app.css): el divisor reparte el alto en vez del ancho.
-  const apilado = window.matchMedia('(max-width: 900px)');
   const divisor = $('#divisor');
-  divisor.setAttribute('aria-orientation', apilado.matches ? 'horizontal' : 'vertical');
-  apilado.addEventListener('change', () => divisor.setAttribute('aria-orientation', apilado.matches ? 'horizontal' : 'vertical'));
   divisor.addEventListener('pointerdown', (e) => {
     e.preventDefault();
     divisor.setPointerCapture(e.pointerId);
@@ -206,11 +380,6 @@
   divisor.addEventListener('pointermove', (e) => {
     if (!divisor.classList.contains('arrastrando')) return;
     const r = rejilla.getBoundingClientRect();
-    if (apilado.matches) {
-      const px = Math.max(140, Math.min(r.bottom - e.clientY, r.height - 140));
-      rejilla.style.setProperty('--alto-dock', (px / r.height * 100).toFixed(1) + '%');
-      return;
-    }
     const px = Math.max(320, Math.min(r.right - e.clientX, r.width - 360));
     const pct = (px / r.width * 100).toFixed(1) + '%';
     rejilla.style.setProperty('--ancho-dock', pct);
@@ -219,8 +388,7 @@
     if (!divisor.classList.contains('arrastrando')) return;
     divisor.classList.remove('arrastrando');
     marco.style.pointerEvents = '';
-    if (apilado.matches) guardar('puente.dock.alto', rejilla.style.getPropertyValue('--alto-dock'));
-    else guardar('puente.dock', rejilla.style.getPropertyValue('--ancho-dock'));
+    guardar('puente.dock', rejilla.style.getPropertyValue('--ancho-dock'));
     encajar();
   };
   divisor.addEventListener('pointerup', soltar);
@@ -302,7 +470,9 @@
       if (abierta) fila.append(elemento('span', 'placa accion', 'abierta'));
       if (c.otra_carpeta) {
         const p = elemento('span', 'placa espera', 'otra carpeta');
-        p.title = 'Nació en ' + c.espacio + '; el espacio de trabajo ahora es ' + d.espacio + '. Claude Code la retoma igual, pero trabajará en la carpeta de ahora.';
+        // Desde fuera no vienen las rutas: se dice sin ellas.
+        p.title = (c.espacio && d.espacio ? 'Nació en ' + c.espacio + '; el espacio de trabajo ahora es ' + d.espacio + '.' : 'Nació en otra carpeta.')
+          + ' Claude Code la retoma igual, pero trabajará en la carpeta de ahora.';
         fila.append(p);
       }
       li.append(fila, elemento('span', 'sub', c.modelo_texto + (c.claude_code ? ' · Claude Code ' + c.claude_code : '') + ' · usada ' + haceCuanto(c.usada)));
@@ -391,7 +561,7 @@
     const t = document.createElement('span'); t.textContent = texto;
     const ir = document.createElement('button'); ir.className = 'cta'; ir.textContent = boton;
     const cerrar = document.createElement('button'); cerrar.textContent = '×'; cerrar.title = 'Cerrar';
-    ir.onclick = () => { marco.src = ruta; aviso.remove(); aviso = null; };
+    ir.onclick = () => { marco.src = ruta; verMarco(); aviso.remove(); aviso = null; };
     cerrar.onclick = () => { aviso.remove(); aviso = null; };
     aviso.append(t, ir, cerrar);
     document.body.appendChild(aviso);

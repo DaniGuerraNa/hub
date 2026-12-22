@@ -425,6 +425,19 @@ def cliente():
 CASA = {"Origin": "http://127.0.0.1:8787"}
 
 
+def test_la_pantalla_ensena_los_ultimos_dictados_sin_lo_que_se_dijo(cliente, sembrado):
+    """C-0594: quién dictó y cuánto, nunca el texto. Sin ninguno, no sale el apartado."""
+    from hub import vocabulario
+    assert "Últimos dictados" not in cliente.get("/voz/banco").text
+    vocabulario.registrar_dictado(origen="terminal", palabras=1234, s_audio=12.4, pares=2, modelo="large-v3-turbo")
+    vocabulario.registrar_dictado(origen="secretario", palabras=3)
+    html = cliente.get("/voz/banco").text.split("Últimos dictados")[1].split("</details>")[0]
+    filas = html.split("<tr>")[2:]
+    assert "Secretario" in filas[0] and "—" in filas[0]
+    for dato in ("Terminal", "12,4 s", "large-v3-turbo", "<td>2</td>"):
+        assert dato in filas[1], dato
+
+
 def test_la_pantalla_ensena_la_frase_y_el_progreso(cliente, sembrado):
     banco.guardar("pc", "a01", b"x", "a.webm", {})
     html = cliente.get("/voz/banco?aparato=pc").text

@@ -47,11 +47,13 @@ escribir comandos ni editar archivos:
    `uv run python -m hub.acceso alta "Móvil"` en la carpeta del hub. Con el hub
    en una máquina sin monitor, mira `14-maquina-aparte.md`. En la
    misma pantalla se ven los aparatos y se quitan: quitar uno surte efecto en
-   la petición siguiente.
+   la petición siguiente, y si tenía una terminal abierta se le corta en unos
+   segundos.
 
 **La terminal, además**, sólo se abre desde fuera con el interruptor «terminal
 remota» de Acceso. Viene apagado y **se apaga solo cada vez que el hub
-reinicia**. Desde esta máquina la terminal funciona siempre.
+reinicia**. Cerrarlo corta también, en unos segundos, las que ya estuvieran
+abiertas desde fuera. Desde esta máquina la terminal funciona siempre.
 
 **Qué no hace:** no abre ningún puerto ni configura la red privada por su
 cuenta; eso lo montas tú, con «Preparar con Claude» si quieres. Y no defiende de un aparato que ya esté dentro de tu red privada
@@ -93,7 +95,8 @@ y, debajo, su enlace, que empieza por `https://` y el nombre de la red
 privada. Con el aparato **conectado a Tailscale**, escanéalo con su cámara (o
 abre en él ese enlace) antes de 10 minutos: entra al hub y queda dado de
 alta. Sirve una sola vez. Los aparatos dados de alta salen debajo, y
-**«Quitar»** deja fuera a uno en la petición siguiente.
+**«Quitar»** deja fuera a uno en la petición siguiente y le corta en unos
+segundos la terminal que tuviera abierta.
 
 ### Acceso, paso a paso: «no me funciona el QR»
 

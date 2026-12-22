@@ -727,7 +727,8 @@ def test_la_terminal_sabe_que_cierre_significa_no_reintentes(cliente):
     falla nada, se queda reintentando. Se comprueba en el HTML servido porque
     el arnés de node se salta donde node no está instalado."""
     html = cliente.get("/trabajo?session=work").text
-    assert f"ev.code === {web.CIERRE_SIN_SESION}" in html
+    for codigo in (web.CIERRE_SIN_SESION, web.CIERRE_SIN_APARATO, web.CIERRE_TERMINAL_CERRADA):
+        assert f"ev.code === {codigo}" in html
 
 
 def test_la_documentacion_de_fastapi_no_se_sirve_porque_la_carga_de_un_cdn(cliente):

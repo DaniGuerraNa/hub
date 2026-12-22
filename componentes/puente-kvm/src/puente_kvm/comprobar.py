@@ -650,7 +650,7 @@ def informe(publico: bool = False) -> str:
     ]
     texto = "\n".join(lineas)
     if publico:
-        texto = _sin_direcciones(texto, d.get("url") or "")
+        texto = sin_direcciones(texto, d.get("url") or "")
     return texto
 
 
@@ -659,7 +659,7 @@ _URL = re.compile(r"https?://[^\s)»,]+")
 _TAILNET = re.compile(r"\b[\w-]+(?:\.[\w-]+)*\.ts\.net\b")
 
 
-def _sin_direcciones(texto: str, url: str) -> str:
+def sin_direcciones(texto: str, url: str) -> str:
     """Para una incidencia pública: ninguna dirección de la red de la persona. La de
     Ajustes y también las de antes, que siguen en la bitácora («no responde en …»)."""
     from urllib.parse import urlsplit
@@ -670,6 +670,21 @@ def _sin_direcciones(texto: str, url: str) -> str:
                      else "(una dirección)", texto)
     texto = _TAILNET.sub("(una dirección)", texto)
     return _IPV4.sub(lambda m: m.group(0) if m.group(0) == "127.0.0.1" else "(una dirección)", texto)
+
+
+# Una ruta en medio de un texto: desde la carpeta personal, o absoluta con dos
+# partes al menos. No la de una dirección (`http://127.0.0.1:8794/api/…`).
+_RUTA = re.compile(r"(?<![\w:/.~-])(?:~/|/[\w.@+-]+/)[\w.@+/-]*")
+
+
+def para_fuera(texto: str, url: str) -> str:
+    """Un texto para quien mira desde otro aparato: ni la dirección del JetKVM ni
+    las carpetas de este equipo. Las que se conocen, primero y enteras: pueden
+    llevar espacios."""
+    conocidas = {str(r) for r in (config.CODIGO, config.espacio(), config.hogar(), config.entorno())}
+    for ruta in sorted(conocidas | {_casa(r) for r in conocidas}, key=len, reverse=True):
+        texto = re.sub(re.escape(ruta) + r"[\w.@+/-]*", "(una carpeta)", texto)
+    return sin_direcciones(_RUTA.sub("(una carpeta)", _casa_en_texto(texto)), url)
 
 
 def diagnostico(args: list[str]) -> int:

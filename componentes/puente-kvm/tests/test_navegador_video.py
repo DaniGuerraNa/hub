@@ -192,6 +192,7 @@ def test_el_mando_sobre_el_canvas_llega_al_aparato_donde_se_ve(pagina):  # noqa:
         pagina.goto(base + "/panel")
         pagina.wait_for_selector(EN_VIDEO, timeout=15000)
         pagina.click("#mando-usar")
+        pagina.wait_for_selector("#pantalla.usando")
         r = pagina.locator("#directo-video").bounding_box()
         pagina.mouse.click(r["x"] + r["width"] * 0.5, r["y"] + r["height"] * 0.5)
         pagina.keyboard.type("hola")
@@ -225,6 +226,7 @@ def test_con_el_video_el_zoom_llega_al_tamano_real_y_el_clic_cae_donde_se_ve(pag
         # El vídeo ya llega entero: no se piden imágenes a su tamaño real por detrás.
         assert pagina.locator("#directo").get_attribute("src") is None
         pagina.click("#mando-usar")
+        pagina.wait_for_selector("#pantalla.usando")
         pagina.evaluate("document.querySelector('#pantalla').scrollLeft = 500")
         r = pagina.locator("#directo-video").bounding_box()
         pagina.mouse.click(400, 300)
@@ -239,6 +241,7 @@ def test_con_medir_la_pantalla_dice_cuantos_fotogramas_pinta_y_el_retraso_del_pu
         pagina.goto(base + "/panel?medir=1")
         pagina.wait_for_selector(EN_VIDEO, timeout=15000)
         pagina.click("#mando-usar")
+        pagina.wait_for_selector("#pantalla.usando")
         r = pagina.locator("#directo-video").bounding_box()
         for i in range(8):
             pagina.mouse.move(r["x"] + r["width"] * (0.3 + i * 0.07), r["y"] + r["height"] * 0.5, steps=2)

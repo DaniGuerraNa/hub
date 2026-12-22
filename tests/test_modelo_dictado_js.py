@@ -192,6 +192,8 @@ CAJA = """
   globalThis.ver = () => {
     registro.oculta = caja.hidden;
     registro.filas = caja.hijos.filter(h => h.className === 'md-palabra').map(f => f.hijos.map(x => x.textContent));
+    const p = caja.hijos.find(h => h.className === 'plegable-menu');
+    registro.plegado = p ? p.hijos.map(h => h.hijos.length ? h.hijos.map(x => x.textContent) : [h.textContent]) : [];
     registro.pie = caja.hijos.length ? caja.hijos[caja.hijos.length - 1].textContent : '';
   };
 """
@@ -253,3 +255,42 @@ def test_si_no_se_pudo_guardar_dice_por_que_y_deja_la_fila(tmp_path):
         "ok": False, "error": "la lista está llena", **VOCABULARIO}})
     assert r["errores"] == [] and len(r["filas"]) == 2
     assert r["pie"] == "No se guardó: la lista está llena."
+
+
+JUEZ = {"candidatos": [], "hay_mas": False, "aprendido": False,
+        "juez": {"encendido": True, "puede": True, "hizo": [
+            {"id": 7, "palabra": "nzxt", "propuesta": "", "que": "aceptada"},
+            {"id": 6, "palabra": "waf", "propuesta": "", "que": "descartada"}]}}
+
+
+def test_el_menu_ensena_al_juez_lo_que_hizo_y_contar_lo_escrito(tmp_path):
+    """Decisión 520: lo que decide el modelo se ve en el mismo sitio, con su «Deshacer»."""
+    r = ejecutar(GUION, tmp_path, previo=CAJA, accion=ABRE, respuestas={
+        "GET /api/voz/estado": ESTADO, "GET /api/voz/vocabulario": JUEZ})
+    assert r["errores"] == [] and r["oculta"] is False
+    assert r["filas"] == [["Contar también lo que has escrito a Claude", "Contar"],
+                          ["Claude revisa esta lista", "Apagar"],
+                          ["Claude añadió nzxt", "Deshacer"]]
+    assert r["plegado"] == [["Claude descartó 1"], ["waf", "Recuperar"]]
+
+
+def test_apagado_dice_que_le_llegaria_a_claude_antes_de_encenderlo(tmp_path):
+    r = ejecutar(GUION, tmp_path, previo=CAJA, accion=ABRE, respuestas={
+        "GET /api/voz/estado": ESTADO, "GET /api/voz/vocabulario": {
+            **JUEZ, "aprendido": True, "juez": {"encendido": False, "puede": True, "hizo": []}}})
+    assert r["filas"] == [["Que Claude revise esta lista", "Encender"]]
+    assert "nunca frases" in r["pie"]
+
+
+def test_deshacer_manda_la_fila_una_sola_vez_y_dice_lo_que_paso(tmp_path):
+    r = ejecutar(GUION, tmp_path, previo=CAJA, respuestas={"POST /api/voz/vocabulario/deshacer": {
+        "ok": True, "dicho": "«nzxt» ya no está en el dictado.", "candidatos": [], "hay_mas": False}}, accion="""
+      const m = document.querySelectorAll('[data-modelo-dictado]')[0];
+      const b = { dataset: { mdHace: 'deshacer', mdValor: '7' }, disabled: false };
+      const pulsar = () => m.disparar('click', { target: { closest: (s) => s === '[data-md-hace]' ? b : null } });
+      pulsar(); pulsar();
+      setTimeout(ver, 10);
+    """)
+    assert r["errores"] == []
+    assert r["enviados"] == [{"url": "/api/voz/vocabulario/deshacer", "metodo": "POST", "cuerpo": "id=7"}]
+    assert r["pie"] == "«nzxt» ya no está en el dictado."

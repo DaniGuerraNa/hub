@@ -13,9 +13,11 @@ reinicia. El hub sólo enseña cómo está y te lleva a él.
 Mac simulado que trae el puente. Qué está medido, qué no y cómo probarlo con
 el aparato delante: `componentes/puente-kvm/docs/pruebas-con-el-aparato.md`.
 
-🔴 **Su web no se publica ni se reenvía**, tampoco con `tailscale serve`:
-dentro hay una terminal con Claude Code que teclea en otra máquina. Escucha
-sólo en `127.0.0.1` y así se queda.
+🔴 **La dirección de su web en la PC no se publica ni se reenvía**, tampoco con
+`tailscale serve`: ahí no se pregunta qué aparato entra, y dentro hay una
+terminal con Claude Code que teclea en otra máquina. Escucha sólo en
+`127.0.0.1` y así se queda. Para usarlo desde otro aparato está su otro puerto,
+que sí pregunta: «Usarlo entero desde el teléfono u otro aparato», abajo.
 
 ## Viene apagado
 
@@ -31,10 +33,13 @@ instalación. Encendida, sale en el menú (Agentes) y su pantalla es
   Mac simulado), si llega a él y quién tiene el teclado del Mac (la persona,
   Claude porque la persona se lo dio, o nadie tras «Parar»). Para volver a
   mirar, «Volver a mirar».
-- **«Abrir el puente»**, en una pestaña aparte y **sólo desde la PC donde
-  corre**. Su web escucha sólo en esa máquina y no pasa por la puerta del hub
-  (Acceso): desde el teléfono u otro aparato ves cómo está y nada más, ni el
-  botón ni la dirección.
+- **«Abrir el puente»**, en una pestaña aparte. En la PC donde corre sale
+  siempre que conteste; desde el teléfono u otro aparato, sólo si encendiste
+  usarlo completo desde fuera (abajo). Si no, ahí sale «Ver el Mac».
+- **«La terminal desde fuera está cerrada»**, sólo desde otro aparato: el botón
+  que la abre, que hace falta para el Claude del puente.
+- **«Usarlo desde el teléfono u otro aparato»**, sólo en la PC: qué está
+  encendido y «Preparar con Claude» para publicarlo en tu red privada.
 - **Lo que le falta**, mientras falte algo, con «Preparar con Claude».
 
 En la pantalla del puente, la imagen del Mac es **el vídeo del JetKVM tal
@@ -296,11 +301,12 @@ aviso a tu teléfono, sin lo que te escribieron.
 - **Ver el Mac desde el teléfono.** Desde un teléfono dado de alta en
   Acceso, en la pantalla Puente KVM del hub, «Ver el Mac»: la pantalla del
   Mac, que se renueva cada 2 s (con «Acercar» para leer), y lo nuevo de
-  Teams. Desde allí no se escribe nada en el Mac, ni se llega a la web del
-  puente ni a la terminal de Claude. La primera vez, en la PC, en esa misma
-  pantalla, «Ver el Mac desde el teléfono» → «Preparar con Claude»: publica
-  en tu red privada sólo el puerto del teléfono del puente (8797), nunca su
-  web. **Viene apagado**: se enciende desde el propio teléfono («Ver el
+  Teams. Desde allí no se escribe nada en el Mac: para manejarlo está «Abrir
+  el puente», con su propio interruptor («Usarlo entero desde el teléfono u
+  otro aparato», abajo). La primera vez, en la PC, en esa misma
+  pantalla, «Usarlo desde el teléfono u otro aparato» → «Preparar con Claude»:
+  publica en tu red privada sólo el puerto del puente para otros aparatos
+  (8797), nunca el de su web en la PC. **Viene apagado**: se enciende desde el propio teléfono («Ver el
   Mac» → «Encender») o en la web del puente, Ajustes → «Ver el Mac desde el
   teléfono», y se queda como lo dejes, también si el puente se reinicia o se
   actualiza. Abajo de la página del teléfono está «Apagar». Apagado, el
@@ -325,6 +331,105 @@ aviso a tu teléfono, sin lo que te escribieron.
   quieta (si estás trabajando en el Mac, lo intenta más tarde, hasta dos
   horas después) y necesita la vigilancia encendida. Una reunión añadida a
   última hora te llega igual por el aviso de Teams («empieza en 15 min»).
+
+## Usarlo entero desde el teléfono u otro aparato
+
+El mismo puente que en la PC, desde un teléfono, una tablet u otra PC: usar el
+Mac, dar el control a Claude, aprobar cambios y hablar con él en su terminal.
+Por tu red privada y sólo desde un aparato dado de alta en Acceso.
+
+### Prepararlo, una vez, en la PC
+
+1. **Que el aparato ya entre al hub.** Si no, pantalla [Acceso](/acceso):
+   preparar la red privada y «Generar el QR»
+   ([`10-mas-pantallas.md`](10-mas-pantallas.md)).
+2. **Publicar su puerto para otros aparatos.** En el hub, Puente KVM → «Usarlo
+   desde el teléfono u otro aparato» → «Preparar con Claude», y Enter en la
+   ventana que se abre. Te pide permiso para cada orden. **Si ya usabas «Ver el
+   Mac» desde el teléfono, esto ya está hecho**: es el mismo puerto.
+3. **Encenderlo.** En la web del puente, Ajustes → **«Usar el puente completo
+   desde fuera»** → Encender. Viene apagado, es aparte de «Ver el Mac desde el
+   teléfono», y se queda como lo dejes, también si el puente se reinicia o se
+   actualiza. Si ya estás fuera, se enciende en «Ver el Mac», con la terminal
+   desde fuera abierta.
+
+### Entrar
+
+1. En el aparato, con Tailscale conectado, abre el hub → **Puente KVM**.
+2. **«Abrir el puente».** Se abre en su pestaña. Usar el Mac ya funciona.
+3. **Para el Claude del puente, abre además la terminal:** en esa misma pantalla
+   del hub, «Abrir la terminal desde fuera». Es la misma que la de Acceso, vale
+   también para las terminales del hub y **se cierra sola cada vez que se
+   reinicia el hub**: es un toque, y se puede dar desde el teléfono.
+
+### Con el dedo
+
+En un teléfono hay dos pestañas, **«Mac»** y **«Claude»**. En «Mac», pulsa
+«Usar el Mac desde aquí» y:
+
+| Gesto | Qué hace en el Mac |
+|---|---|
+| Tocar | Clic |
+| Dos toques | Doble clic |
+| Mantener y soltar | Clic derecho |
+| Arrastrar | Arrastrar con el botón pulsado (seleccionar, mover). Con la imagen ampliada, recorrerla |
+| Mantener y arrastrar | Arrastrar siempre, también con la imagen ampliada |
+| Dos dedos | Desplazar |
+| Pellizcar | Ampliar la imagen; al Mac no le llega |
+
+- **«Teclado»** abre el del teléfono, y debajo salen las teclas que no tiene:
+  Esc, Tab, flechas, ⌘C, ⌘V… **«Puntero»** hace que el dedo mueva la flecha,
+  para acertar en botones pequeños. **«Gestos»** recuerda esta lista.
+- En «Claude», escribe en el cuadro de abajo y «Enviar»; debajo tienes Esc,
+  Enter, Tab, Ctrl+C y flechas. Si Claude te está preguntando algo (un permiso),
+  tu mensaje no sale hasta que le contestes, con las flechas y Enter o con el
+  número: así un mensaje no acepta nada por ti.
+- El teclado del teléfono puede recordar lo que escribes. Para una contraseña,
+  cópiala de tu gestor y usa «Pegar texto».
+- Con teclado y ratón (otra PC, o una tablet que los tenga) se usa como en casa.
+- El Mac lo usa un aparato a la vez: el último que pulsa «Usar el Mac desde
+  aquí» se lo quita al otro, y se dice.
+
+### Si algo se cierra
+
+- **«Sin conexión: lo que toques no llega al Mac».** Espera a que se quite. Lo
+  que toques mientras tanto se descarta, no se guarda para después.
+- **«No sé si llegó»** al enviarle algo a Claude: tu texto sigue en el cuadro.
+  Mira arriba si ya lo tiene antes de reenviarlo.
+- **«Claude» dice que la terminal está cerrada:** se reinició el hub, o la
+  cerraste en Acceso. En el hub, Puente KVM → «Abrir la terminal desde fuera», y
+  vuelve al puente. La conversación sigue donde estaba.
+- **Se cortó al bloquear el teléfono, cambiar de app o quedarte sin
+  cobertura:** vuelve a la pestaña y recárgala si no engancha sola. Lo que
+  Claude estuviera haciendo sigue en la PC, y si tenías una tecla o el botón
+  pulsados se sueltan solos en un par de segundos.
+- **«Caído» en la pantalla del hub:** el puente se vuelve a levantar solo en
+  unos segundos (si está puesto como servicio). «Volver a mirar».
+- **«Su puerto para otros aparatos no…»:** en la PC lo tiene otro programa. En
+  cuanto lo suelte, el puente lo abre solo; si no, se arregla allí, con
+  «Preparar con Claude».
+- **«No está dado de alta»:** lo quitaron en Acceso, o borraste los datos del
+  navegador. Hace falta otro QR, y desde fuera sólo lo genera un aparato que ya
+  entre.
+- **El hub tampoco abre:** mira que Tailscale esté conectado en el teléfono. Si
+  lo está, la PC está apagada, suspendida o sin internet, y eso desde fuera no
+  se arregla.
+
+### Antes de un viaje
+
+- **La PC, encendida y sin suspenderse**: ni sola, ni al cerrar la tapa si es un
+  portátil. Mejor enchufada.
+- **El JetKVM, conectado** a la corriente, a la red y al Mac. Que el Mac se
+  duerma no importa: «Despertar el Mac». Uno apagado no se enciende así.
+- **Pruébalo con los datos del móvil**, sin el wifi de casa: abrir el hub, abrir
+  el puente, un clic, escribir algo y hablar con Claude. Es la única prueba que
+  se parece a estar fuera.
+- **El teléfono, con bloqueo de pantalla.** Quien lo tenga desbloqueado tiene
+  el Mac y, con la terminal abierta, tu PC.
+- **Da de alta también un segundo aparato** si llevas dos: es la forma de
+  quitar el primero si se pierde.
+- **Si se pierde uno:** en el hub, [Acceso](/acceso) → «Quitar», desde cualquier
+  otro aparato. Deja de entrar, y lo que tuviera abierto se corta en segundos.
 
 ## Si algo no va
 

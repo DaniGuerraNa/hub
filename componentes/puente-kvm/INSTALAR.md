@@ -80,22 +80,37 @@ ventana de tmux,
 bash scripts/arrancar.sh             # Ctrl+C lo para
 ```
 
-🔴 **La web del puente no se publica ni se reenvía.** Escucha sólo en
-`127.0.0.1` y así se queda: ni `0.0.0.0`, ni reenviar el puerto (router,
-`ssh -R`, proxies, túneles, servicios para publicar en una red privada), ni
-siquiera «un momento». Dentro hay una terminal con Claude Code: quien llegue a
-esa web tiene una shell en este equipo y el teclado del Mac.
+El servicio se levanta solo si se cae (a los 10 s, y sin tope de intentos).
+
+🔴 **El puerto de la web del puente (8794) no se publica ni se reenvía.**
+Escucha sólo en `127.0.0.1` y así se queda: ni `0.0.0.0`, ni reenviar el
+puerto (router, `ssh -R`, proxies, túneles, servicios para publicar en una red
+privada), ni siquiera «un momento». Por ahí no se pregunta quién entra, y dentro hay una
+terminal con Claude Code: quien llegue tiene una shell en este equipo y el
+teclado del Mac.
 
 Lo único que se puede publicar, y sólo en tu red privada, es **el puerto del
-teléfono** (8797, `PUENTE_PUERTO_MOVIL`): otra aplicación, sólo para mirar la
-pantalla del Mac y lo nuevo de Teams, sin terminal ni control, y que sólo deja
-entrar a un teléfono dado de alta en el Acceso del hub. Lo publica «Preparar
-con Claude» de la pantalla Puente KVM del hub, en «Ver el Mac desde el
-teléfono» (`uv run --frozen puente-kvm movil` dice el puerto y la orden). Se
-enciende en Ajustes → «Ver el Mac desde el teléfono» o desde el propio
-teléfono dado de alta, y se queda como lo dejes, también tras un reinicio o
-una actualización (se guarda en `PUENTE_HOME/movil.json`). Apagado, el
-teléfono sólo ve que está apagado y el botón de encender.
+teléfono** (8797, `PUENTE_PUERTO_MOVIL`), que sólo deja entrar a un aparato dado
+de alta en el Acceso del hub. Lo publica «Preparar con Claude» de la pantalla
+Puente KVM del hub, en «Usarlo desde el teléfono u otro aparato» (`uv run
+--frozen puente-kvm movil` dice el puerto y la orden). Si el puerto está ocupado
+al arrancar, el puente lo reintenta hasta abrirlo. Por él hay dos cosas, cada una con
+su interruptor en Ajustes, apagado de fábrica:
+
+- **«Ver el Mac desde el teléfono»** (`/movil`): mirar la pantalla y lo nuevo de
+  Teams, y pedirle a Claude que mire. Sin terminal ni control. También se
+  enciende desde el propio teléfono; apagado, ahí sólo se ve que lo está y su
+  botón.
+- **«Usar el puente completo desde fuera»**: esta misma web en el teléfono, una
+  tablet u otra PC, con el ratón y el teclado del Mac. La terminal de Claude,
+  las conversaciones, reiniciar el puente y los ajustes de Claude y del aparato
+  piden **además** la terminal remota del hub (pantalla Acceso), que se cierra
+  sola cada vez que el hub se reinicia. Encenderlo desde fuera también la pide.
+  Lo que usan Claude y el hub entre ellos no contesta por ahí.
+
+Se quedan como los dejes, también tras un reinicio o una actualización (se
+guardan en `PUENTE_HOME/movil.json`). Si quitas el aparato en el hub o apagas el
+interruptor, lo que tuviera abierto se corta en unos segundos.
 
 ## 5. Comprobar que quedó funcionando
 
@@ -135,6 +150,7 @@ teléfono sólo ve que está apagado y el botón de encender.
 | Variable | Para qué | Por omisión |
 |---|---|---|
 | `PUENTE_PUERTO` | otro puerto | 8794 |
+| `PUENTE_PUERTO_MOVIL` | otro puerto para lo de fuera | 8797 |
 | `PUENTE_HOME` | dónde guarda lecturas, cambios, bitácora y reuniones grabadas (si la cambias, ponla igual al hub, que lee ahí las reuniones) | `~/.local/share/puente-kvm` |
 | `PUENTE_TRABAJO` | dónde trabaja Claude (y `trabajo/`), fuera del código | la carpeta del código |
 | `PUENTE_ENTORNO` | el archivo de la contraseña | `~/.config/puente-kvm/entorno` |

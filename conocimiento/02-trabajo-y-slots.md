@@ -210,17 +210,44 @@ tmux.
   - **Descartar** no la vuelve a proponer. Si te equivocas, añádela a mano en
     `voz/glosario.txt`.
 
-  Nada se acepta solo y no te avisa. **Lo que dictas no se guarda**: sólo
+  **Contar también lo que has escrito a Claude** lee tus mensajes de los dos
+  últimos meses en Claude Code y propone las palabras que más repites, para no
+  empezar de cero. Se hace en tu máquina, y sólo guarda las palabras.
+
+  **Que Claude revise esta lista** viene apagado y necesita el secretario en
+  marcha. Encendido, un modelo pequeño mira la lista una vez por semana (antes,
+  si hay muchas nuevas) y decide qué se le enseña al dictado: como mucho cinco
+  palabras. Las correcciones con flecha te las deja siempre a ti. A la nube sólo van palabras
+  sueltas con sus cuentas: nunca una frase, ni una palabra con sólo la inicial
+  en mayúscula, ni los nombres de tus proyectos, ni los de persona que sean
+  corrientes o que el hub conozca. Es un
+  filtro, no una garantía: un nombre raro que escribas en minúscula podría
+  pasar. Lo que se queda fuera lo decides tú, como siempre. Debajo sale lo que
+  hizo: **Deshacer** quita lo que añadió, y **Recuperar** devuelve a la lista lo
+  que descartó.
+
+  Con eso apagado nada se acepta solo, y nunca te avisa. **Lo que dictas no se guarda**: sólo
   cuántas veces salió cada palabra poco corriente y qué días, en
   `voz/vocabulario.db`, en tu máquina. Y **la palabra no se escribe hasta que
   la dices en tres dictados distintos**; antes sólo hay una huella cifrada con
   una clave tuya (`voz/vocabulario.clave`), y si no se repite se borra a los
-  90 días. De lo que descartas tampoco queda la palabra. Si en un dictado
+  90 días. De lo que descartas tú tampoco queda la palabra. Si en un dictado
   nombras una contraseña, clave, usuario, token, PIN o NIP, de ese dictado no
   se cuenta nada; ni lo que lleva cifras o signos (llaves, direcciones,
   correos, rutas), ni lo que parecen letras al azar, seguidas o en trozos. Es
   un filtro, no una garantía: no dictes tres veces una contraseña. La copia
   diaria no lo lleva.
+
+  **Cuándo dictaste.** De cada dictado que sale bien queda una línea: cuándo,
+  desde dónde (terminal, secretario, tablero…), cuánto duró el audio, cuántas
+  palabras, cuántas se corrigieron y con qué modelo. **Nunca lo que dijiste.**
+  Los diez últimos están en **Banco de dictado** (`/voz/banco`), en «Últimos
+  dictados», y todos con `uv run python -m hub.vocabulario dictados`. En la
+  terminal no hay más: el hub deja el texto en tu sesión y no sabe qué mensaje
+  mandaste al final, así que no puede marcarlo. En el chat del secretario sí:
+  ahí cada mensaje dictado lleva un micrófono. No se registran los audios de
+  otra persona ni lo que dictas en el Orquestador. Se guarda en el mismo
+  `voz/vocabulario.db`, no caduca y la copia diaria no lo lleva.
 
   Necesita un transcriptor: si preparaste Reuniones, usa el suyo (Whisper);
   si no, la terminal te dice cómo tenerlo. Si no puede usar el micrófono te
@@ -332,9 +359,10 @@ que Claude Code la lea. Es de paso: se borra sola a los 10 días. En el
 móvil, debajo de la terminal hay una barra con Esc, Ctrl+C, Tab, ⇧Tab, las
 flechas, Enter e «Imagen», para adjuntar una foto del teléfono.
 
-El **clic derecho** dentro de la terminal pega lo que copiaste en tu sistema,
-como Ctrl+V (texto o una captura). **Shift+clic derecho** abre el menú del
-navegador. En el teléfono, el toque largo sigue sacando su menú con «Pegar».
+El **clic derecho** dentro de la terminal abre el menú de tu navegador, como en
+cualquier página. «Pegar» escribe lo que tengas copiado; «Copiar» se lleva lo
+último que seleccionaste, también lo que seleccionas con Claude Code a pantalla
+completa. En el teléfono, el toque largo saca ese mismo menú.
 
 > 🔴 **La terminal da acceso de shell a quien alcance el puerto.** Por eso el hub
 > escucha sólo en `127.0.0.1` y nunca se pone en `0.0.0.0` ni se expone a

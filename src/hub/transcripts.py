@@ -130,6 +130,30 @@ def leer_lineas(ruta: Path) -> Iterator[dict[str, Any]]:
         return
 
 
+def escrito_a_mano(desde: float) -> Iterator[str]:
+    """Lo que la persona escribió en sus sesiones tocadas desde `desde` (epoch),
+    un mensaje cada vez y sin repetir los de una sesión retomada o bifurcada.
+
+    Sólo lo que Claude Code marca como `origin: human`: ni avisos del sistema, ni
+    subagentes, ni lo que lanza un programa (`claude -p`). Lo que lleva un
+    pegado o es una orden (`/…`) tampoco es algo que ella dijera."""
+    vistos: set[int] = set()
+    for directorio in _todos_los_directorios():
+        for ruta in jsonl_de(directorio):
+            if mtime(ruta) < desde:
+                continue
+            for d in leer_lineas(ruta):
+                origen = d.get("origin")
+                if (d.get("type") != "user" or not isinstance(origen, dict) or origen.get("kind") != "human"
+                        or d.get("isMeta") or d.get("isSidechain")):
+                    continue
+                texto = _texto_de(d).strip()
+                if not texto or texto[0] in "</" or "<pasted_content" in texto or hash(texto) in vistos:
+                    continue
+                vistos.add(hash(texto))
+                yield texto
+
+
 def ruta_de_sesion(session_id: str, directorios: list[Path] | None = None) -> Path | None:
     """Localiza el archivo de una sesión. None si el id no es válido o no está."""
     # Un id de sesión es el nombre de un archivo: si viene de una URL y no se

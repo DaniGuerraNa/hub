@@ -16,8 +16,9 @@
 
    Debajo, las palabras que dicta mucho y el dictado no conoce (C-0594, decisión
    518), de `/api/voz/vocabulario`, también sólo al abrirse: cada una con
-   «Aceptar» y «Descartar». Sin ninguna no se ve nada, y cerrado el menú no dice
-   que las haya: no es un aviso. */
+   «Aceptar» y «Descartar». Cerrado, el menú no dice que las haya: no es un
+   aviso. Y con ellas, tres botones (decisión 520): que Claude revise la lista,
+   deshacer lo que decidió, y contar lo escrito en las conversaciones. */
 (function () {
   'use strict';
   if (window.HubModeloDictado) return;
@@ -217,18 +218,62 @@
     return f;
   }
 
+  // Una línea con su botón: qué hace va en `data-md-hace`, con lo que manda.
+  function accion(texto, rotulo, hace, valor) {
+    const f = document.createElement('div');
+    f.className = 'md-palabra';
+    const t = document.createElement('span');
+    t.textContent = texto;
+    f.appendChild(t);
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'sutil';
+    b.textContent = rotulo;
+    b.setAttribute('aria-label', rotulo + ': ' + texto);
+    b.dataset.mdHace = hace;
+    b.dataset.mdValor = valor;
+    f.appendChild(b);
+    return f;
+  }
+
+  // Lo que descartó el juez son muchas y ninguna cambia el dictado: en su plegable.
+  function descartes(lista) {
+    const d = document.createElement('details');
+    d.className = 'plegable-menu';
+    const s = document.createElement('summary');
+    s.textContent = 'Claude descartó ' + lista.length;
+    d.appendChild(s);
+    for (const x of lista) d.appendChild(accion(x.palabra, 'Recuperar', 'deshacer', String(x.id)));
+    return d;
+  }
+
   function pintarVocabulario(menu, datos, dicho) {
     const caja = menu.querySelector('[data-md-vocabulario]');
     if (!caja) return;
     const hay = datos.candidatos || [];
     caja.textContent = '';
-    caja.hidden = !hay.length && !dicho;
+    const juez = datos.juez || {};
+    const hizo = juez.hizo || [];
+    const conJuez = juez.puede || juez.encendido;
+    caja.hidden = !hay.length && !dicho && !conJuez && !hizo.length && datos.aprendido !== false;
     if (caja.hidden) return;
     const rotulo = document.createElement('div');
     rotulo.className = 'rotulo-menu';
     rotulo.textContent = 'Palabras que dictas mucho';
     caja.appendChild(rotulo);
     for (const c of hay) caja.appendChild(fila(c));
+    if (datos.aprendido === false) caja.appendChild(accion('Contar también lo que has escrito a Claude', 'Contar', 'aprender', '1'));
+    if (conJuez) {
+      caja.appendChild(juez.encendido ? accion('Claude revisa esta lista', 'Apagar', 'juez', '0')
+        : accion('Que Claude revise esta lista', 'Encender', 'juez', '1'));
+    }
+    const descartadas = hizo.filter(function (d) { return d.que !== 'aceptada'; });
+    for (const d of hizo) {
+      if (d.que !== 'aceptada') continue;
+      caja.appendChild(accion('Claude añadió ' + (d.propuesta ? d.palabra + ' → ' + d.propuesta : d.palabra),
+        'Deshacer', 'deshacer', String(d.id)));
+    }
+    if (descartadas.length) caja.appendChild(descartes(descartadas));
     const pie = document.createElement('p');
     pie.className = 'tenue md-nota';
     pie.setAttribute('role', 'status');
@@ -236,6 +281,8 @@
     if (hay.some(function (c) { return !c.propuesta; })) ayuda.push('Aceptar una palabra se la enseña al dictado.');
     if (hay.some(function (c) { return c.propuesta; })) ayuda.push('Con flecha, cambia siempre la primera por la segunda.');
     if (datos.hay_mas) ayuda.push('Hay más: salen según decides.');
+    if (conJuez && !juez.encendido) ayuda.push('A Claude le llegarían palabras sueltas, nunca frases, y sin los nombres de personas y proyectos que el hub reconoce.');
+    if (datos.aprendido === false) ayuda.push('Contar se hace en tu máquina.');
     pie.textContent = dicho || ayuda.join(' ');
     caja.appendChild(pie);
   }
@@ -246,6 +293,32 @@
       pintarVocabulario(menu, await r.json());
     } catch (e) {
       pintarVocabulario(menu, {}, 'No pude mirar las palabras por revisar.');
+    }
+  }
+
+  const CAMPO = { juez: 'encendido', deshacer: 'id', aprender: 'si' };
+
+  async function hacer(menu, b) {
+    if (menu.dataset.decidiendo === '1') return;
+    menu.dataset.decidiendo = '1';
+    const que = b.dataset.mdHace;
+    const pie = menu.querySelector('[data-md-vocabulario] .md-nota');
+    const botones = menu.querySelectorAll('[data-md-hace], [data-md-decide]');
+    for (const otro of botones) otro.disabled = true;
+    if (que === 'aprender' && pie) pie.textContent = 'Leyendo tus conversaciones… (unos segundos)';
+    try {
+      const r = await fetch('/api/voz/vocabulario/' + que, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ [CAMPO[que]]: b.dataset.mdValor }).toString(),
+      });
+      const datos = await r.json();
+      pintarVocabulario(menu, datos, datos.ok ? datos.dicho : 'No se hizo: ' + (datos.error || 'sin motivo') + '.');
+    } catch (e) {
+      for (const otro of botones) otro.disabled = false;
+      if (pie) pie.textContent = 'No se hizo: el hub no contestó.';
+    } finally {
+      setTimeout(() => { menu.dataset.decidiendo = ''; }, PAUSA_MS);
     }
   }
 
@@ -330,6 +403,8 @@
         if (d && d.dataset && d.dataset.mdDescargar && !d.disabled) { descargar(menu, d.dataset.mdDescargar); return; }
         const v = cerca('[data-md-decide]');
         if (v && v.dataset && v.dataset.mdDecide) { if (!v.disabled) decidir(menu, v); return; }
+        const h = cerca('[data-md-hace]');
+        if (h && h.dataset && h.dataset.mdHace) { if (!h.disabled) hacer(menu, h); return; }
         const b = cerca('[data-md-modelo]');
         if (b && !b.disabled) elegir(menu, b.dataset.mdModelo);
       });

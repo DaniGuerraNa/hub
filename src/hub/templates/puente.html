@@ -6,8 +6,7 @@
 
 <style>
   /* Una columna: cómo está, cómo se abre y, mientras falte algo, qué falta.
-     Sin `iframe`: el puente se abre en su pestaña y sólo desde la PC donde
-     corre (decisión 438). */
+     Sin `iframe`: el puente se abre en su pestaña (decisión 438). */
   .puente-v { display:grid; gap:14px; grid-template-columns:minmax(0, 1fr); max-width:880px; }
   .puente-v > .tarjeta { margin:0; }
   .puente-v > .tarjeta > h2 { margin:0 0 10px; font-size:var(--letra-4); }
@@ -21,7 +20,9 @@
   .puente-abrir { display:flex; gap:10px 14px; align-items:center; flex-wrap:wrap;
                   margin-top:16px; padding-top:14px; border-top:1px solid var(--borde); }
   .puente-abrir p { margin:0; color:var(--texto-3); font-size:var(--letra-3); max-width:64ch; }
-  .puente-abrir-primero { margin-top:0; padding-top:0; border-top:0; }
+  .puente-terminal { display:flex; gap:10px 14px; align-items:center; flex-wrap:wrap; }
+  .puente-terminal > p { flex:1 1 320px; min-width:0; margin:0; color:var(--texto-2); font-size:var(--letra-3); max-width:64ch; }
+  #desde-otro .puente-datos { margin:0; }
   .puente-nota { margin:0 0 6px; font-size:var(--letra-3); max-width:72ch; }
   .puente-aviso { display:flex; gap:10px 14px; align-items:center; justify-content:space-between; flex-wrap:wrap;
                   padding:12px 0; border-top:1px solid var(--borde); }
@@ -31,6 +32,8 @@
   .puente-aviso input[type=number] { width:4.5em; }
   .puente-aviso input[type=text] { width:8.5em; }
   @media (max-width: 520px) {
+    /* En el teléfono, lo que se abre se toca con el pulgar. */
+    .puente-abrir .boton, .puente-terminal .boton, .puente-terminal form { width:100%; text-align:center; justify-content:center; }
     .puente-datos { grid-template-columns:minmax(0, 1fr); gap:0; }
     .puente-datos dd { margin-bottom:8px; }
   }
@@ -76,38 +79,87 @@
     {% endif %}
 
     <div class="puente-abrir">
+      {% set f = p.desde_fuera %}
       {% if p.direccion and e.vivo %}
       <a class="boton cta" href="{{ p.direccion }}" target="_blank" rel="noopener">Abrir el puente</a>
       <p>En una pestaña aparte. Dar el control a Claude, pararlo y aprobar un cambio se hace allí, no desde el hub.</p>
-      {% elif p.direccion %}
-      <p>Cuando conteste, aquí tendrás «Abrir el puente».</p>
+      {% elif not e.vivo %}
+      <p>Cuando conteste, aquí tendrás {{ '«Abrir el puente»' if p.local else 'cómo abrirlo' }}.
+        {% if not p.local %}Si se cerró solo, vuelve a levantarse en unos segundos: «Volver a mirar».{% endif %}</p>
+      {% elif f and not f.escucha %}
+      <p>El puente está en marcha, pero su puerto para otros aparatos no: puede que lo tenga otro programa.
+        Desde aquí no se puede abrir: se arregla en la PC, en esta misma pantalla, con «Preparar con Claude».</p>
+      {% elif f and f.abrir %}
+      <a class="boton cta" href="{{ f.abrir }}" target="_blank" rel="noopener">Abrir el puente</a>
+      <a class="boton" href="{{ f.ver_el_mac }}">Ver el Mac</a>
+      <p>«Abrir el puente» es el mismo de la PC, en una pestaña aparte: usar el Mac y su Claude. «Ver el Mac» es la
+        página ligera: mirar, y pedirle a Claude que mire.{% if not p.movil.encendido %} Ésta está apagada: se
+        enciende allí mismo.{% endif %}</p>
+      {% elif f %}
+      <a class="boton cta" href="{{ f.ver_el_mac }}">Ver el Mac</a>
+      <p>La pantalla del Mac y lo nuevo de Teams, y pedirle a Claude que mire: desde allí no se escribe nada en el Mac.
+        {% if not p.movil.encendido %}Ahora está apagado: se enciende allí mismo.{% endif %}</p>
+      {% if f.completo is sameas false %}
+      <p id="completo-apagado"><strong>Para usarlo entero desde aquí</strong> —el teclado y el ratón del Mac, y su
+        Claude— falta encender «Usar el puente completo desde fuera»: en la PC, en Ajustes del puente; o aquí, en
+        «Ver el Mac», con la terminal desde fuera abierta.</p>
       {% else %}
-      <p>Se abre en la PC donde corre: su web escucha sólo en esa máquina y no pasa por la puerta del hub.
-        Desde este aparato ves cómo está.</p>
+      <p>Este puente aún no se puede usar entero desde otro aparato: hay que actualizarlo en la PC.</p>
+      {% endif %}
+      {% else %}
+      <p>Se abre en la PC donde corre, o desde otro aparato dado de alta que entre al hub por tu red privada.
+        Desde aquí ves cómo está.</p>
       {% endif %}
     </div>
   </section>
 
-  {# «Ver el Mac» desde el teléfono (decisión 472): otra aplicación del
-     puente, en su propio puerto, sin terminal ni teclado; su puerta comprueba el
-     aparato con el hub. El enlace sólo sale entrando por un nombre de fuera
-     de acceso.yml y con su interruptor encendido en el puente. #}
-  {% if e.vivo %}
-  <section class="tarjeta{{ ' prep' if p.local and not p.ver_el_mac }}" id="ver-el-mac" aria-labelledby="puente-ver">
-    <h2 id="puente-ver">Ver el Mac desde el teléfono</h2>
-    {% if p.ver_el_mac %}
-    <div class="puente-abrir puente-abrir-primero">
-      <a class="boton cta" href="{{ p.ver_el_mac }}">Ver el Mac</a>
-      <p>La pantalla del Mac y lo nuevo de Teams, y pedirle a Claude que mire: desde allí no se escribe nada en el Mac.
-        {% if not p.movil.encendido %}Ahora está apagado: se enciende allí mismo.{% endif %}</p>
+  {# El puente entero tiene una terminal con Claude, y desde fuera la rige la
+     misma «terminal remota» que la del hub (163, 522): se apaga con cada
+     reinicio de `hub-web`, así que quien viaja tiene que poder volver a
+     abrirla desde aquí. Con el puente entero apagado también sale: encenderlo
+     estando fuera pide esta misma terminal. Formulario normal; a dónde vuelve, lista cerrada. #}
+  {% if f and f.escucha and f.completo is boolean %}
+  <section class="tarjeta" id="terminal-fuera" aria-labelledby="puente-terminal">
+    <h2 id="puente-terminal">La terminal desde fuera está {{ 'abierta' if f.terminal else 'cerrada' }}</h2>
+    <div class="puente-terminal">
+      {% if f.terminal %}
+      <p>Ya puedes usar el Claude del puente desde aquí. Se cierra sola cada vez que se reinicia el hub; para
+        cerrarla antes, en <a href="/acceso">Acceso</a>.</p>
+      {% else %}
+      <p>El Claude del puente trabaja en una terminal de tu PC, y desde fuera las terminales están cerradas hasta
+        que las abres. Se cierran solas cada vez que se reinicia el hub. Usar el Mac tú funciona sin esto.</p>
+      <form method="post" action="/acceso/terminal">
+        <input type="hidden" name="abrir" value="1">
+        <input type="hidden" name="volver" value="/puente">
+        <button class="boton">Abrir la terminal desde fuera</button>
+      </form>
+      {% endif %}
     </div>
-    {% elif p.local %}
-    {{ prep.cabeza('Desde tu teléfono, en esta pantalla, «Ver el Mac»: la pantalla del Mac, lo nuevo de Teams y pedirle a Claude que mire (sólo navega, no escribe nada en el Mac). Hace falta, una vez, publicar en tu red privada el puerto del teléfono del puente (no su web, que tiene la terminal de Claude): «Preparar con Claude» lo hace contigo. «Ver el Mac desde el teléfono» se enciende y se apaga en los Ajustes del puente o desde el propio teléfono, y se queda así aunque el puente se reinicie: ahora está ' ~ ('encendido' if p.movil.encendido else 'apagado') ~ '.',
-                   'puente-kvm-movil', 'Ayúdame a ver el Mac del puente desde el teléfono.', rail.hay_asistente) }}
+  </section>
+  {% endif %}
+
+  {# Desde la PC: que esto existe y cómo se prepara (472, 522). El hub no
+     sabe si ya está publicado —`hub-web` no ejecuta `tailscale`—, así que el
+     botón se ofrece siempre. #}
+  {% if e.vivo and p.local %}
+  <section class="tarjeta prep" id="desde-otro" aria-labelledby="puente-otro">
+    <h2 id="puente-otro">Usarlo desde el teléfono u otro aparato</h2>
+    {% if p.movil.puerto is defined %}
+    <dl class="puente-datos">
+      <dt>Ver el Mac</dt>
+      <dd>{{ 'Encendido' if p.movil.encendido else 'Apagado' }} <span class="motivo">· mirar, y pedirle a Claude que mire</span></dd>
+      <dt>El puente completo</dt>
+      <dd>{% if p.movil.completo is not defined %}Este puente aún no sabe: hay que actualizarlo{% else -%}
+        {{ 'Encendido' if p.movil.completo else 'Apagado' }} <span class="motivo">· usar el Mac y su Claude, como aquí</span>{% endif %}</dd>
+    </dl>
+    {% if p.movil.escucha is sameas false %}
+    <p><strong>Ahora no se llega desde fuera:</strong> su puerto para otros aparatos ({{ p.movil.puerto }}) no escucha.
+      Puede que lo tenga otro programa: «Preparar con Claude» lo mira contigo.</p>
+    {% endif %}
+    {{ prep.cabeza('En un aparato dado de alta en Acceso, esta misma pantalla enseña «Ver el Mac» y, si lo enciendes, «Abrir el puente». Una sola vez hay que publicar en tu red privada el puerto que el puente tiene para otros aparatos, nunca el de su web de la PC: «Preparar con Claude» lo hace contigo. Los dos interruptores están en Ajustes del puente, vienen apagados y se quedan como los dejes.',
+                   'puente-kvm-movil', 'Ayúdame a usar el Puente KVM desde el teléfono u otro aparato.', rail.hay_asistente) }}
     {% else %}
-    <p class="tenue puente-nota">{% if p.movil.puerto is defined %}Se ve desde un teléfono dado de alta que entra por tu red
-      privada: allí sale «Ver el Mac».{% else %}Este puente aún no sabe enseñar el Mac en el teléfono: hay que
-      actualizarlo.{% endif %}</p>
+    <p class="tenue puente-nota">Este puente aún no sabe enseñar el Mac en otro aparato: hay que actualizarlo.</p>
     {% endif %}
   </section>
   {% endif %}

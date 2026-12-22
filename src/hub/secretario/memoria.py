@@ -324,6 +324,16 @@ def conectar(r: Path | str | None = None) -> sqlite3.Connection:
     # copia. Sin `REFERENCES`: si el citado ya no está, la cita se queda vacía.
     if "responde_a" not in {f["name"] for f in con.execute("PRAGMA table_info(turno)")}:
         con.execute("ALTER TABLE turno ADD COLUMN responde_a INTEGER")
+    # Si lo redactó con el micrófono, aunque luego lo corrigiera (C-0594,
+    # decisión 521): el icono de su globo. No es `voz`, que es si la respuesta
+    # se le va a leer. De los de antes no se sabe, y quedan sin marca.
+    if "por_voz" not in {f["name"] for f in con.execute("PRAGMA table_info(turno)")}:
+        try:
+            con.execute("ALTER TABLE turno ADD COLUMN por_voz INTEGER NOT NULL DEFAULT 0")
+        except sqlite3.OperationalError as exc:
+            # Al actualizar, la web y el servicio abren a la vez: la puso el otro.
+            if "duplicate column" not in str(exc):
+                raise
     # La caducidad de los pendientes (C-0566, decisión 503): cuándo se tocó
     # por última vez (los de antes, desde `creado`) y si lo sacó el triaje
     # sin que el dueño lo validara (los de antes, validados: no se sabe).
