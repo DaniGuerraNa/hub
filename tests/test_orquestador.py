@@ -602,8 +602,7 @@ def test_arranca_en_opus_y_sin_poder_preguntar_permisos():
     comando = orq.comando_de_arranque("Tarea nueva: t-1").completa()
 
     assert "--permission-mode dontAsk" in comando
-    assert f"--model {modelos.ORQUESTADOR}" in comando
-    assert modelos.ORQUESTADOR == "claude-opus-5-5"
+    assert f"--model {modelos.actual('opus')} " in comando
 
 
 def test_su_carpeta_le_niega_escribir():
@@ -1113,14 +1112,14 @@ def test_abrir_por_omision_es_opus_con_esfuerzo_alto_y_compactando_al_70(escena,
     orq.abrir_sesion(escena, "alfa")
 
     assert abriendo[0].startswith("env CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=70 claude ")
-    assert "--model claude-opus-5-5" in abriendo[0] and "--effort high" in abriendo[0]
+    assert "--model claude-opus-5-6" in abriendo[0] and "--effort high" in abriendo[0]
 
 
 def test_abrir_acepta_el_alias_pero_lanza_el_id_exacto(escena, abriendo):
     """Decisión 91: el alias nunca llega a `claude`."""
     orq.abrir_sesion(escena, "alfa", modelo="sonnet", esfuerzo="low")
 
-    assert "--model claude-sonnet-5 " in abriendo[0] and "--effort low" in abriendo[0]
+    assert "--model claude-sonnet-5-6 " in abriendo[0] and "--effort low" in abriendo[0]
 
 
 def test_abrir_no_pasa_del_techo_de_modelos_ni_inventa_esfuerzos(escena, abriendo):
@@ -1135,7 +1134,7 @@ def test_abrir_no_pasa_del_techo_de_modelos_ni_inventa_esfuerzos(escena, abriend
 def ajustando(escena, sesion_libre, monkeypatch):
     """`%5` con Claude como proceso raíz, en Sonnet y quieto."""
     fichas = [{"pid": 100, "session_id": "0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0", "cwd": "/tmp/alfa", "estado": "idle",
-               "modelo": "claude-sonnet-5", "esfuerzo": None,
+               "modelo": "claude-sonnet-5-6", "esfuerzo": None,
                "permisos": "bypassPermissions", "compacta_al": None, "contexto": 900_000}]
     relanzados: list[tuple] = []
     monkeypatch.setattr(orq, "ficha", lambda pane: fichas[0] if len(relanzados) == 0
@@ -1158,11 +1157,11 @@ def test_ajustar_relanza_la_misma_conversacion_en_el_mismo_panel(escena, sesion_
     pane, ruta, comando, entorno = relanzados[0]
     assert (pane, ruta) == ("%5", "/tmp/alfa")
     # Orden de la puerta única (340): las banderas de `claude` no dependen del orden.
-    assert comando == ("claude --model claude-opus-5-5 --effort xhigh "
+    assert comando == ("claude --model claude-opus-5-6 --effort xhigh "
                        "--permission-mode bypassPermissions --resume 0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0")
     assert entorno["CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"] == "70" and "PATH" in entorno
     assert sesion_libre == []      # no se escribió nada en su cuadro
-    assert "claude-opus-5-5/xhigh" in r["cambio"]
+    assert "claude-opus-5-6/xhigh" in r["cambio"]
     assert orq.bitacora(orq.viva()["id"])[-1]["tipo"] == "ajustada"
 
 

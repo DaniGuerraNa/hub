@@ -64,7 +64,7 @@ def test_el_triaje_saca_notas_y_compromisos_y_marca_lo_leido(con, monkeypatch):
         {"id": b}]})
     monkeypatch.setattr(motor, "llamar", m)
     assert triaje.triar(con, "Alex") == 2
-    assert m.llamadas[0]["modelo"] == "claude-haiku-4-5" and m.llamadas[0]["herramientas"] is False
+    assert m.llamadas[0]["modelo"] == "claude-haiku-5-5" and m.llamadas[0]["herramientas"] is False
     assert f"[id {b}]" not in m.llamadas[0]["prompt"], "el «jaja» no debía llegar al modelo"
     assert memoria.sin_triar(con) == []
     nota = memoria.notas(con)[0]
@@ -402,7 +402,7 @@ def test_el_primer_turno_crea_la_sesion_con_contexto_y_el_segundo_la_retoma(con,
     assert primera["sesion"] and segunda["nueva"] is False and segunda["sesion"] == primera["sesion"]
     # Sin contexto: sólo cuándo lo dice (C-0272) y lo que dice.
     assert segunda["prompt"].startswith("(Te lo dice el ") and segunda["prompt"].endswith(".)\n\ngracias")
-    assert primera["modelo"] == "claude-sonnet-5"
+    assert primera["modelo"] == "claude-sonnet-5-6"
     textos = [t["texto"] for t in conversacion.turnos(con, conversacion.hilo_abierto(con)["id"])]
     assert textos == ["¿qué tengo?", "Hola, tienes una llamada pendiente.", "gracias", "Hecho."]
 
@@ -420,7 +420,7 @@ def test_un_turno_que_pide_modelo_mayor_lo_contesta_opus(con, monkeypatch):
     monkeypatch.setattr(motor, "llamar", m)
     conversacion.recibir(con, "planéame la migración")
     conversacion.atender(con)
-    assert m.llamadas[1]["modelo"] == "claude-opus-5-5" and m.llamadas[1]["sesion"] == m.llamadas[0]["sesion"]
+    assert m.llamadas[1]["modelo"] == "claude-opus-5-6" and m.llamadas[1]["sesion"] == m.llamadas[0]["sesion"]
     ultimo = conversacion.turnos(con, conversacion.hilo_abierto(con)["id"])[-1]
     assert ultimo["texto"] == "El plan, pensado." and "escalado" in ultimo["modelo"]
 
@@ -686,37 +686,12 @@ def test_una_reunion_con_resumen_entra_una_vez_con_su_transcripcion(con, tmp_pat
     assert [x for x in FUENTE.leer(cursor, {})[0] if x.conversacion == "reuniones"] == []
 
 
-def test_la_nota_de_un_slot_entra_por_version_y_el_cursor_no_crece(con, tmp_path, monkeypatch):
-    from hub import config, db
-    from hub.secretario.fuentes.hub import FUENTE
-
-    monkeypatch.setattr(config, "DB_PATH", tmp_path / "hub.db")
-    monkeypatch.setenv("REUNIONES_RAIZ", str(tmp_path / "sin-reuniones"))
-    h = db.conectar()
-    db.inicializar(h)
-    h.execute("INSERT INTO proyecto (id, nombre, dominio, asiento) VALUES ('demo', 'Demo', 'personal', '/tmp')")
-    h.execute("INSERT INTO slot (id, proyecto_id, nombre, status, creado_en, nota) "
-              "VALUES (7, 'demo', 'login', 'activo', '2026-10-01T00:00:00+00:00', 'probar el login')")
-    eventos, cursor = FUENTE.leer("", {})
-    assert [e.texto for e in eventos] == ["Nota del slot «login» del proyecto demo: probar el login"]
-    assert FUENTE.leer(cursor, {})[0] == []
-    largo = len(cursor)
-    for i in range(20):
-        h.execute("UPDATE slot SET nota = ? WHERE id = 7", (f"versión {i}",))
-        eventos, cursor = FUENTE.leer(cursor, {})
-        assert len(eventos) == 1
-    # Veinte versiones después, el cursor sólo guarda la huella de la última.
-    assert abs(len(cursor) - largo) < 5
-    h.execute("DELETE FROM slot WHERE id = 7")
-    assert json.loads(FUENTE.leer(cursor, {})[1])["slots"] == {}
-    h.close()
-
-
 def test_el_cursor_viejo_en_lista_se_sigue_entendiendo(monkeypatch, tmp_path):
     from hub.secretario.fuentes.hub import FUENTE
     monkeypatch.setenv("REUNIONES_RAIZ", str(tmp_path / "nada"))
     _, cursor = FUENTE.leer(json.dumps(["reunion:20261021-191956", "slot:3:abc"]), {})
-    assert set(json.loads(cursor)) == {"reuniones", "slots"}
+    # Las huellas de notas de slot ya no se guardan (decisión 512).
+    assert set(json.loads(cursor)) == {"reuniones"}
 
 
 def test_la_memoria_se_copia_una_vez_al_dia_aparte_de_hub_db(con):

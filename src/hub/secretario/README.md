@@ -45,7 +45,7 @@ carpeta de la capacidad, con `FUENTE`, `ACCIONES` o `PROVEEDOR` dentro.
 | `memoria.py` | La base propia (`memoria.db`): eventos con FTS, notas, compromisos, hilos, turnos, solicitudes, bitácora; y la cola de lo que se hace aparte (`encolar`, `sacar`, `retirar`; `devolver` pone a la cabeza lo que un reinicio cortó, sólo al arrancar, C-0308) | — |
 | `piezas.py` | Los contratos, el descubrimiento y los niveles de confianza | — |
 | `tiempo.py` | La zona de la máquina; todo se guarda en UTC | — |
-| `fuentes/hub.py` | Lee reuniones con resumen y notas de slots | — |
+| `fuentes/hub.py` | Lee reuniones con resumen (las notas de slot no: son del dueño, decisión 512) | — |
 | `fuentes/telegram.py` | Lee la cuenta de Telegram del dueño (Telethon) | — |
 | `fuentes/correo.py` | Lee el correo por IMAP en sólo lectura (`EXAMINE`, `BODY.PEEK`); sin boletines | — |
 | `fuentes/whatsapp_exportado.py` | Los chats que el dueño exporta a mano («Exportar chat»): sin cliente conectado, sin riesgo para la cuenta; Android e iPhone, es/en (decisión 326) | — |

@@ -1645,13 +1645,14 @@ if (document.documentElement.dataset.barra === 'plegada') document.getElementByI
    */
   const avisoCopia = document.getElementById('copiado');
 
-  function anunciarCopia(n) {
+  function anunciar(texto) {
     if (!avisoCopia) return;
-    avisoCopia.textContent = `${n} copiados`;
+    avisoCopia.textContent = texto;
     avisoCopia.classList.add('visible');
-    clearTimeout(anunciarCopia._t);
-    anunciarCopia._t = setTimeout(() => avisoCopia.classList.remove('visible'), 1400);
+    clearTimeout(anunciar._t);
+    anunciar._t = setTimeout(() => avisoCopia.classList.remove('visible'), 1400);
   }
+  const anunciarCopia = (n) => anunciar(`${n} copiados`);
 
   async function alPortapapeles(texto) {
     if (!texto) return false;
@@ -2390,6 +2391,91 @@ if (document.documentElement.dataset.barra === 'plegada') document.getElementByI
     e.stopPropagation();
     adjuntar(archivos, true);
   }, true);
+
+  /* ── el clic derecho pega el portapapeles del navegador (C-0593) ─────────
+   *
+   * 🔴 Con Claude Code a pantalla completa la aplicación pide el ratón, y
+   * xterm le mandaba el clic derecho como `ESC[<2;…`: Claude pegaba su propia
+   * selección (el búfer de tmux), no lo que la persona había copiado en su
+   * sistema, y lo hacía ya en el primer clic. Quitarle el ratón a Claude
+   * (`CLAUDE_CODE_DISABLE_MOUSE*`) le rompe la rueda o el copiar: no es salida.
+   *
+   * Aquí el clic derecho deja de llegar a xterm y pega el portapapeles por
+   * `term.paste`, la misma puerta que el dictado y lo adjuntado. Se corta en
+   * `mousedown` (en captura, antes que xterm) para que xterm no llegue a
+   * registrar su `mouseup` en el documento, y se cortan también el `mouseup`
+   * y el arrastre de ese botón. Shift+clic derecho no se toca: xterm lo trata
+   * como selección forzada y sigue saliendo el menú del navegador.
+   *
+   * Se pega en `contextmenu` y no en `mouseup`: es el único evento que llega
+   * siempre, y en Windows llega DESPUÉS del `mouseup` (en Linux y Mac, antes).
+   * Por eso la marca del gesto es una hora y no se baja en el `mouseup`: un
+   * `contextmenu` sin clic derecho reciente (toque largo, tecla de menú) no pega. */
+  let derechoEnTerm = false;     // corta el mouseup y el arrastre del botón 2
+  let derechoHora = 0;           // autoriza el pegado del contextmenu que sigue
+  let avisoPortapapelesDado = false;
+
+  lienzoTerm.addEventListener('mousedown', e => {
+    if (e.button !== 2 || e.shiftKey) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    derechoEnTerm = true;
+    derechoHora = Date.now();
+  }, true);
+  window.addEventListener('mouseup', e => {
+    if (e.button !== 2 || !derechoEnTerm) return;
+    derechoEnTerm = false;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  }, true);
+  lienzoTerm.addEventListener('mousemove', e => {
+    if (!derechoEnTerm || !(e.buttons & 2)) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  }, true);
+  lienzoTerm.addEventListener('contextmenu', e => {
+    if (e.shiftKey) return;
+    const reciente = derechoHora && Date.now() - derechoHora < 2000;
+    // Sin clic derecho reciente (un toque largo en el teléfono, la tecla de
+    // menú) el menú nativo sigue saliendo: en el móvil es el único «Pegar».
+    if (!reciente) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    derechoHora = 0;
+    pegarPortapapeles();
+  }, true);
+
+  function faltaPortapapeles() {
+    if (!avisoPortapapelesDado) {
+      avisoPortapapelesDado = true;
+      HubUI.avisar({ titulo: 'No se pudo leer el portapapeles',
+                     mensaje: 'Usa Ctrl+V o Shift+clic derecho.' });
+    } else if (avisoCopia) {
+      anunciar('no se pudo pegar');
+    }
+  }
+
+  async function pegarPortapapeles() {
+    const pp = navigator.clipboard;
+    if (!pp || !pp.readText) return faltaPortapapeles();
+    try {
+      const texto = await pp.readText();
+      if (texto) { term.paste(texto); term.focus(); return; }
+      // Sin texto puede haber una captura (Win+Shift+S): va por `adjuntar`,
+      // la misma puerta que una imagen pegada con Ctrl+V.
+      const archivos = [];
+      for (const item of (pp.read ? await pp.read() : [])) {
+        const tipo = (item.types || []).find(t => t.startsWith('image/'));
+        if (!tipo) continue;
+        const blob = await item.getType(tipo);
+        archivos.push(new File([blob], 'imagen.' + tipo.split('/')[1], { type: tipo }));
+      }
+      if (archivos.length) adjuntar(archivos, true);
+      else anunciar('portapapeles vacío');
+    } catch (err) {
+      faltaPortapapeles();
+    }
+  }
   /* 🔴 En TODA la página y en fase de captura, no sólo sobre el terminal.
    * El 21-oct soltar no hacía nada en su navegador —ni una petición llegó al
    * hub— aunque en Chromium simulado funcionaba: con el manejador sólo en el

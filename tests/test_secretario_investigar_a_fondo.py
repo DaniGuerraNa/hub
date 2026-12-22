@@ -175,7 +175,7 @@ def test_a_fondo_va_con_su_tope_su_modelo_su_esquema_y_su_tiempo(con, falso):
     assert r["encargado"] and "40 min" in r["nota"]
     investigar.atender(con)
     [linea] = falso.lineas()
-    assert _valor(linea, "--model") == "claude-sonnet-5" and _valor(linea, "--max-budget-usd") == "2"
+    assert _valor(linea, "--model") == "claude-sonnet-5-6" and _valor(linea, "--max-budget-usd") == "2"
     assert "opciones" in json.loads(_valor(linea, "--json-schema"))["properties"]
     assert "--mcp-config" not in linea and _valor(linea, "--allowedTools") == "WebSearch,WebFetch"
     t = conversacion.turnos(con, hilo)[-1]

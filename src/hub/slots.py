@@ -63,6 +63,30 @@ def editar(con: sqlite3.Connection, slot_id: int, **campos) -> None:
     )
 
 
+def anexar_nota(con: sqlite3.Connection, slot_id: int, texto: str) -> bool:
+    """Añade `texto` al final de la nota de un slot, tras una línea en blanco.
+
+    Es como escriben en la nota el secretario y el asistente: se une en SQL y
+    lo que ya había no pasa por quien llama, porque la nota sólo la lee el
+    dueño en la web (decisión 512). Devuelve si ya había algo escrito.
+    Comprueba que quedó, antes de que quien llama confirme."""
+    texto = (texto or "").strip()
+    if not texto:
+        raise ValueError("una nota vacía no se guarda")
+    blancos = " \t\r\n"
+    fila = con.execute("SELECT rtrim(nota, ?) != '' AS habia FROM slot WHERE id = ?",
+                       (blancos, slot_id)).fetchone()
+    if not fila:
+        raise ValueError(f"no hay ningún slot {slot_id}")
+    con.execute(
+        "UPDATE slot SET nota = CASE WHEN rtrim(nota, ?) = '' THEN ?"
+        " ELSE rtrim(nota, ?) || char(10) || char(10) || ? END WHERE id = ?",
+        (blancos, texto, blancos, texto, slot_id))
+    if not con.execute("SELECT instr(nota, ?) > 0 FROM slot WHERE id = ?", (texto, slot_id)).fetchone()[0]:
+        raise RuntimeError("la nota no quedó guardada")
+    return bool(fila["habia"])
+
+
 def archivar(con: sqlite3.Connection, slot_id: int) -> None:
     con.execute("UPDATE slot SET status='archivado' WHERE id=?", (slot_id,))
 

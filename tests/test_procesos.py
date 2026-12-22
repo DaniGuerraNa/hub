@@ -38,6 +38,23 @@ def test_lo_lanzado_queda_en_su_propio_cgroup_con_su_pid_y_su_salida(tmp_path):
         p.wait()
 
 
+@pytest.mark.skipif(not procesos.puede_desasir(), reason="sin systemd de usuario no hay scope que montar")
+def test_una_muerte_por_memoria_dentro_del_scope_no_para_el_scope_entero(tmp_path):
+    """C-0592: el 2026-12-18 un proceso llegó a 43 GB dentro del scope del
+    servidor de tmux; el kernel lo mató y systemd, con `OOMPolicy=stop` por
+    omisión, paró el scope entero: cayeron todas las sesiones de trabajo."""
+    p = procesos.desasir(["sleep", "30"], cwd=tmp_path)
+    try:
+        time.sleep(0.5)
+        unidad = _cgroup(p.pid).rsplit("/", 1)[-1]
+        politica = subprocess.run(["systemctl", "--user", "show", "-p", "OOMPolicy", "--value", unidad],
+                                  capture_output=True, text=True, timeout=10).stdout.strip()
+        assert politica == "continue"
+    finally:
+        p.kill()
+        p.wait()
+
+
 def test_sin_systemd_se_lanza_igual(monkeypatch, tmp_path):
     monkeypatch.setattr(procesos, "_puede", False)
     p = procesos.desasir(["true"], cwd=tmp_path)

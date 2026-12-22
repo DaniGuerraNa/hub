@@ -12,7 +12,12 @@
    (C-0505): `POST /api/voz/descargar` vuelve en el acto y, mientras baja y el
    menú sigue abierto, se pregunta `/api/voz/estado?solo=descarga` cada pocos
    segundos (sólo lee dos archivos). Al acabar se repinta: queda elegible, no
-   se elige solo. Si no se pudo mirar qué hay, ni «sin descargar» ni botón. */
+   se elige solo. Si no se pudo mirar qué hay, ni «sin descargar» ni botón.
+
+   Debajo, las palabras que dicta mucho y el dictado no conoce (C-0594, decisión
+   518), de `/api/voz/vocabulario`, también sólo al abrirse: cada una con
+   «Aceptar» y «Descartar». Sin ninguna no se ve nada, y cerrado el menú no dice
+   que las haya: no es un aviso. */
 (function () {
   'use strict';
   if (window.HubModeloDictado) return;
@@ -29,6 +34,7 @@
   }
 
   const SONDEO_MS = 3000;
+  const PAUSA_MS = 600;
 
   function bajando(estado, modelo) {
     const d = estado.descarga;
@@ -189,6 +195,87 @@
     }
   }
 
+  function fila(c) {
+    const que = c.propuesta ? c.palabra + ' → ' + c.propuesta : c.palabra;
+    const f = document.createElement('div');
+    f.className = 'md-palabra';
+    const texto = document.createElement('span');
+    texto.textContent = que;
+    texto.title = 'Sale en ' + c.dictados + ' dictados';
+    f.appendChild(texto);
+    for (const [decision, rotulo, clase] of [['aceptada', 'Aceptar', 'aceptar'], ['descartada', 'Descartar', 'sutil']]) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = clase;
+      b.textContent = rotulo;
+      b.setAttribute('aria-label', rotulo + ' ' + que);
+      b.dataset.mdDecide = decision;
+      b.dataset.mdPalabra = c.palabra;
+      b.dataset.mdPropuesta = c.propuesta || '';
+      f.appendChild(b);
+    }
+    return f;
+  }
+
+  function pintarVocabulario(menu, datos, dicho) {
+    const caja = menu.querySelector('[data-md-vocabulario]');
+    if (!caja) return;
+    const hay = datos.candidatos || [];
+    caja.textContent = '';
+    caja.hidden = !hay.length && !dicho;
+    if (caja.hidden) return;
+    const rotulo = document.createElement('div');
+    rotulo.className = 'rotulo-menu';
+    rotulo.textContent = 'Palabras que dictas mucho';
+    caja.appendChild(rotulo);
+    for (const c of hay) caja.appendChild(fila(c));
+    const pie = document.createElement('p');
+    pie.className = 'tenue md-nota';
+    pie.setAttribute('role', 'status');
+    const ayuda = [];
+    if (hay.some(function (c) { return !c.propuesta; })) ayuda.push('Aceptar una palabra se la enseña al dictado.');
+    if (hay.some(function (c) { return c.propuesta; })) ayuda.push('Con flecha, cambia siempre la primera por la segunda.');
+    if (datos.hay_mas) ayuda.push('Hay más: salen según decides.');
+    pie.textContent = dicho || ayuda.join(' ');
+    caja.appendChild(pie);
+  }
+
+  async function vocabulario(menu) {
+    try {
+      const r = await fetch('/api/voz/vocabulario');
+      pintarVocabulario(menu, await r.json());
+    } catch (e) {
+      pintarVocabulario(menu, {}, 'No pude mirar las palabras por revisar.');
+    }
+  }
+
+  async function decidir(menu, b) {
+    if (menu.dataset.decidiendo === '1') return;
+    menu.dataset.decidiendo = '1';
+    const d = b.dataset;
+    const que = d.mdPropuesta ? d.mdPalabra + ' → ' + d.mdPropuesta : d.mdPalabra;
+    for (const otro of menu.querySelectorAll('[data-md-decide]')) otro.disabled = true;
+    try {
+      const r = await fetch('/api/voz/vocabulario', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ palabra: d.mdPalabra, propuesta: d.mdPropuesta, que: d.mdDecide }).toString(),
+      });
+      const datos = await r.json();
+      const hecho = d.mdDecide === 'aceptada' ? 'Aceptada: ' + que + '. Vale desde el próximo dictado.'
+        : 'Descartada: ' + que + '. No vuelve a salir.';
+      pintarVocabulario(menu, datos, datos.ok ? hecho + (datos.aviso ? ' ' + datos.aviso : '')
+        : 'No se guardó: ' + (datos.error || 'sin motivo') + '.');
+    } catch (e) {
+      for (const otro of menu.querySelectorAll('[data-md-decide]')) otro.disabled = false;
+      const pie = menu.querySelector('[data-md-vocabulario] .md-nota');
+      if (pie) pie.textContent = 'No se guardó: el hub no contestó.';
+    } finally {
+      // Al repintar, la siguiente palabra queda bajo el dedo: un doble toque la decidiría sin leerla.
+      setTimeout(() => { menu.dataset.decidiendo = ''; }, PAUSA_MS);
+    }
+  }
+
   async function elegir(menu, modelo) {
     if (menu.dataset.ocupado === '1') return;
     menu.dataset.ocupado = '1';
@@ -236,11 +323,13 @@
       if (menu.dataset.enganchado === '1') continue;
       menu.dataset.enganchado = '1';
       nuevos.push(menu);
-      menu.addEventListener('toggle', () => { if (menu.open) cargar(menu); });
+      menu.addEventListener('toggle', () => { if (menu.open) { cargar(menu); vocabulario(menu); } });
       menu.addEventListener('click', (ev) => {
         const cerca = (sel) => (ev.target && ev.target.closest ? ev.target.closest(sel) : null);
         const d = cerca('[data-md-descargar]');
         if (d && d.dataset && d.dataset.mdDescargar && !d.disabled) { descargar(menu, d.dataset.mdDescargar); return; }
+        const v = cerca('[data-md-decide]');
+        if (v && v.dataset && v.dataset.mdDecide) { if (!v.disabled) decidir(menu, v); return; }
         const b = cerca('[data-md-modelo]');
         if (b && !b.disabled) elegir(menu, b.dataset.mdModelo);
       });

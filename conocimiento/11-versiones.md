@@ -82,6 +82,31 @@ permiso para cada paso o sin pedirlo, como elijas junto al botón (ver
 apuntado, sin datos tuyos, en la Guía → [Informes de
 fallos](/guia#informes-fallos).
 
+## Qué modelos de Claude usa el hub
+
+En [Actualizaciones](/actualizaciones#modelos), en **Modelos de Claude**, sale
+qué modelo hace cada cosa: Opus, el orquestador y las sesiones que abre;
+Sonnet, hablar con el secretario, el asistente y las ventanas de «Preparar con
+Claude»; Haiku, lo rápido del secretario; Fable, sólo si lo pides por su nombre.
+
+**Suben solos.** El hub le pregunta a tu Claude Code cuál es el más nuevo de
+cada tipo, y usa ése. Así que cuando actualizas Claude Code (`claude update`),
+en unos diez minutos lo que se abra ya va con los modelos nuevos; lo que
+estaba abierto sigue con el suyo. Preguntarlo no gasta ni sale a internet. El
+hub no actualiza Claude Code: eso lo haces tú.
+
+**Si un modelo nuevo va peor**, gasta demasiado o tu cuenta todavía no lo
+tiene (una ventana que se cierra nada más abrirse), pulsa **Usar los que trae
+el hub**: se queda con ésos, que sólo cambian al actualizar el hub. **Usar
+siempre el más nuevo** lo devuelve a como venía.
+
+**«Claude Code atrasado»** quiere decir que el tuyo no conoce modelos que el
+hub ya trae: se usan los del hub, pero conviene actualizarlo.
+
+Si en el `modelos.yml` del secretario pusiste un modelo por su nombre completo
+(`claude-sonnet-5`), el secretario usa ése y no sube solo; con el nombre corto
+(`sonnet`), sí.
+
 ## Volver a la versión de antes
 
 Si falla después de haber empezado a tocar algo, al final te dice **cómo

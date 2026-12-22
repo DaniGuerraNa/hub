@@ -702,8 +702,23 @@ button.icono-solo:hover { background: var(--superficie2); color: var(--texto); }
 .menu.modelo-dictado > summary { width: auto; height: auto; display: inline-flex; white-space: nowrap;
   padding: 4px 9px; }
 .menu.modelo-dictado.md-flecha > summary { padding: 0; width: 18px; height: 30px; }
-.modelo-dictado .menu-pop { min-width: 260px; }
+/* Con tope y desplazable, como el «⋯» de Trabajo: con las palabras por revisar
+   puede pasar del alto de una ventana baja, y ahí la página no se desplaza. */
+.modelo-dictado .menu-pop { min-width: 260px; max-height: 75vh; overflow-y: auto; }
+.modelo-dictado .menu-pop:has(.md-palabra) { min-width: 290px; }
 .modelo-dictado .md-nota { margin: 4px 10px 6px; max-width: 30ch; }
+/* Las palabras por revisar (C-0594): dos botones por fila, que no son filas de
+   menú y no pueden heredar su ancho ni su fondo. */
+.md-vocabulario { border-top: 1px solid var(--borde); margin-top: 4px; padding-top: 2px; }
+.md-palabra { display: flex; align-items: center; gap: 4px; padding: 2px 6px 2px 10px; }
+.md-palabra > span { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: var(--letra-3); color: var(--texto); }
+.md-seccion .md-palabra { flex-wrap: wrap; }          /* 250 px: la palabra arriba y sus botones debajo */
+.md-seccion .md-palabra > span { flex-basis: 100%; }
+.modelo-dictado .md-palabra > button { width: auto; flex: none; padding: 5px 9px; font-size: var(--letra-2); }
+.modelo-dictado .md-palabra > button.aceptar { color: var(--acento);
+  background: color-mix(in srgb, var(--acento) 15%, transparent); }
+.modelo-dictado .md-palabra > button.aceptar:hover { color: var(--texto);
+  background: color-mix(in srgb, var(--acento) 26%, transparent); }
 /* Un plegable dentro de un menú (C-0480): con cara de fila, y se abre en
    su sitio. Un `details.menu` dentro de otro se cerraría al abrirse, porque
    `hub-ui.js` cierra los menús que no contienen lo pulsado. */
@@ -796,6 +811,8 @@ button.mic.on:hover { color: var(--texto); background: color-mix(in srgb, var(--
   :where(button.icono-solo, .menu > summary):not(:where(.conv-chat, #secretario-panel, .rail-global) *) {
     min-width: 44px; }
 }
+/* También en el chat: «Aceptar» y «Descartar» van pegados y hacen lo contrario (C-0594). */
+@media (pointer: coarse) { .modelo-dictado .md-palabra > button { min-height: 44px; } }
 .menu-pop .rotulo-menu { font-size: 10px; text-transform: uppercase; letter-spacing: .1em;
   color: var(--texto-4); padding: 7px 10px 3px; }
 /* Un menú de ajustes puede llevar controles, no sólo acciones. */

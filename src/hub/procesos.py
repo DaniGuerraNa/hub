@@ -28,8 +28,12 @@ import subprocess
 from pathlib import Path
 
 # Un cgroup propio y transitorio. `--collect` lo recoge solo cuando ya no queda
-# nada dentro.
-PREFIJO_SCOPE = ["systemd-run", "--user", "--scope", "--quiet", "--collect"]
+# nada dentro. `OOMPolicy=continue` (C-0592): con el `stop` de omisión, que el
+# kernel mate UN proceso por falta de memoria hace que systemd pare el scope
+# entero. El 2026-12-18 uno llegó a 43 GB dentro del scope del servidor de
+# tmux y se llevó todas las sesiones de trabajo; muerto el culpable, lo demás
+# tiene que seguir.
+PREFIJO_SCOPE = ["systemd-run", "--user", "--scope", "--quiet", "--collect", "-p", "OOMPolicy=continue"]
 
 # Lo que systemd le pone al proceso del servicio y no debe heredar lo lanzado:
 # con `NOTIFY_SOCKET`, un hijo podría hablarle a systemd en nombre de `hub-web`.

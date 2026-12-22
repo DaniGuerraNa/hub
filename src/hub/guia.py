@@ -35,7 +35,7 @@ PANTALLAS: list[dict[str, Any]] = [
                    "Dejar un mensaje para que Claude lo lea a una hora, una sola vez (pestaña Programados)",
                    "Organizar desde la bandeja las ventanas que aún no tienen slot"]},
     {"grupo": "El día a día", "ruta": "/secretario", "nombre": "Secretario",
-     "para_que": "Lee tus fuentes (reuniones, notas de slots, Telegram), te contesta con de dónde "
+     "para_que": "Lee tus fuentes (reuniones, Telegram, correo), te contesta con de dónde "
                  "lo sacó, apunta lo que quedaste en hacer y te lo recuerda en el teléfono.",
      "que_haces": ["Preguntarle por escrito o con «Hablar», y oír la respuesta («Leer las respuestas en voz alta»)",
                    "Aprobar o rechazar lo que te pide permiso, y cerrar compromisos (pestaña Pendientes)",

@@ -699,7 +699,7 @@
     const t = { nodo, botones: [], yendo: false, conservar: false, porQue: null, texto: null, fila,
       huella: typeof p.huella === 'string' ? p.huella : '' };
     [['Rechazar', 'boton', () => decidirPermiso(sid, 'rechazar', '')],
-     ['Rechazar y decir por qué', 'boton', () => abrirPorQue(t, sid)],
+     ['Responder', 'boton', () => abrirPorQue(t, sid)],
      ['Aprobar', 'boton aceptar', () => decidirPermiso(sid, 'aprobar', '')]].forEach(([texto, clase, alPulsar]) => {
       const b = crear('button', clase, texto);
       b.type = 'button';
@@ -710,18 +710,20 @@
     nodo.appendChild(fila);
     return t;
   }
-  /* «Rechazar y decir por qué» (C-0395): el campo, dentro de la tarjeta y
-   * hecho al pulsarlo; ni un diálogo ni el cuadro de escribir. La tarjeta no
-   * se rehace en cada sondeo, así que lo escrito a medias no se pierde, y si
-   * el hub no contesta sigue ahí. El motivo viaja con el rechazo: antes iba
-   * aparte, y con dos rechazadas el secretario no sabía a cuál contestaba. */
+  /* «Responder» (C-0395, C-0587): el campo, dentro de la tarjeta y hecho al
+   * pulsarlo; ni un diálogo ni el cuadro de escribir. La tarjeta no se rehace
+   * en cada sondeo, así que lo escrito a medias no se pierde, y si el hub no
+   * contesta sigue ahí. Lo escrito viaja con la decisión: antes iba aparte, y
+   * con dos rechazadas el secretario no sabía a cuál contestaba. «Que la
+   * rehaga con esto» (la recomendada: estaba casi bien) la cierra y él
+   * propone otra con su aporte; «Rechazar», el rechazo con porqué. */
   function abrirPorQue(t, sid) {
     if (!t.porQue) {
       t.porQue = crear('div', 'por-que');
       t.texto = crear('textarea');
       t.texto.rows = 2;
-      t.texto.placeholder = 'Qué estaba mal: le llega como un mensaje tuyo';
-      t.texto.setAttribute('aria-label', 'Por qué la rechazas');
+      t.texto.placeholder = 'Qué le falta o qué estaba mal: le llega como un mensaje tuyo';
+      t.texto.setAttribute('aria-label', 'Qué le falta o qué estaba mal');
       t.porQue.appendChild(t.texto);
       const fila = crear('div', 'botones');
       t.cancelar = crear('button', 'boton', 'Cancelar');
@@ -735,12 +737,24 @@
       const mandar = crear('button', 'boton', 'Rechazar');
       mandar.type = 'button';
       mandar.addEventListener('click', () => decidirPermiso(sid, 'rechazar', t.texto.value));
+      const rehacer = crear('button', 'boton aceptar', 'Que la rehaga con esto');
+      rehacer.type = 'button';
+      rehacer.addEventListener('click', () => {
+        // Sin texto no hay nada con qué rehacerla: se dice aquí, sin ir al hub.
+        if (!String(t.texto.value || '').trim()) {
+          avisar('Escribe qué le falta: es lo que le llega para rehacerla.', 'aviso');
+          if (t.texto.focus) t.texto.focus();
+          return;
+        }
+        decidirPermiso(sid, 'complementar', t.texto.value);
+      });
       fila.appendChild(t.cancelar);
       fila.appendChild(mandar);
+      fila.appendChild(rehacer);
       t.porQue.appendChild(fila);
       t.filaPorQue = fila;
       t.nodo.appendChild(t.porQue);
-      t.botones.push(mandar);
+      t.botones.push(mandar, rehacer);
     }
     t.fila.hidden = true;
     t.porQue.hidden = false;
@@ -776,15 +790,17 @@
     // Va debajo del chat y lo encoge: lo último sigue a la vista (C-0303).
     seguirAlFinal();
   }
-  /* `porQue`: lo que escribió en la tarjeta. Vacío es rechazar a secas; con
-   * algo, entra como un mensaje suyo que cita el «No lo hago…», y el chat
-   * se pone a esperar la respuesta como al mandar un mensaje (C-0395). */
+  /* `porQue`: lo que escribió en la tarjeta. Al rechazar, vacío es rechazar
+   * a secas; con algo, entra como un mensaje suyo que cita el «No lo hago…»
+   * (C-0395). Al complementar siempre lleva algo, y cita el «Por rehacer…»
+   * (C-0587). Con texto, el chat se pone a esperar la respuesta como al
+   * mandar un mensaje. */
   async function decidirPermiso(sid, decision, porQue) {
     sid = String(sid);
     const t = tarjetasPermiso.get(sid);
     // Dos toques seguidos son una sola decisión.
     if (!t || t.yendo) return;
-    const motivo = decision === 'rechazar' ? String(porQue || '').trim() : '';
+    const motivo = decision === 'aprobar' ? '' : String(porQue || '').trim();
     t.yendo = true;
     t.botones.forEach(b => { b.disabled = true; });
     const cuerpo = { decision };

@@ -47,7 +47,8 @@
   .estado-campo:has(> .estado-entero[open]) > .estado-corto { display:none; }
   .estado-entero > summary { margin-top:4px; }
   /* Archivar va al pie de la ficha, discreto: no es lo que se hace cada día. */
-  .ficha .archivar { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; margin-top:14px; }
+  .ficha .archivar, .ficha .cambiar-guardrail { display:flex; flex-wrap:wrap; align-items:center;
+                                                 gap:8px 12px; margin-top:14px; }
 
 </style>
 
@@ -70,6 +71,41 @@
       <span class="mono dato" data-que="{{ r.tipo }}">{{ r.ruta }}</span>
     {% endfor %}
   </div>
+  {# El guardrail se cambia aquí (C-0588, decisión 515): sólo su línea en
+     projects.yml, y sólo si sigue siendo el que ves (`de`). Aflojar —dejarle
+     hacer más al hub— sólo desde la PC del hub; apretar, desde donde sea.
+     «auto» pregunta dos veces: la segunda llega al servidor como `seguro`. #}
+  {% set orden = niveles_guardrail %}
+  {% set que_hace = {
+       'never': 'el hub no lanza agentes aquí, ni con los botones que abren claude ni con el orquestador.',
+       'ask': 'lo que el hub haría solo aquí (hoy, el orquestador) te pide confirmación antes.',
+       'auto': 'el orquestador trabaja aquí sin preguntarte, con el nivel que le diste.'} %}
+  {% set ns = namespace(sin_aflojar=false) %}
+  <form class="cambiar-guardrail" method="post" action="/proyecto/{{ p.id | urlencode }}/guardrail"
+        data-guardrail>
+    <input type="hidden" name="de" value="{{ p.guardrail }}">
+    <input type="hidden" name="seguro" value="">
+    <span class="tenue">Guardrail «{{ nombre_nivel(p.guardrail) }}» ({{ p.guardrail }}): {{ que_hace[p.guardrail] }} Cambiarlo a:</span>
+    {% for n in orden if n != p.guardrail %}
+      {% if orden.index(n) > orden.index(p.guardrail) and not desde_casa %}
+        {% set ns.sin_aflojar = true %}
+      {% elif n == 'auto' %}
+        <button class="sutil" name="nivel" value="auto"
+                data-primera-titulo="«{{ p.nombre }}»: pasar a «{{ nombre_nivel('auto') }}» (auto)"
+                data-primera="Con «{{ nombre_nivel('auto') }}», {{ que_hace['auto'] }} Nadie te pregunta antes de que actúe en este proyecto."
+                data-segunda-titulo="Segunda confirmación"
+                data-segunda="¿Seguro que el hub puede actuar en «{{ p.nombre }}» sin preguntarte? Si dudas, «{{ nombre_nivel('ask') }}» te deja decidir cada vez.">{{ nombre_nivel('auto') }}</button>
+      {% else %}
+        <button class="sutil" name="nivel" value="{{ n }}"
+                data-confirmar-titulo="«{{ p.nombre }}»: pasar a «{{ nombre_nivel(n) }}» ({{ n }})"
+                data-confirmar-ok="Cambiarlo"
+                data-confirmar="Con «{{ nombre_nivel(n) }}», {{ que_hace[n] }}{% if n == 'never' %} Volver a aflojarlo sólo se puede desde la PC del hub.{% endif %}">{{ nombre_nivel(n) }}</button>
+      {% endif %}
+    {% endfor %}
+    {% if ns.sin_aflojar %}
+      <span class="tenue">Aflojarlo sólo se puede desde la PC del hub.</span>
+    {% endif %}
+  </form>
   {# Archivar sólo cambia su `status:` en projects.yml (C-0567): esconde el
      proyecto del panorama y del raíl y no toca nada más (regla dura 3). #}
   {% if p.status == 'archivado' %}
@@ -465,6 +501,32 @@ document.addEventListener('click', async (e) => {
     });
   }
   location.href = `/trabajo?session=${encodeURIComponent(r.session)}&ventana=${r.ventana}`;
+});
+
+// Pasar a «auto» pregunta dos veces (C-0588, decisión 515), y sólo tras las
+// dos pone `seguro=auto`, sin el cual el servidor no cambia nada. Se vacía
+// en cuanto sale el envío: `requestSubmit` ya armó los datos, y una página
+// que vuelve de la caché del navegador no puede traerlo puesto.
+document.addEventListener('submit', async (e) => {
+  const form = e.target;
+  const pulsado = e.submitter;
+  if (e.defaultPrevented || !form.dataset || form.dataset.guardrail === undefined) return;
+  if (!pulsado || pulsado.value !== 'auto') return;
+  const seguro = form.querySelector('input[name="seguro"]');
+  if (seguro.value === 'auto') return;
+  e.preventDefault();
+  const d = pulsado.dataset;
+  if (!await HubUI.confirmar({ titulo: d.primeraTitulo, mensaje: d.primera,
+                               aceptar: 'Seguir', peligro: true })) return;
+  if (!await HubUI.confirmar({ titulo: d.segundaTitulo, mensaje: d.segunda,
+                               aceptar: 'Cambiarlo', peligro: true })) return;
+  // Con el botón pulsado: sin él no viaja `nivel` (C-0167).
+  seguro.value = 'auto';
+  try {
+    form.requestSubmit(pulsado);
+  } finally {
+    seguro.value = '';
+  }
 });
 </script>
 

@@ -495,8 +495,8 @@ def test_sin_modelo_va_el_de_la_tabla_y_con_uno_ese_con_su_tope(falso, con):
     investigar.atender(con)
     investigar.atender(con)
     haiku, opus = falso.lineas()
-    assert _valor(haiku, "--model") == "claude-haiku-4-5" and _valor(haiku, "--max-budget-usd") == "0.5"
-    assert _valor(opus, "--model") == "claude-opus-5-5" and _valor(opus, "--max-budget-usd") == "1.5"
+    assert _valor(haiku, "--model") == "claude-haiku-5-5" and _valor(haiku, "--max-budget-usd") == "0.5"
+    assert _valor(opus, "--model") == "claude-opus-5-6" and _valor(opus, "--max-budget-usd") == "1.5"
     assert "no conozco el modelo «gpt»" in investigar.encargar(con, "otra", modelo="gpt")["error"]
 
 
@@ -523,16 +523,16 @@ def test_fable_solo_si_el_dueno_lo_nombra_en_su_mensaje(falso, con, monkeypatch)
 
 
 def test_el_tope_va_por_modelo_y_el_de_secretario_yml_manda(con):
-    assert investigar.tope("claude-fable-5-2") == investigar.TOPE_POR_MODELO["claude-fable-5-2"]
+    assert investigar.tope("claude-fable-5-2") == investigar.TOPE_POR_FAMILIA["fable"]
     assert investigar.tope() == investigar.TOPE_USD
     yml = memoria.carpeta() / "secretario.yml"
-    yml.write_text("investigar:\n  tope_usd: {fable: 9, claude-opus-5-5: 4}\n")
-    assert (investigar.tope("claude-fable-5-2"), investigar.tope("claude-opus-5-5")) == (9, 4)
-    assert investigar.tope("claude-sonnet-5") == investigar.TOPE_POR_MODELO["claude-sonnet-5"]
+    yml.write_text("investigar:\n  tope_usd: {fable: 9, claude-opus-5-6: 4}\n")
+    assert (investigar.tope("claude-fable-5-2"), investigar.tope("claude-opus-5-6")) == (9, 4)
+    assert investigar.tope("claude-sonnet-5-6") == investigar.TOPE_POR_FAMILIA["sonnet"]
     yml.write_text("investigar:\n  tope_usd: 2\n")                     # un número: para todos
-    assert investigar.tope("claude-fable-5-2") == investigar.tope("claude-haiku-4-5") == 2
+    assert investigar.tope("claude-fable-5-2") == investigar.tope("claude-haiku-5-5") == 2
     yml.write_text("investigar:\n  tope_usd: {fable: no}\n")
-    assert investigar.tope("claude-fable-5-2") == investigar.TOPE_POR_MODELO["claude-fable-5-2"]
+    assert investigar.tope("claude-fable-5-2") == investigar.TOPE_POR_FAMILIA["fable"]
 
 
 def test_cancelar_quita_de_la_cola_las_que_coinciden(con):
@@ -742,7 +742,7 @@ def test_pedirla_otra_vez_con_otro_modelo_dice_con_cual_va_y_como_cambiarlo(con)
     r = investigar.encargar(con, "la de ahora", modelo="opus")
     assert "con Haiku 4.5" in r["nota"] and "cancelar_investigacion" in r["nota"]
     investigar.encargar(con, "otra", modelo="sonnet")
-    assert "ya está en la cola con Sonnet 5" in investigar.encargar(con, "otra", modelo="opus")["nota"]
+    assert "ya está en la cola con Sonnet 5.6" in investigar.encargar(con, "otra", modelo="opus")["nota"]
 
 
 def test_fable_pegado_a_la_version_tambien_cuenta_como_nombrado(falso, con, monkeypatch):
@@ -785,17 +785,17 @@ def test_si_no_sale_con_el_formato_se_repite_una_vez_con_el_modelo_por_omision_y
     hilo = conversacion.recibir(con, "investiga cuánto hay que conservar la contabilidad")["hilo"]
     investigar.encargar(con, "¿Cuánto hay que conservar la contabilidad?", hilo=hilo, modelo="sonnet")
     assert investigar.atender(con) == 1
-    assert m.modelos == ["claude-sonnet-5", "claude-haiku-4-5"]
+    assert m.modelos == ["claude-sonnet-5-6", "claude-haiku-5-5"]
     assert m.topes == [1.0, 0.5], "el reintento lleva el tope de su modelo, no el del que falló"
     t = conversacion.turnos(con, hilo)[-1]
     assert "claude:" not in t["texto"] and "structured_output" not in t["texto"]
     guardado = _guardado(con, hilo)
-    assert "Investigué «¿Cuánto hay que conservar la contabilidad?» con Haiku 4.5" in guardado
-    assert "Con Sonnet 5 no salió" in guardado and "la repetí con Haiku 4.5" in guardado
-    assert "(Haiku 4.5, tras no salir con Sonnet 5 · tardó" in t["texto"]
+    assert "Investigué «¿Cuánto hay que conservar la contabilidad?» con Haiku 5.5" in guardado
+    assert "Con Sonnet 5.6 no salió" in guardado and "la repetí con Haiku 5.5" in guardado
+    assert "(Haiku 5.5, tras no salir con Sonnet 5.6 · tardó" in t["texto"]
     assert "https://ejemplo.gob/norma/art30" in t["texto"]
     apuntes = [b for b in memoria.bitacora(con) if b["accion"] == "investigar"][::-1]
-    assert [b["ok"] for b in apuntes] == [0, 1] and "Sonnet 5" in apuntes[0]["resultado"]
+    assert [b["ok"] for b in apuntes] == [0, 1] and "Sonnet 5.6" in apuntes[0]["resultado"]
     assert memoria.leer(con, investigar.EN_CURSO) is None
 
 
@@ -806,11 +806,11 @@ def test_si_tampoco_sale_al_repetirla_se_dice_en_llano_y_no_se_intenta_mas(falso
     hilo = conversacion.recibir(con, "investiga")["hilo"]
     investigar.encargar(con, "¿Cuánto se conserva?", hilo=hilo, modelo="opus")
     investigar.atender(con)
-    assert [_valor(l, "--model") for l in falso.lineas()] == ["claude-opus-5-5", "claude-haiku-4-5"]
+    assert [_valor(l, "--model") for l in falso.lineas()] == ["claude-opus-5-6", "claude-haiku-5-5"]
     texto = conversacion.turnos(con, hilo)[-1]["texto"]
     assert "claude:" not in texto and "structured_output" not in texto
     assert "No pude investigar «¿Cuánto se conserva?»" in texto and "formato esperado" in texto
-    assert "Opus 5.5" in texto and "Haiku 4.5" in texto and "otra vez" in texto
+    assert "Opus 5.6" in texto and "Haiku 5.5" in texto and "otra vez" in texto
     assert [b["ok"] for b in memoria.bitacora(con) if b["accion"] == "investigar"] == [0, 0]
 
 
@@ -820,7 +820,7 @@ def test_con_el_modelo_por_omision_no_hay_con_que_repetir(con, monkeypatch):
     hilo = conversacion.recibir(con, "investiga")["hilo"]
     investigar.encargar(con, "¿Cuánto se conserva?", hilo=hilo)
     investigar.atender(con)
-    assert m.modelos == ["claude-haiku-4-5"]
+    assert m.modelos == ["claude-haiku-5-5"]
     texto = conversacion.turnos(con, hilo)[-1]["texto"]
     assert "formato esperado" in texto and "claude:" not in texto
 
@@ -836,7 +836,7 @@ def test_un_fallo_que_no_es_del_formato_se_dice_en_llano_y_no_se_repite(con, mon
     hilo = conversacion.recibir(con, "investiga")["hilo"]
     investigar.encargar(con, "¿Cuánto se conserva?", hilo=hilo, modelo="sonnet")
     investigar.atender(con)
-    assert m.modelos == ["claude-sonnet-5"], "sólo se repite lo que falló por el formato"
+    assert m.modelos == ["claude-sonnet-5-6"], "sólo se repite lo que falló por el formato"
     texto = conversacion.turnos(con, hilo)[-1]["texto"]
     assert texto.startswith("No pude investigar «¿Cuánto se conserva?»") and dice in texto
     assert "No pude contestar" not in texto and str(fallo) not in texto
@@ -869,10 +869,10 @@ def test_lo_que_se_apunta_al_acabar_basta_para_el_historial(con, monkeypatch):
     investigar.encargar(con, "¿Cuánto se conserva?", hilo=hilo, modelo="sonnet")
     investigar.atender(con)
     texto = conversacion.turnos(con, hilo)[-1]["texto"]
-    assert "equivale a 0,10 USD de la API" in texto and "(Sonnet 5 · tardó" in texto
+    assert "equivale a 0,10 USD de la API" in texto and "(Sonnet 5.6 · tardó" in texto
     apunte = [b for b in memoria.bitacora(con) if b["accion"] == "investigar"][0]
     params = json.loads(apunte["params"])
-    assert params["estado"] == "hecha" and params["modelo"] == "claude-sonnet-5"
+    assert params["estado"] == "hecha" and params["modelo"] == "claude-sonnet-5-6"
     assert params["id"] == _ref(_guardado(con, hilo).splitlines()[1]) and params["segundos"] >= 0 and params["coste"] == 0.1
 
 
@@ -899,7 +899,7 @@ def test_el_historial_de_investigaciones_sale_de_la_bitacora_una_por_investigaci
     assert arrepentida["estado"] == "cancelada" and arrepentida["gasto"] == "" and not arrepentida["enlace"]
     assert lenta["estado"] == "falló" and lenta["gasto"] == "lo gastado no se sabe"
     assert amplia["estado"] == "no cupo en su tope de gasto" and amplia["gasto"] == "equivale a 0,61 USD"
-    assert dos["estado"] == "hecha" and dos["modelo"] == "Haiku 4.5" and dos["gasto"] == "equivale a al menos 0,10 USD"
+    assert dos["estado"] == "hecha" and dos["modelo"] == "Haiku 5.5" and dos["gasto"] == "equivale a al menos 0,10 USD"
     assert dos["enlace"].startswith("/secretario?p=memoria&q=") and dos["tiempo"]
     [nota] = [n for n in memoria.notas(con) if n["tema"] == "investigación"]
     from urllib.parse import parse_qs, urlsplit
@@ -1156,11 +1156,11 @@ def test_lo_que_atender_deja_escrito_mientras_investiga_basta_para_repetirla(con
     investigar.atender(con)
     assert len(vista["pregunta"]) == 120, "arriba sigue el recorte con el que `encargar` compara"
     assert vista["pedido"]["hilo"] == hilo and vista["pedido"]["tope_usd"] == 0.7
-    assert vista["pedido"]["modelo"] == "claude-sonnet-5" and len(vista["pedido"]["pregunta"]) > 120
+    assert vista["pedido"]["modelo"] == "claude-sonnet-5-6" and len(vista["pedido"]["pregunta"]) > 120
     memoria.poner(con, investigar.EN_CURSO, vista)
     monkeypatch.setattr(motor, "llamar", m := _Motor(ENCONTRADO))
     assert investigar.retomar(con) == 1 and investigar.atender(con) == 1
-    assert (m.modelos, m.topes) == (["claude-sonnet-5"], [0.7]), "la repetida es la misma que pidió"
+    assert (m.modelos, m.topes) == (["claude-sonnet-5-6"], [0.7]), "la repetida es la misma que pidió"
 
 
 def test_al_repetirla_con_el_modelo_de_la_tabla_la_marca_sigue_llevando_el_pedido(con, monkeypatch):
@@ -1177,7 +1177,7 @@ def test_al_repetirla_con_el_modelo_de_la_tabla_la_marca_sigue_llevando_el_pedid
     hilo = conversacion.recibir(con, "investiga")["hilo"]
     investigar.encargar(con, "¿Cuánto se conserva?", hilo=hilo, modelo="sonnet")
     investigar.atender(con)
-    assert vistas[1]["modelo"] == "claude-haiku-4-5", "arriba, el modelo con el que corre ahora"
+    assert vistas[1]["modelo"] == "claude-haiku-5-5", "arriba, el modelo con el que corre ahora"
     assert vistas[1]["pedido"] == vistas[0]["pedido"] and vistas[1]["pedido"]["hilo"] == hilo
 
 

@@ -194,7 +194,7 @@ def test_una_solicitud_pendiente_sale_como_tarjeta_con_su_texto_entero_y_tres_bo
     assert ["tarjetas", 1, False, "7", "permiso con-techo"] in r["valores"]
     # «Aprobar» en el tono de aceptar y no `.cta`: hay una tarjeta por permiso y
     # puede haber varias; `.cta` es una por región (C-0402, tras la revisión).
-    assert ["botones", [["Rechazar", "boton", "button"], ["Rechazar y decir por qué", "boton", "button"],
+    assert ["botones", [["Rechazar", "boton", "button"], ["Responder", "boton", "button"],
                         ["Aprobar", "boton aceptar", "button"]]] in r["valores"]
     [textos] = [v[1] for v in r["valores"] if isinstance(v, list) and v[0] == "textos"]
     assert textos[:3] == ["Pide tu permiso", "Escribirle a una sesión de trabajo", "me lo pediste"]
@@ -260,20 +260,20 @@ FOCO_CAMPO = """
 """
 
 
-def test_rechazar_y_decir_por_que_abre_el_campo_en_la_tarjeta_y_no_rechaza_todavia(tmp_path):
+def test_responder_abre_el_campo_en_la_tarjeta_y_no_decide_todavia(tmp_path):
     """Cambia a propósito la de C-0421, que rechazaba y dejaba «Dile por qué…»
     en el cuadro: lo escrito después iba aparte y, con dos rechazadas, el
     secretario no sabía a cuál contestaba (C-0395)."""
     r = _correr(tmp_path, {"/api/secretario/turnos": _sondeo(PERMISO),
                            "POST /api/secretario/solicitud/7": {"ok": True, "error": None}}, """
       const [t] = tarjetas();
-      pulsar(t, 'Rechazar y decir por qué');
+      pulsar(t, 'Responder');
       const fila = t.hijos.find(x => x.className === 'botones');
       registro.valores.push(['abierto', !porQue().hidden, fila.hidden, botones(porQue()).map(b => b.textContent),
                              nodo('sec-texto').placeholder]);
     """, previo=FOCO_CAMPO)
     assert _decisiones(r) == [], "abrir el campo no decide nada"
-    assert ["abierto", True, True, ["Cancelar", "Rechazar"], "Escríbele"] in r["valores"]
+    assert ["abierto", True, True, ["Cancelar", "Rechazar", "Que la rehaga con esto"], "Escríbele"] in r["valores"]
     assert ["foco-campo"] in r["valores"]
 
 
@@ -292,7 +292,7 @@ def test_rechazar_a_secas_no_abre_el_campo_ni_manda_por_que(tmp_path):
 def test_mandar_el_motivo_viaja_en_por_que_y_el_chat_se_pone_a_esperar_la_respuesta(tmp_path):
     r = _correr(tmp_path, {"/api/secretario/turnos": _sondeo(PERMISO),
                            "POST /api/secretario/solicitud/7": {"ok": True, "error": None}}, """
-      pulsar(tarjetas()[0], 'Rechazar y decir por qué');
+      pulsar(tarjetas()[0], 'Responder');
       campo().value = '  a la otra sesión, no a ésta  ';
       // Desde aquí el hub tiene su motivo pendiente de contestar; a la
       // segunda vez, ya contestado (si no, el sondeo seguiría sin fin).
@@ -316,7 +316,7 @@ def test_mandar_el_motivo_viaja_en_por_que_y_el_chat_se_pone_a_esperar_la_respue
 def test_un_porque_en_blanco_es_rechazar_a_secas(tmp_path):
     r = _correr(tmp_path, {"/api/secretario/turnos": _sondeo(PERMISO),
                            "POST /api/secretario/solicitud/7": {"ok": True, "error": None}}, """
-      pulsar(tarjetas()[0], 'Rechazar y decir por qué');
+      pulsar(tarjetas()[0], 'Responder');
       campo().value = '   ';
       pulsar(porQue(), 'Rechazar');
     """, previo=FOCO_CAMPO)
@@ -330,7 +330,7 @@ def test_si_el_hub_no_contesta_el_motivo_escrito_sigue_en_la_tarjeta(tmp_path):
         ? (registro.enviados.push({ url: String(url), cuerpo: JSON.parse(o.body) }), Promise.reject(new Error('sin red')))
         : _fetch(url, o);
       const [t] = tarjetas();
-      pulsar(t, 'Rechazar y decir por qué');
+      pulsar(t, 'Responder');
       campo().value = 'no era eso';
       pulsar(porQue(), 'Rechazar');
       setTimeout(() => {
@@ -339,7 +339,7 @@ def test_si_el_hub_no_contesta_el_motivo_escrito_sigue_en_la_tarjeta(tmp_path):
         pulsar(porQue(), 'Rechazar');
       }, 5);
     """, previo=FOCO_CAMPO)
-    assert ["tras-fallo", 1, "no era eso", True, [False, False], "error"] in r["valores"]
+    assert ["tras-fallo", 1, "no era eso", True, [False, False, False], "error"] in r["valores"]
     assert [c for _, c in _decisiones(r)] == [{"decision": "rechazar", "por_que": "no era eso"}] * 2
 
 
@@ -351,7 +351,7 @@ def test_si_ya_estaba_resuelta_lo_escrito_se_queda_en_la_tarjeta_hasta_quitarla(
         ? Promise.resolve({ json: () => Promise.resolve({ hilo: 1, turnos: [], vivo: true, permisos: [],
                                                           espera: { solicitudes: 0 } }) })
         : _fetch(url, o);
-      pulsar(tarjetas()[0], 'Rechazar y decir por qué');
+      pulsar(tarjetas()[0], 'Responder');
       campo().value = 'no era eso';
       pulsar(porQue(), 'Rechazar');
       setTimeout(() => {
@@ -361,19 +361,20 @@ def test_si_ya_estaba_resuelta_lo_escrito_se_queda_en_la_tarjeta_hasta_quitarla(
         registro.valores.push(['quitada', tarjetas().length, nodo('sec-permisos').hidden]);
       }, 10);
     """, previo=FOCO_CAMPO)
-    assert ["queda", 1, "no era eso", ["Quitar", "Rechazar"], "Esa solicitud ya estaba resuelta."] in r["valores"]
+    assert ["queda", 1, "no era eso", ["Quitar", "Rechazar", "Que la rehaga con esto"],
+            "Esa solicitud ya estaba resuelta."] in r["valores"]
     assert ["quitada", 0, True] in r["valores"]
 
 
 def test_cancelar_cierra_el_campo_y_vuelven_los_tres_botones(tmp_path):
     r = _correr(tmp_path, {"/api/secretario/turnos": _sondeo(PERMISO)}, """
       const [t] = tarjetas();
-      pulsar(t, 'Rechazar y decir por qué');
+      pulsar(t, 'Responder');
       campo().value = 'a medias';
       pulsar(porQue(), 'Cancelar');
       const fila = t.hijos.find(x => x.className === 'botones');
       registro.valores.push(['cerrado', porQue().hidden, fila.hidden]);
-      pulsar(t, 'Rechazar y decir por qué');
+      pulsar(t, 'Responder');
       registro.valores.push(['otra-vez', campo().value, CREADOS.filter(x => x.etiqueta === 'textarea').length]);
     """, previo=FOCO_CAMPO)
     assert _decisiones(r) == []
@@ -412,7 +413,7 @@ def test_al_abrir_el_campo_la_tarjeta_se_desplaza_hasta_sus_botones(tmp_path):
     """Tras la revisión: en el panel, con dos solicitudes, «Cancelar» y
     «Rechazar» quedaban cortados bajo el tope de la caja de permisos."""
     r = _correr(tmp_path, {"/api/secretario/turnos": _sondeo(PERMISO)}, """
-      pulsar(tarjetas()[0], 'Rechazar y decir por qué');
+      pulsar(tarjetas()[0], 'Responder');
       const fila = porQue().hijos.find(x => x.className === 'botones');
       registro.valores.push(['a-la-vista', (fila.vistos || []).length, (fila.vistos || [])[0]]);
     """, previo=FOCO_CAMPO + """
@@ -423,7 +424,10 @@ def test_al_abrir_el_campo_la_tarjeta_se_desplaza_hasta_sus_botones(tmp_path):
     assert ["a-la-vista", 1, {"block": "nearest"}] in r["valores"]
 
 
-def test_pendientes_lleva_el_porque_plegado_con_el_formulario_de_rechazar(tmp_path, monkeypatch, con):
+def test_pendientes_lleva_responder_plegado_con_rechazar_y_que_la_rehaga(tmp_path, monkeypatch, con):
+    """Cambia a propósito la de C-0395 (`…el_porque_plegado_con_el_formulario_de_rechazar`):
+    el campo ya no va con el formulario de Rechazar, sino en el suyo, con las
+    dos salidas (C-0587). Rechazar a secas sigue en su formulario de siempre."""
     from hub import db
 
     def conexion():
@@ -438,8 +442,12 @@ def test_pendientes_lleva_el_porque_plegado_con_el_formulario_de_rechazar(tmp_pa
 
     fila = html.split(f'id="solicitud-{sid}"')[1].split('<div class="fila')[0]
     assert f'id="rechazar-{sid}"' in fila
-    assert f'<textarea name="por_que" form="rechazar-{sid}"' in fila
-    assert '<details class="por-que">' in fila and "<details class=\"por-que\" open" not in fila
+    assert '<details class="por-que"><summary>Responder</summary>' in fila and "<details class=\"por-que\" open" not in fila
+    responder = fila.split(f'id="responder-{sid}"')[1].split("</form>")[0]
+    assert '<textarea name="por_que"' in responder and "required" in responder.split("<textarea")[1].split(">")[0]
+    assert '<button class="boton" name="decision" value="rechazar" formnovalidate>Rechazar</button>' in responder
+    assert ('<button class="boton aceptar" name="decision" value="complementar">Que la rehaga con esto</button>'
+            in responder)
 
 
 def test_si_ya_estaba_resuelta_lo_dice_y_quita_la_tarjeta(tmp_path):
@@ -517,3 +525,55 @@ def test_el_alto_de_la_caja_de_permisos_no_depende_de_que_el_padre_tenga_altura(
     # Primero en `vh`, para el navegador que no sabe de `dvh`; después en `dvh`.
     assert ["dvh" in t for t in topes] == [False, True] and "vh" in topes[0]
     assert "overflow-y:auto" in regla
+
+
+# ── «Que la rehaga con esto» (C-0587) ────────────────────────────────────────
+
+
+def test_que_la_rehaga_manda_complementar_con_lo_escrito_y_el_chat_espera_su_respuesta(tmp_path):
+    r = _correr(tmp_path, {"/api/secretario/turnos": _sondeo(PERMISO),
+                           "POST /api/secretario/solicitud/7": {"ok": True, "error": None}}, """
+      pulsar(tarjetas()[0], 'Responder');
+      const rehacer = botones(porQue()).find(b => b.textContent === 'Que la rehaga con esto');
+      registro.valores.push(['clase', rehacer.className]);
+      campo().value = '  y que mire también el registro  ';
+      const _fetch = fetch;
+      let vueltas = 0;
+      const suyo = (estado) => ({ id: 10, hilo: 1, rol: 'dueno', texto: 'y que mire', estado, tarjetas: [] });
+      global.fetch = (url, o) => String(url).includes('/turnos')
+        ? Promise.resolve({ json: () => Promise.resolve({ hilo: 1, vivo: true, permisos: [], espera: { solicitudes: 0 },
+            turnos: [suyo(vueltas++ ? 'listo' : 'pendiente')] }) })
+        : _fetch(url, o);
+      pulsar(porQue(), 'Que la rehaga con esto');
+      setTimeout(() => registro.valores.push(['tras', tarjetas().length, nodo('estado-sec').textContent]), 5);
+    """, previo=FOCO_CAMPO)
+    # La recomendada, en el tono de aceptar: hay una tarjeta por permiso (C-0402).
+    assert ["clase", "boton aceptar"] in r["valores"]
+    assert _decisiones(r) == [("/api/secretario/solicitud/7",
+                               {"decision": "complementar", "por_que": "y que mire también el registro"})]
+    assert ["tras", 0, "pensando…"] in r["valores"], "la tarjeta se va y el chat espera su respuesta"
+
+
+def test_que_la_rehaga_sin_texto_no_decide_y_dice_que_falta(tmp_path):
+    r = _correr(tmp_path, {"/api/secretario/turnos": _sondeo(PERMISO),
+                           "POST /api/secretario/solicitud/7": {"ok": True, "error": None}}, """
+      pulsar(tarjetas()[0], 'Responder');
+      campo().value = '   ';
+      registro.valores.length = 0;
+      pulsar(porQue(), 'Que la rehaga con esto');
+      registro.valores.push(['sigue', tarjetas().length, !porQue().hidden, nodo('estado-sec').dataset.tono]);
+    """, previo=FOCO_CAMPO)
+    assert _decisiones(r) == []
+    assert ["foco-campo"] in r["valores"], "vuelve al campo"
+    assert ["sigue", 1, True, "aviso"] in r["valores"]
+
+
+def test_que_la_rehaga_sobre_una_ya_resuelta_conserva_lo_escrito(tmp_path):
+    r = _correr(tmp_path, {"/api/secretario/turnos": _sondeo(PERMISO),
+                           "POST /api/secretario/solicitud/7": {"ok": False, "error": "Esa solicitud ya estaba resuelta."}}, """
+      pulsar(tarjetas()[0], 'Responder');
+      campo().value = 'le falta la hora';
+      pulsar(porQue(), 'Que la rehaga con esto');
+      setTimeout(() => registro.valores.push(['queda', tarjetas().length, campo().value]), 10);
+    """, previo=FOCO_CAMPO)
+    assert ["queda", 1, "le falta la hora"] in r["valores"]

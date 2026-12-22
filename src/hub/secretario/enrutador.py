@@ -78,7 +78,7 @@ def por_que_no(pedido) -> str:
     """Por qué `pedido` no vale (lo que `modelo` rechazó), dicho para el modelo
     de la conversación: que lo sepa en el mismo turno y se lo diga a él."""
     pedido = str(pedido or "").strip()
-    if modelos.ALIAS.get(pedido.lower(), pedido) in modelos.A_PETICION:
+    if modelos.familia(pedido) in modelos.A_PETICION:
         return (f"«{pedido}» sólo si el dueño lo nombra en su mensaje (gasta su uso más rápido que Opus). Usa "
                 f"otro, o dile que si lo quiere con ése te lo pida nombrándolo («con {pedido.lower()}»): un «sí» "
                 "suelto no lo nombra.")

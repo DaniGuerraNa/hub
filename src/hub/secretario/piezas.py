@@ -94,8 +94,9 @@ ROTULOS_RIESGO = {
 }
 #: Cómo lee el dueño el estado de una solicitud cuando la palabra de dentro no
 #: lo dice (C-0315). `cortada` es la del hub para lo que murió a medias; para
-#: él es una duda, y eso es lo que tiene que leer. Los demás se enseñan tal cual.
-ROTULOS_ESTADO = {"cortada": "no sé si se hizo"}
+#: él es una duda, y eso es lo que tiene que leer. `complementada` (C-0587) no
+#: dice que la rehace él. Los demás se enseñan tal cual.
+ROTULOS_ESTADO = {"cortada": "no sé si se hizo", "complementada": "la rehace con lo que dijiste"}
 #: Los niveles no llevan rótulo a propósito: `auto`, `ask` y `never` son las
 #: palabras de los guardrails de los proyectos, y el dueño ya las conoce así.
 NIVELES = ("never", "ask", "auto")

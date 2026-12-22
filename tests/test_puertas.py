@@ -106,13 +106,14 @@ def test_solo_la_puerta_lanza_procesos_que_sobreviven_al_servicio():
     no es lanzar. Un grupo de procesos propio (`process_group`) tampoco saca
     del cgroup y también se vigila: sólo `secretario/motor.py`, que lo usa
     para matar a `claude` con su servidor MCP al cortar una llamada (C-0241),
-    no para que sobreviva, y `comandos.py`, para matar con su `git` la orden
-    de una lista que se pasa del tope (C-0507)."""
+    no para que sobreviva, `comandos.py`, para matar con su `git` la orden
+    de una lista que se pasa del tope (C-0507), y `modelos.py`, para matar al
+    `claude` al que sólo le pregunta qué modelos conoce (519)."""
     assert SRC.is_dir()
     vigilado = r"start_new_session|process_group|\[\s*[\"']systemd-run[\"']"
     # Lo que cada uno puede usar de eso: la puerta, todo; el motor y los comandos, su grupo.
     permitido = {"procesos.py": vigilado, "secretario/motor.py": r"process_group=0",
-                 "comandos.py": r"process_group=0"}
+                 "comandos.py": r"process_group=0", "modelos.py": r"process_group=0"}
     fuera = []
     for a in SRC.rglob("*.py"):
         nombre = str(a.relative_to(SRC))

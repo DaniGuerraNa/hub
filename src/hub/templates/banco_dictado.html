@@ -21,6 +21,8 @@
                            margin: 0 0 16px; max-width: none; }
   .banco-estado { min-height: 1.6em; margin: 0 0 14px; }
   .banco-estado.grabando { color: var(--riesgo); font-weight: 600; }
+  .tarjeta.banco-nuevas > p { margin-top: 0; }
+  .banco-nuevas > button { min-height: 48px; }
   .banco-acciones { display: flex; flex-wrap: wrap; gap: 10px; }
   .banco-acciones > button { min-height: 52px; font-size: 16px; padding: 10px 22px; justify-content: center; }
   .banco-acciones > button.cta { flex: 1 1 220px; font-size: var(--letra-5); }
@@ -93,6 +95,15 @@
     <noscript><p class="aviso">Grabar necesita JavaScript.</p></noscript>
   </section>
 
+  {% if b.por_anadir %}
+  <form method="post" action="/voz/banco/anadir" class="tarjeta banco-nuevas">
+    <p class="tenue">Hay frases que no estaban cuando empezaste, con palabras que el dictado suele confundir (MCP,
+      Claude, Kiro, Jira). Lo que ya grabaste se queda como está.</p>
+    <input type="hidden" name="aparato" value="{{ b.aparato }}" data-campo-aparato>
+    <button>{{ 'Añadir una frase nueva' if b.por_anadir == 1 else 'Añadir ' ~ b.por_anadir ~ ' frases nuevas' }}</button>
+  </form>
+  {% endif %}
+
   <details class="tarjeta banco-plegable">
     <summary>Todas las frases</summary>
     <p class="tenue">Pulsa una para ir a ella. Una grabada se puede repetir o borrar.
@@ -130,7 +141,7 @@
         {% for c in r.configs %}
           {% set s = c.servidor or {} %}{% set t = c.totales or {} %}{% set cifras = (c.por_categoria or {}).get('cifras') or {} %}
           <tr>
-            <td>{{ (c.config or {}).get('modelo') }}{% if s.get('tipo') %} · {{ s.get('tipo') }}{% endif %}{% if s.get('dispositivo') %} · {{ s.get('dispositivo') }}{% endif %}</td>
+            <td>{{ (c.config or {}).get('modelo') }}{% if s.get('tipo') %} · {{ s.get('tipo') }}{% endif %}{% if s.get('dispositivo') %} · {{ s.get('dispositivo') }}{% endif %}{% if (c.config or {}).get('pares') %} · con pares{% endif %}</td>
             {% if c.error %}<td colspan="7" class="largo">no se midió: {{ c.error }}</td>{% else %}
             <td>{{ pct(t.get('wer')) }}</td>
             <td>{{ pct(t.get('wer_sin_tildes')) }}</td>

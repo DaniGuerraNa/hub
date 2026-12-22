@@ -17,6 +17,8 @@
 - **Escribirle a la sesión de un slot** (C-0225, decisión 395): el mensaje que
   el dueño le pidió pasar a su Claude Code ya abierto, para seguir él después
   en esa misma sesión. Por `entrega.entregar`, con su sí a ese texto.
+- **Abrir una sesión de Claude nueva en un slot** (C-0585, decisión 513): con
+  su encargo ya lanzado, por `agentes.abrir_en_slot`, con su sí a ese texto.
 - **Mirar y cambiar en su Windows con una orden de PowerShell** (C-0240,
   decisión 404): `mirar_en_pc` sólo corre lo que `orden_pc` admite como
   lectura del estado del sistema; `cambiar_en_pc`, lo demás, con su sí a esa
@@ -28,12 +30,14 @@
   Lo que pide administrador sólo sale por `orden_pc.administrar`.
 
 🔴 Todas comprueban que salió (regla dura 17): abrir en la PC espera a que el
-agente confirme que la abrió; abrir un slot, a que tmux devuelva el panel; y
-escribir en una sesión, a ver salir el mensaje (`entrega.entregar`).
+agente confirme que la abrió; abrir un slot, a que tmux devuelva el panel;
+abrir una sesión, además, a que no muera al arrancar; y escribir en una
+sesión, a ver salir el mensaje (`entrega.entregar`).
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -218,7 +222,8 @@ class AbrirSlot(Accion):
     nombre = "Abrir la ventana de un slot"
     resumen = "Abre la terminal de un slot en Trabajo, como el botón «Lanzar»."
     descripcion = ("Abre la ventana de trabajo (tmux) de un slot por su id, como el botón «Lanzar». No escribe "
-                   "nada en ella. Para que la vea en la PC, después usa abrir_en_pc con «/trabajo?slot=<id>».")
+                   "nada en ella ni le encarga nada: si pide una sesión de Claude con algo que hacer, "
+                   "abrir_sesion_en_slot. Para que la vea en la PC, después usa abrir_en_pc con «/trabajo?slot=<id>».")
     parametros = {"type": "object", "properties": {"slot": {"type": "integer"}}, "required": ["slot"]}
     riesgo = "reversible"
     nivel_inicial = "ask"
@@ -247,7 +252,8 @@ class EscribirEnSesion(Accion):
                    "más de una con agente. `texto`: el encargo completo y autocontenido, en sus palabras; va con "
                    "una primera línea que dice que es tuyo por encargo suyo. Un solo intento: si la sesión está "
                    "trabajando, con un permiso o un menú abierto, no se escribe y te dice por qué. Lo que conteste, "
-                   "con `respuesta_de_sesion`. No es el orquestador: no abre sesiones ni sigue la tarea.")
+                   "con `respuesta_de_sesion`. No es el orquestador: no sigue la tarea. Y no abre sesiones: si el "
+                   "slot no tiene ninguna con agente, o quiere una nueva, abrir_sesion_en_slot.")
     parametros = {"type": "object", "properties": {
         "slot": {"type": "integer"}, "texto": {"type": "string"}, "ventana": {"type": "string"}},
         "required": ["slot", "texto"]}
@@ -265,7 +271,7 @@ class EscribirEnSesion(Accion):
             raise ValueError("un mensaje vacío no se escribe")
         h = db.conectar()
         try:
-            slot = api.obtener_slot(h, int(params["slot"]))
+            slot = api.slot_para_agentes(h, int(params["slot"]))
             if not slot:
                 raise ValueError(f"no hay ningún slot {params['slot']}")
             # Regla dura 7. Con `ask`, su aprobación de este texto ya es su sí (279).
@@ -298,6 +304,96 @@ class EscribirEnSesion(Accion):
             raise RuntimeError(f"no le escribí a {panel['pane_id']}: {exc}") from exc
         return (f"escrito en la sesión del slot «{slot['nombre']}» ({panel['pane_id']}); lo que conteste, "
                 "con respuesta_de_sesion")
+
+
+class AbrirSesionEnSlot(Accion):
+    """Una sesión de Claude nueva, con su encargo, dentro de un slot que ya
+    existe (C-0585, decisión 513).
+
+    Medido en su memoria: tres veces le pidió «ábreme una sesión de Claude
+    para X» y las tres se resolvió con la herramienta equivocada —dos
+    `crear_slot` y un `abrir_slot`— que él rechazó. Lo hace
+    `agentes.abrir_en_slot`: el encargo es el argumento del proceso (nada
+    se pega en un panel), en el modo del ajuste de «Preparar con Claude»
+    (480), con las prohibiciones fijas siempre."""
+
+    id = "abrir_sesion_en_slot"
+    gesto = "pc"
+    nombre = "Abrir una sesión de Claude en un slot"
+    resumen = ("Abre una ventana nueva con Claude Code dentro de un slot tuyo que ya existe, con el encargo que "
+               "le digas ya lanzado (puede empezar por una skill, como «/trace …»). Siempre con tu sí a ese texto, "
+               "en el modo de «Preparar con Claude» que elegiste; si apruebas pasados 15 minutos, no la abre.")
+    descripcion = ("Abre una sesión NUEVA de Claude Code en un slot que YA EXISTE y la arranca con un encargo: úsala "
+                   "cuando pida «ábreme una sesión de Claude para X», «abre un /trace en mi slot de trabajo», "
+                   "«lánzale esto a Claude en tal slot». `slot`: su id (`hub_slots`); si no sabes cuál, pregúntale. "
+                   "`encargo`: lo que tiene que hacer, completo y autocontenido, en sus palabras; puede empezar por "
+                   "una skill del proyecto («/trace la segunda petición»). Va con una primera línea que dice que es "
+                   "tuyo por encargo suyo. No es crear_slot (eso crea un slot vacío), ni abrir_slot (eso abre una "
+                   "terminal sin nada), ni escribir_en_sesion (eso le escribe a una sesión que ya está abierta). "
+                   "Una vez abierta no la sigues: no eres el orquestador. Dile que se lo pediste, no que ya está.")
+    parametros = {"type": "object", "properties": {
+        "slot": {"type": "integer"}, "encargo": {"type": "string"}}, "required": ["slot", "encargo"]}
+    # 🔴 Irreversible: un encargo lanzado a un agente es una instrucción que
+    # ya corre, y sin pedir permiso si así lo eligió él. Pregunta SIEMPRE
+    # (techo de la 303), con el texto exacto delante, y su sí caduca: horas
+    # después la ventana se abriría sobre otro estado del proyecto.
+    riesgo = "irreversible"
+    nivel_inicial = "ask"
+    quiere_aprobacion = True
+    solo_con_el_dueno = True
+    saca_datos = True
+    caduca_s = 15 * 60
+
+    def comprobar(self, params):
+        if not str(params.get("encargo") or "").strip():
+            raise ValueError("hace falta el encargo: sin él la sesión se abre sin nada que hacer")
+        return ""
+
+    def _ahora(self, params) -> tuple[dict | None, str]:
+        """El slot y el modo en que se abriría ahora, caída a `manual` incluida."""
+        from ... import agentes
+
+        h = db.conectar()
+        try:
+            try:
+                slot_id = int(params.get("slot") or 0)
+            except (TypeError, ValueError):
+                return None, agentes.MODO_PREPARAR
+            return api.slot_para_agentes(h, slot_id), agentes.modo_en_slot(h, slot_id)
+        finally:
+            h.close()
+
+    def huella(self, params):
+        """Liga su sí al modo que vio (como la 508 a la orden): si cambia el
+        ajuste entre que abre Pendientes y aprueba, la web no la aprueba y le
+        pide volver a mirarla. Aprobar sin verla, tampoco."""
+        _, modo = self._ahora(params)
+        datos = json.dumps([params.get("slot"), params.get("encargo"), modo], ensure_ascii=False)
+        return hashlib.sha256(datos.encode("utf-8")).hexdigest()
+
+    def detalle(self, con, params):
+        """El slot y el modo, leídos ahora: con el modo delante decide si
+        quiere que trabaje sin pedir permiso."""
+        slot, modo = self._ahora(params)
+        como = ("sin pedir permiso (las órdenes más peligrosas siguen prohibidas)"
+                if modo == "bypassPermissions" else "pidiéndote permiso para cada orden")
+        return [("slot", f"«{slot['nombre']}», de {slot['proyecto_id']}" if slot else "no existe"),
+                ("cómo trabajará", como + "; lo cambias en Guía → «Preparar con Claude»")]
+
+    def ejecutar(self, con, params, aprobada: bool = False):
+        from ... import agentes
+
+        if not aprobada:
+            raise RuntimeError("esto sólo se hace con el sí del dueño a este encargo")
+        h = db.conectar()
+        try:
+            hecho = agentes.abrir_en_slot(h, int(params["slot"]), str(params.get("encargo") or ""),
+                                          marca=MARCA_SESION)
+        finally:
+            h.close()
+        cuenta = (f"sesión de Claude abierta en el slot {params['slot']} ({hecho['pane_id']}), con el encargo "
+                  f"ya lanzado; se ve en /trabajo?slot={params['slot']}")
+        return f"{cuenta}. {hecho['nota']}" if hecho["nota"] else cuenta
 
 
 def elegir_ventana(paneles: list[dict], ventana: str | None) -> dict:
@@ -624,5 +720,5 @@ class AdministrarEnPc(Accion):
         return admin_pc.AVISO_UAC
 
 
-ACCIONES = [EscribirEnSesion(), AbrirEnPc(), AbrirWebEnPc(), AbrirArchivoEnPc(), AbrirSlot(), GrabarReunion(),
+ACCIONES = [EscribirEnSesion(), AbrirSesionEnSlot(), AbrirEnPc(), AbrirWebEnPc(), AbrirArchivoEnPc(), AbrirSlot(), GrabarReunion(),
             PararGrabacion(), MirarEnPc(), CambiarEnPc(), ArreglarPc(), AdministrarEnPc()]

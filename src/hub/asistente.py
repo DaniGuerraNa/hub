@@ -47,10 +47,11 @@ VENTANA = "asistente"
 # qué tal se comporta"* (decisión 74). El hub sólo filtra; el trabajo de resumir
 # 14 MB de transcript llega ya reducido a ~100 KB.
 #
-# Va el id EXACTO y no el alias `sonnet` (decisión 91): el alias resolvió unas
-# veces a Sonnet 4.6 y otras a Sonnet 5 en la misma tarde, y sus ventanas son de
-# 200k y 1M. Con el alias, el porcentaje de contexto cambiaba de escala sin que
-# nada lo dijera.
+# Aquí se nombra la familia; a `claude` le llega el id EXACTO, que pone
+# `linea_claude` al lanzar (decisiones 91 y 519): el alias resolvió unas veces a
+# Sonnet 4.6 y otras a Sonnet 5 en la misma tarde, y sus ventanas son de 200k y
+# 1M. Con el alias, el porcentaje de contexto cambiaba de escala sin que nada lo
+# dijera.
 #
 # El valor vive en `modelos.py` con el resto de la política: el asistente y los
 # agentes comparten techo, y un techo escrito en dos sitios se separa solo.
@@ -62,11 +63,16 @@ MODELO = modelos.ASISTENTE
 # 🔴 Es el ÚLTIMO recurso, no la fuente: una tabla cableada envejece —salió un
 # modelo nuevo y aquí no está—, así que lo medido siempre gana. El orden es
 # statusline fresco → tamaño del último statusline del mismo modelo → esta
-# tabla. Y si el modelo no está, no se inventa un porcentaje (regla dura 13).
+# tabla. Y si el modelo no está, no se inventa un porcentaje (regla dura 13):
+# tampoco el de su familia, que Sonnet 4.6 y Sonnet 5 no caben lo mismo (519).
 #
 # Verificado contra el statusline de una máquina real el 2026-08-28:
 # `claude-sonnet-5` reportó `context_window_size: 1000000`.
+# Los tres de la 5.5/5.6, por el `contextWindow` de `claude -p` el 2026-12-21.
 VENTANA_POR_MODELO = {
+    "claude-sonnet-5-6": 1_000_000,
+    "claude-opus-5-6": 1_000_000,
+    "claude-haiku-5-5": 1_000_000,
     "claude-sonnet-5": 1_000_000,
     "claude-opus-5": 1_000_000,
     "claude-fable-5": 1_000_000,
@@ -224,11 +230,16 @@ _ANCHO_MINIMO_REGLA = 10
 #     Enter to confirm · Esc to cancel
 #
 # Ahí el `❯` es el cursor del menú, no el del cuadro de entrada.
-_MARCAS_MENU = ("Enter to confirm", "Esc to cancel", "Yes, I trust this folder")
+#
+# La 2.1.354 lo escribe de otra forma (C-0596, medido el 21-dic): «Trust this
+# repository…?», «Yes, I trust this repository…» y el pie en minúsculas. Por
+# eso se compara sin mayúsculas: pasar un menú por alto es pulsar «No, exit».
+_MARCAS_MENU = ("enter to confirm", "esc to cancel", "yes, i trust this ")
 
 
 def menu_abierto(pantalla: str) -> bool:
     """Si Claude Code enseña un menú en vez del cuadro de entrada."""
+    pantalla = pantalla.lower()
     return any(m in pantalla for m in _MARCAS_MENU)
 
 
@@ -243,7 +254,7 @@ def que_pregunta(pantalla: str) -> str:
     if "Bypass Permissions mode" in pantalla:
         return ("pide aceptar el modo sin permisos (sale una sola vez por máquina): "
                 "acéptalo en su terminal si estás de acuerdo")
-    if "trust this folder" in pantalla:
+    if "yes, i trust this " in pantalla.lower():
         return "pregunta si confías en la carpeta: contéstalo en su terminal"
     return "está esperando que contestes algo en su pantalla"
 
@@ -977,19 +988,20 @@ def escribir_nota(con, texto: str, slot_id: int | None = None) -> dict[str, Any]
             return {"ok": False, "motivo": "sin-slot", **resuelto}
         slot_id = resuelto["slot_id"]
 
-    slot = api.obtener_slot(con, slot_id)
+    # Sin leer lo que ya dice: la nota es del dueño (decisión 512).
+    slot = api.slot_para_agentes(con, slot_id)
     if not slot:
         return {"ok": False, "motivo": "slot-desconocido", "slot_id": slot_id}
 
-    previo = slot["nota"] or ""
-    api.guardar_nota(con, slot_id, f"{previo}\n\n{texto}".strip() if previo else texto)
+    from . import slots
+    anexada = slots.anexar_nota(con, slot_id, texto)
     con.commit()
     return {
         "ok": True,
         "slot_id": slot_id,
         "slot": slot["nombre"],
         "proyecto_id": slot["proyecto_id"],
-        "anexada": bool(previo),
+        "anexada": anexada,
     }
 
 

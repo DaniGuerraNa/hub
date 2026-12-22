@@ -98,7 +98,8 @@ de la pantalla **Actualizaciones** (`/actualizaciones`), que hace lo mismo que
   repo. No lo edites para «probar»: son sus datos.
 - **La base de datos es sobre todo un índice**: lo que se mide se reconstruye
   escaneando. Pero los slots, sus notas, el canal, los programados y los
-  encargos **sólo viven ahí**. 🔴 Nunca la borres «para empezar limpio»; si
+  encargos **sólo viven ahí**; y fuera de ella, en `voz/`, el glosario del
+  dictado y su vocabulario (`vocabulario.db` y su clave: palabras contadas, nunca lo dictado). 🔴 Nunca la borres «para empezar limpio»; si
   hace falta, se aparta (`conocimiento/06-problemas.md`). Y no metas en ella
   nada nuevo que no se pueda reconstruir sin dejarlo dicho.
 - **Sin dependencias nuevas en el navegador.** Nada de CDN ni de bundler: Jinja,

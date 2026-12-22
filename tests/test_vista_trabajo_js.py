@@ -1132,6 +1132,104 @@ def test_ctrl_v_es_pegar_y_no_la_tecla_de_control(tmp_path_factory):
     assert r["pegados"][-1] == "[false,false,false,true,true,true]"
 
 
+# El clic derecho de un ratón, como lo ve el manejador en captura: un evento
+# que anota si se frenó, para saber si xterm habría llegado a verlo (C-0593).
+_RATON = """
+  const ev = (o) => ({ button: 0, buttons: 0, shiftKey: false,
+    frenado: false, prevenido: false,
+    preventDefault(){ this.prevenido = true; },
+    stopImmediatePropagation(){ this.frenado = true; }, ...o });
+  const lienzo = nodo('lienzo-terminal');
+  const ventana = (tipo, e) => (VENTANA_OYENTES[tipo] || []).forEach(f => f(e));
+"""
+
+
+def test_el_clic_derecho_pega_el_portapapeles_y_no_llega_a_xterm(tmp_path_factory):
+    """🔴 15-dic: con Claude a pantalla completa el clic derecho le llegaba como
+    evento de ratón y pegaba su selección interna, no lo que había copiado en
+    Windows. Ahora pega el portapapeles por `term.paste` y xterm no lo ve.
+    Orden de Windows: mousedown, mouseup y después contextmenu."""
+    r = _con_socket_abierto(tmp_path_factory, _RATON + """
+      globalThis.CLIPBOARD_TEXTO = 'copiado en windows';
+      const abajo = ev({ button: 2, buttons: 2 }), mueve = ev({ buttons: 2 }),
+            arriba = ev({ button: 2 }), menu = ev({ button: 2 });
+      lienzo.disparar('mousedown', abajo);
+      lienzo.disparar('mousemove', mueve);
+      ventana('mouseup', arriba);
+      lienzo.disparar('contextmenu', menu);
+      registro.frenos = [abajo, mueve, arriba, menu].map(e => e.frenado && e.prevenido);
+    """)
+    assert r["errores"] == []
+    assert r["pegados"] == ["copiado en windows"]
+    assert r["frenos"] == [True, True, True, True]
+    assert r["avisos"] == []
+
+
+def test_shift_clic_derecho_no_se_toca(tmp_path_factory):
+    """Shift+clic derecho es la selección forzada de xterm y el menú del navegador."""
+    r = _con_socket_abierto(tmp_path_factory, _RATON + """
+      globalThis.CLIPBOARD_TEXTO = 'no debe salir';
+      const abajo = ev({ button: 2, buttons: 2, shiftKey: true }),
+            arriba = ev({ button: 2, shiftKey: true }), menu = ev({ button: 2, shiftKey: true });
+      lienzo.disparar('mousedown', abajo);
+      ventana('mouseup', arriba);
+      lienzo.disparar('contextmenu', menu);
+      registro.frenos = [abajo, arriba, menu].map(e => e.frenado || e.prevenido);
+    """)
+    assert r["errores"] == []
+    assert r["pegados"] == []
+    assert r["frenos"] == [False, False, False]
+
+
+def test_el_mouseup_del_boton_derecho_se_frena_y_el_del_izquierdo_no(tmp_path_factory):
+    """Si el `mouseup` del botón 2 llegara a xterm, mandaría `ESC[<2;…m` a Claude.
+    El del izquierdo sigue siendo de xterm: con él se selecciona y se copia."""
+    r = _con_socket_abierto(tmp_path_factory, _RATON + """
+      lienzo.disparar('mousedown', ev({ button: 2, buttons: 2 }));
+      const derecho = ev({ button: 2 }), izquierdo = ev({ button: 0 }),
+            otroDerecho = ev({ button: 2 });
+      ventana('mouseup', derecho);
+      ventana('mouseup', izquierdo);
+      ventana('mouseup', otroDerecho);
+      registro.frenos = [derecho.frenado, izquierdo.frenado, otroDerecho.frenado];
+    """)
+    assert r["errores"] == []
+    assert r["frenos"] == [True, False, False]
+
+
+def test_un_contextmenu_sin_clic_derecho_no_pega_y_deja_el_menu_nativo(tmp_path_factory):
+    """Un toque largo o la tecla de menú abren `contextmenu` sin `mousedown`:
+    no es el gesto de pegar, y el menú nativo sigue saliendo (en el teléfono
+    es el único «Pegar»)."""
+    r = _con_socket_abierto(tmp_path_factory, _RATON + """
+      globalThis.CLIPBOARD_TEXTO = 'no debe salir';
+      const menu = ev({ button: 0 });
+      lienzo.disparar('contextmenu', menu);
+      registro.frenos = [menu.prevenido];
+    """)
+    assert r["errores"] == []
+    assert r["pegados"] == []
+    assert r["frenos"] == [False]
+
+
+def test_si_el_portapapeles_no_se_deja_leer_avisa_una_vez_y_no_pega(tmp_path_factory):
+    """Permiso denegado: un diálogo la primera vez y el aviso pequeño después."""
+    r = _con_socket_abierto(tmp_path_factory, _RATON + """
+      globalThis.CLIPBOARD_FALLA = true;
+      const clic = () => { lienzo.disparar('mousedown', ev({ button: 2, buttons: 2 }));
+                           lienzo.disparar('contextmenu', ev({ button: 2 }));
+                           ventana('mouseup', ev({ button: 2 })); };
+      clic();
+      setTimeout(clic, 1);
+      setTimeout(() => { registro.pequeno = nodo('copiado').textContent; }, 20);
+    """)
+    assert r["errores"] == []
+    assert r["pegados"] == []
+    assert len(r["avisos"]) == 1
+    assert "portapapeles" in r["avisos"][0]["titulo"]
+    assert r["pequeno"] == "no se pudo pegar"
+
+
 def test_una_captura_que_llega_como_mapa_de_bits_tambien_se_adjunta(tmp_path_factory):
     """Win+Shift+S no deja un archivo: deja una imagen en `items`, con `files` vacío."""
     r = _con_socket_abierto(tmp_path_factory, """

@@ -13,10 +13,12 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
 import shlex
 import shutil
 import sqlite3
 import subprocess
+import time
 from pathlib import Path
 
 from . import api, config, modelos, registry, slots, tmux
@@ -29,7 +31,9 @@ class GuardrailBloqueado(PermissionError):
 # (C-0522, decisión 480): pidiendo permiso para cada orden o sin pedirlo. Sin
 # el modo escrito la ventana heredaría su `defaultMode` (`auto`…) y no sería
 # ninguno de los dos (C-0518). El primero es el de quien no elige: la API, el
-# CLI, el secretario y el orquestador.
+# CLI, el secretario y el orquestador. La sesión que el secretario abre en un
+# slot (`abrir_en_slot`, C-0585) sigue en cambio el ajuste del dueño: él lo
+# eligió así, porque desde el teléfono no se aprueba cada paso.
 MODO_PREPARAR = "manual"
 MODOS_PREPARAR = ("manual", "bypassPermissions")
 
@@ -132,6 +136,23 @@ def preparar_ventana(carpeta: str | Path, nombre: str, encargo: str, modo: str =
 
     Devuelve dónde quedó (`session` y `ventana`) y en qué modo, para que la
     web vaya allí."""
+    linea = _linea_preparar(carpeta, nombre, encargo, modo, ajustes, red)
+    pane_id = slots.abrir_en(str(carpeta), nombre, session, linea)
+    indice = next((p["window_idx"] for p in tmux.listar_paneles() if p["pane_id"] == pane_id), None)
+    return {"session": session, "ventana": indice, "modo": modo}
+
+
+def _linea_preparar(carpeta: str | Path, nombre: str, encargo: str, modo: str,
+                    ajustes: dict | None = None, red: bool = False, frase_aparte: bool = False) -> str:
+    """El `claude` de una ventana de «Preparar con Claude»: el modo
+    comprobado, las prohibiciones fijas en `--settings` y el encargo, con la
+    frase del modo al final, leído de su archivo. `frase_aparte` la deja en
+    un párrafo propio (lo que necesita un encargo con `/skill`, C-0585).
+
+    Lo comparten la ventana con el comando escrito y sin Enter
+    (`preparar_ventana`) y la que se lanza ya corriendo dentro de un slot
+    (`abrir_en_slot`, C-0585): las dos tienen que comprobar lo mismo, y una
+    copia nacería sin algo (como nació aplicar kits sin modo, 468)."""
     from . import permisos_ventana
 
     if modo not in MODOS_PREPARAR:
@@ -144,11 +165,131 @@ def preparar_ventana(carpeta: str | Path, nombre: str, encargo: str, modo: str =
             raise permisos_ventana.NoAqui(motivo)
     # El encargo va en un archivo y la línea lo lee: escrito en línea pasaba
     # de los 4095 bytes que admite una shell recién nacida y se cortaba (C-0524).
-    archivo = _guardar_encargo(nombre, encargo + permisos_ventana.frase(modo))
-    linea = comando("", modo=modo, ajustes=permisos_ventana.ajustes(modo, ajustes), prompt_de=archivo)
-    pane_id = slots.abrir_en(str(carpeta), nombre, session, linea)
-    indice = next((p["window_idx"] for p in tmux.listar_paneles() if p["pane_id"] == pane_id), None)
-    return {"session": session, "ventana": indice, "modo": modo}
+    frase = permisos_ventana.frase(modo)
+    texto = f"{encargo}\n\n{frase.strip()}" if frase_aparte else encargo + frase
+    archivo = _guardar_encargo(nombre, texto)
+    return comando("", modo=modo, ajustes=permisos_ventana.ajustes(modo, ajustes), prompt_de=archivo)
+
+
+class SlotOcupado(PermissionError):
+    """El slot es de la tarea viva del orquestador: otra sesión dentro le
+    mezclaría el trabajo que está esperando (254-256)."""
+
+
+def abrir_en_slot(con: sqlite3.Connection, slot_id: int, encargo: str, marca: str) -> dict:
+    """Una ventana nueva DENTRO de un slot que ya existe, con `claude`
+    corriendo y su encargo ya lanzado (C-0585): «ábreme una sesión de Claude
+    para X en mi slot de trabajo».
+
+    No es el tercer caso de la regla dura 15 ni pega nada en un panel: el
+    encargo es el argumento del proceso (`claude "$(cat <archivo>)"`), como
+    el `claude --resume` de «Retomar» (290). Quien llama ya tiene el sí del
+    dueño a ese texto; por eso arranca sin que nadie pulse Enter.
+
+    - 🔴 El modo es el del ajuste de «Preparar con Claude»
+      (`permisos_ventana.preferencia`, 480), elegido por el dueño para esto
+      también: un `/trace` en `manual` se para en cada paso y desde el
+      teléfono no se puede aprobar. `PROHIBIDO` va siempre. Donde «Sin pedir
+      permiso» no se ofrece (`permisos_ventana.posible`), cae a `manual` y lo
+      dice en `nota`: el lado seguro, como `web._preparar_en_modo`.
+    - 🔴 La forma del texto está medida en un panel real (C-0585, Claude Code
+      2.1.322): `marca` en la primera línea, el encargo y la frase del modo
+      en un párrafo aparte. Un encargo que EMPIEZA por `/skill` se come como
+      argumentos de la skill todo lo que venga detrás, frase incluida, y con
+      la marca detrás de la skill el modelo la tomó por una inyección. Con la
+      marca delante es un mensaje normal: el modelo llama a la skill con sus
+      argumentos limpios y lee la frase como del dueño. Por eso `marca` no es
+      opcional.
+    - Nunca en un proyecto `never` (regla dura 7) ni en el slot de la tarea
+      viva del orquestador.
+    - Se ata al slot (`slots.abrir`), y una ventana que muere al arrancar se
+      dice con su motivo (`entrevistador.comprobar_arranque`, 231).
+
+    Devuelve `pane_id`, `modo` y `nota` (lo que haya que decir si cayó a
+    `manual`, o None)."""
+    from . import entrevistador, orquestador
+
+    encargo = (encargo or "").strip()
+    marca = (marca or "").strip()
+    if not encargo:
+        raise ValueError("hace falta un encargo: sin él la sesión se abre sin nada que hacer")
+    if not marca or "\n" in marca:
+        raise ValueError("la marca es una línea: es lo que deja leer un /skill del encargo (C-0585)")
+    slot = api.slot_para_agentes(con, int(slot_id))
+    if not slot:
+        raise ValueError(f"no hay ningún slot {slot_id}")
+    proyecto = api.obtener_proyecto(con, slot["proyecto_id"])
+    # Uno que no está en el índice cuenta como `never`: ante la duda, no.
+    if not proyecto or proyecto["guardrail"] == "never":
+        raise GuardrailBloqueado(
+            f"el proyecto «{slot['proyecto_id']}» tiene guardrail `never` o no está en el registro: "
+            "no se abre ninguna sesión ahí")
+    viva = orquestador.viva()
+    if viva and any(int(a.get("slot_id") or 0) == int(slot_id) for a in viva.get("abiertas", [])):
+        raise SlotOcupado(f"ese slot es de la tarea del orquestador {viva['id']}, que sigue viva: "
+                          "no abro otra sesión dentro")
+    carpeta = _carpeta_de(con, slot)
+    if not carpeta:
+        raise ValueError(f"«{slot['nombre']}» no tiene ruta y su proyecto no tiene asiento")
+
+    modo, nota = _modo_del_ajuste(carpeta)
+    # Un nombre por apertura: dos seguidas al mismo slot no se pisan el
+    # archivo antes de que la shell lo lea.
+    nombre = f"slot-{int(slot_id)}-{time.strftime('%Y%m%d%H%M%S')}-{secrets.token_hex(3)}"
+    _barrer_encargos_de_slot()
+    linea = _linea_preparar(carpeta, nombre, f"{marca}\n{encargo}", modo, frase_aparte=True)
+    pane_id = slots.abrir(con, int(slot_id), comando=linea, conservar_al_morir=True)
+    if not pane_id:
+        raise RuntimeError("tmux no devolvió la ventana")
+    entrevistador.comprobar_arranque(pane_id)
+    return {"pane_id": pane_id, "modo": modo, "nota": nota}
+
+
+def _carpeta_de(con: sqlite3.Connection, slot: dict) -> str | None:
+    """Donde se abre la ventana de un slot: su ruta o el asiento de su proyecto (`slots.abrir`)."""
+    return slot["ruta"] or (api.obtener_proyecto(con, slot["proyecto_id"]) or {}).get("asiento")
+
+
+def _modo_del_ajuste(carpeta: str) -> tuple[str, str | None]:
+    """El modo del ajuste de «Preparar con Claude» en esa carpeta, y qué
+    decir si cae a `manual` porque ahí no se ofrece sin pedir permiso."""
+    from . import permisos_ventana
+
+    modo = permisos_ventana.MODOS[permisos_ventana.preferencia()]
+    if modo != MODO_PREPARAR:
+        se_puede, motivo = permisos_ventana.posible(carpeta)
+        if not se_puede:
+            return MODO_PREPARAR, f"Se abrió pidiendo permiso para cada orden: {motivo}."
+    return modo, None
+
+
+def modo_en_slot(con: sqlite3.Connection, slot_id: int) -> str:
+    """El modo en que `abrir_en_slot` abriría ahora en ese slot, caída a
+    `manual` incluida: lo que el dueño ve al aprobar, y lo que liga su sí
+    (`abrir_sesion_en_slot.huella`). Sin slot o sin carpeta, `manual`."""
+    slot = api.slot_para_agentes(con, int(slot_id))
+    carpeta = _carpeta_de(con, slot) if slot else None
+    return _modo_del_ajuste(carpeta)[0] if carpeta else MODO_PREPARAR
+
+
+#: Lo que vive el archivo del encargo de `abrir_en_slot`. La shell lo lee al
+#: nacer, pero no se borra al abrir: con la máquina cargada podría llegar
+#: tarde y `claude` arrancaría sin encargo, sin que nada lo dijera. Lo barre
+#: la apertura siguiente, así que el último queda hasta que haya otra.
+VIDA_ENCARGO_S = 3600
+
+
+def _barrer_encargos_de_slot() -> None:
+    """Fuera los encargos de `abrir_en_slot` de hace más de una hora, al abrir
+    otro: cada apertura deja uno con nombre propio, y el texto puede nombrar algo suyo
+    que no tiene por qué quedarse en el disco."""
+    limite = time.time() - VIDA_ENCARGO_S
+    for viejo in (config.HUB_HOME / "ventanas").glob("slot-*.txt"):
+        try:
+            if viejo.stat().st_mtime < limite:
+                viejo.unlink()
+        except OSError as exc:
+            print(f"[agentes] no se pudo borrar el encargo viejo {viejo.name}: {exc}", flush=True)
 
 
 def lanzar(

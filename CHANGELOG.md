@@ -13,6 +13,124 @@ bash scripts/actualizar.sh
 Al terminar te enseña esta misma lista, sólo con las versiones que acabas de
 cruzar.
 
+## 0.28.0 — 2026-12-21
+
+### Qué tienes que hacer
+
+- **Actualiza Claude Code** (`claude update`) para tener los modelos nuevos.
+  Sin hacerlo el hub funciona igual, y te dice en **Actualizaciones → Modelos
+  de Claude** si el tuyo va atrasado.
+- **Si dictas y dices «MSP» de verdad**, escribe `MSP → MSP` en
+  `voz/glosario.txt`: desde ahora sale como «MCP».
+
+### Qué cambia en lo que ya usabas
+
+- **El hub usa los modelos nuevos de Claude: Opus 5.6, Sonnet 5.6 y Haiku 5.5.**
+  Vale para el orquestador y las sesiones que abre, el asistente, el
+  secretario y las ventanas de «Preparar con Claude». Conviene tener Claude
+  Code al día (`claude update`): con la 2.1.322 también funcionan, pero avisa
+  de que no reconoce Opus 5.6 ni Sonnet 5.6. Si en tu `modelos.yml` pusiste
+  un modelo anterior por su nombre completo, se respeta.
+- **Y desde ahora el modelo sube solo cuando actualizas Claude Code.** El hub
+  le pregunta a tu Claude Code cuál es el más nuevo de cada tipo (Opus,
+  Sonnet, Haiku y Fable) y usa ése, sin esperar a otra versión del hub. No
+  gasta ni sale a internet. Cada cosa sigue con su tipo de modelo: nada pasa
+  de Sonnet a Opus, y Fable sigue siendo sólo si se lo pides por su nombre al
+  secretario. Un modelo nuevo puede gastar más o contestar distinto. Lo ves en
+  **Actualizaciones → Modelos de Claude**, y ahí mismo, si algo va peor o tu
+  cuenta todavía no tiene el nuevo, pulsa **Usar los que trae el hub** para
+  quedarte con ésos; el mismo botón vuelve al más nuevo.
+- **Lo que el secretario te pide ya no es sólo aprobar o rechazar.** Si su
+  propuesta estaba casi bien, pulsa **Responder** (en la tarjeta del chat o
+  en Pendientes), escribe lo que le falta y pulsa **Que la rehaga con
+  esto**: esa solicitud se cierra sin hacerse y él te propone una nueva con
+  tu aporte, que vuelve a pedir tu sí. Antes había que rechazarla y volver
+  a explicarle todo. «Rechazar diciendo por qué» está ahora dentro de
+  **Responder**, como su otro botón.
+- **El secretario lee lo que le pasas del Intercambio.** Un archivo de
+  texto, Word, Excel o PowerPoint que le adjuntas en el chat ya lo lee
+  («resúmeme este .txt»), como ya hacía con las imágenes y los PDF. Y si le
+  pegas la ruta o el enlace de un archivo del Intercambio («lee
+  /intercambio/ver/…»), lo abre también, y mira la imagen si es una. Sólo
+  lo que le pasas tú en esa conversación: no ve el resto del Intercambio, ni
+  lo busca, ni lo lista; en una conversación nueva, vuelve a pasárselo. Lo
+  de la carpeta de un proyecto con guardrail `never` y lo que parece una
+  llave no lo abre aunque se lo pases.
+- **La nota de un slot ya sólo la lees tú.** Ni el secretario ni ningún
+  otro agente del hub (el asistente, el orquestador, los de encargos) la
+  leen ya: cuando miran tus slots ven su nombre, su proyecto y sus ventanas,
+  pero no lo que escribiste en la nota, y el secretario tampoco encuentra un
+  slot buscando una palabra de su nota. Puedes guardar ahí lo que no quieras
+  que lea nadie. Siguen pudiendo añadirle texto al final cuando se lo pides.
+  El secretario ya no guarda las notas en su memoria: al actualizar se borran
+  las copias que tenía. Lo que sacó en limpio de ellas antes queda marcado:
+  en Secretario → Memoria, busca «nota de slot» para verlo y borrar lo que
+  quieras.
+
+### Arreglado
+
+- **El hub vuelve a reconocer «¿confías en esta carpeta?» de Claude Code.** La
+  versión 2.1.354 cambió ese texto y el hub creía que la sesión estaba lista:
+  al mandarle un mensaje, la cerraba. Ahora te dice que lo contestes tú.
+- **Que un programa se coma la memoria ya no tumba todas tus sesiones.** Si el
+  sistema tenía que cerrar un proceso por falta de memoria y ese proceso vivía
+  junto al servidor de tmux, se cerraba también el servidor, y con él todas las
+  ventanas. Ahora sólo se cierra el culpable. Rige para el servidor de tmux que
+  el hub arranque a partir de esta versión.
+- **El clic derecho en la terminal web pega lo que copiaste.** Con Claude
+  Code a pantalla completa, el clic derecho pegaba lo último que se había
+  seleccionado dentro de la terminal, no lo que tenías copiado en tu equipo,
+  y lo hacía al primer clic. Ahora pega tu portapapeles (texto, o la captura
+  como adjunto). La primera vez el navegador puede pedirte permiso para leer
+  el portapapeles. Shift+clic derecho sigue abriendo el menú del navegador.
+
+### Nuevo
+
+- **El dictado corrige las palabras que Whisper confunde siempre.** Al dictar
+  en español, «Cloud» sale ya como «Claude», «MSP» como «MCP», «Quiro» como
+  «Kiro», «Gira» como «Jira» y «Tilescale» como «Tailscale». Sólo cambia la
+  palabra completa y con esas mayúsculas, y respeta «Google Cloud», «AWS
+  Cloud» y otros nombres parecidos, o «Gira a la derecha». La lista de
+  términos que se le da a Whisper lleva además MCP, Kiro, Jira, AWS, Lambda
+  y Ollama. Puedes añadir tus correcciones, cambiar una o
+  apagarla en `voz/glosario.txt`, con líneas como
+  `Cloud → Claude !Google Cloud`; `python -m hub.banco_dictado glosario` te
+  enseña las que hay. Si ya tenías ese archivo, las correcciones funcionan
+  sin tocarlo, pero los términos nuevos tienes que añadirlos tú. Y si de
+  verdad dices «MSP», escribe `MSP → MSP` para que la deje como está.
+- **El dictado aprende las palabras que usas, y tú decides cuáles.** Cuando
+  una palabra poco corriente sale en tres dictados distintos, aparece en el
+  menú del dictado (la flechita junto al micrófono) con **Aceptar** y
+  **Descartar**: o para enseñársela al dictado, o, si suena como algo que ya
+  conoce, para corregirla siempre («Cloude → Claude»). Nada se acepta solo ni
+  te avisa. Lo que dictas no se guarda: sólo cuántas veces salió cada palabra,
+  en tu máquina, y la palabra no queda escrita hasta el tercer dictado
+  distinto. Si nombras una contraseña, un usuario o un token, de ese dictado
+  no se cuenta nada.
+- **En `voz/glosario.txt`, una línea `+ Término` se suma a la lista del hub.**
+  Una sin el «+» la sigue sustituyendo entera, como hasta ahora. Un archivo
+  que sólo tenga correcciones con flecha ya no te deja sin esa lista.
+- **El banco de dictado admite frases nuevas sin empezar de cero.** En
+  `/voz/banco`, si ya habías grabado, sale «Añadir 12 frases nuevas»: llevan
+  las palabras que el dictado confundía (MCP, Claude, Kiro, Jira, AWS,
+  Ollama). Lo que ya grabaste se queda como está.
+- **El guardrail de un proyecto se cambia desde su pantalla.** Al pie de la
+  ficha del proyecto dice qué permite su guardrail y tiene un botón por cada
+  nivel al que puede pasar. Antes había que editar `projects.yml` a mano.
+  Dejarle hacer más al hub (de `never` a `ask`, o a `auto`) sólo se puede
+  desde la PC del hub, nunca desde un aparato de fuera (el teléfono, un
+  portátil por la red privada); apretarlo, desde donde sea. Pasar a `auto` te pregunta dos veces. Sólo cambia esa línea del
+  archivo, y si alguien lo cambió mientras mirabas, no hace nada y te lo dice.
+- **El secretario te abre una sesión de Claude con un encargo en un slot
+  que ya tienes.** Dile «ábreme una sesión de Claude para…» o «abre un
+  /trace en mi slot de trabajo» y te pide tu sí al texto exacto, y al modo
+  en que trabajará, en Pendientes; al aprobarlo, la ventana se abre dentro de ese slot con el
+  encargo ya en marcha. Trabaja como elegiste para «Preparar con Claude»
+  (Guía → «Preparar con Claude»): pidiéndote permiso para cada orden o sin
+  pedirlo, y lo más peligroso sigue prohibido en los dos. Si apruebas
+  pasados 15 minutos, no la abre. Nunca en un proyecto con guardrail
+  `never`.
+
 ## 0.27.1 — 2026-12-14
 
 ### Qué tienes que hacer

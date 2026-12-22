@@ -134,7 +134,7 @@
 {# ── El modelo del dictado (C-0313, decisión 452) ──────────────────────────
    Ligero, turbo o apagado. Lo pinta `static/modelo-dictado.js` al abrirse,
    con lo que dice `/api/voz/estado`; cerrado sólo pregunta lo elegido, para
-   el rótulo. Tres formas, y el contenido es el mismo en las tres:
+   el rótulo. Debajo, si las hay, las palabras por revisar (C-0594). Tres formas, y el contenido es el mismo en las tres:
 
      `rotulo`  — un menú con la palabra («Dictado: turbo»), el del chat.
      `flecha`  — la flechita pegada al micrófono (`ui.microfono(modelo=true)`):
@@ -153,6 +153,7 @@
     <div data-md-opciones></div>
     <div class="separador"></div>
     <p class="tenue md-nota" data-md-nota role="status"></p>
+    <div class="md-vocabulario" data-md-vocabulario hidden></div>
   {%- endset -%}
   {%- if forma == 'seccion' -%}
   <details class="modelo-dictado md-seccion plegable-menu" data-modelo-dictado data-md-forma="seccion">

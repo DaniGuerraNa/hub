@@ -102,6 +102,15 @@ def _sin_tailscale(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _sin_preguntar_a_claude(monkeypatch):
+    """El ciclo lento le pregunta a Claude Code por sus modelos (decisión 519):
+    la suite no lanza el `claude` de quien la corre, ni depende de cuál tenga.
+    Los tests de `modelos` lo hacen con uno falso."""
+    from hub import modelos
+    monkeypatch.setattr(modelos, "refrescar", lambda: {})
+
+
+@pytest.fixture(autouse=True)
 def _secretario_apagado(monkeypatch):
     """El aviso de «secretario caído» mira `systemctl` de quien corre la suite:
     en la máquina del dueño está habilitado y en la de otro no. Por omisión,

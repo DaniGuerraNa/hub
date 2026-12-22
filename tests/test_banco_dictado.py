@@ -93,6 +93,90 @@ def test_sembrar_deja_la_lista_en_casa_solo_para_el_dueno():
     assert [f["texto"] for f in banco.frases()] == ["Uno dos tres.", "Cuatro cinco."]
 
 
+# ── añadir frases con el banco ya grabado (C-0594, entrega 2) ────────────────
+
+def test_anadir_frases_no_toca_las_que_hay_ni_lo_grabado(sembrado):
+    banco.guardar("pc", "a01", b"audio", "a.webm", {})
+    antes, grabado = banco.frases(), (sembrado / "grabaciones.jsonl").read_bytes()
+    assert banco.sembrar(_lista("Una nueva.", "Y otra."), anadir=True) == 2
+    assert banco.frases()[:3] == antes and [f["id"] for f in banco.frases()[3:]] == ["x01", "x02"]
+    assert (sembrado / "grabaciones.jsonl").read_bytes() == grabado
+    assert (sembrado / "pc-a01.webm").read_bytes() == b"audio"
+    assert banco.progreso("pc") == {"aparato": "pc", "hechas": 1, "total": 5, "siguiente": "a02"}
+
+
+def test_anadir_dos_veces_no_repite_y_solo_sube_la_version_si_anadio(sembrado):
+    assert banco.sembrar(_lista("Una nueva."), anadir=True) == 1
+    escrito = (sembrado / "frases.yml").read_bytes()
+    assert banco._lista()["version"] == 2
+    assert banco.sembrar(_lista("Una nueva."), anadir=True) == 0
+    # El mismo texto con otro id tampoco: se leería dos veces lo mismo.
+    assert banco.sembrar({"frases": [{"id": "z9", "categoria": "corta", "texto": "Abre la ventana."}]}, anadir=True) == 0
+    assert (sembrado / "frases.yml").read_bytes() == escrito
+
+
+def test_anadir_conserva_los_comentarios_y_el_formato_escritos_a_mano(sembrado):
+    a_mano = ("# mis frases\nversion: 4\nfrases:\n  # la primera\n  - {id: a01, categoria: corta, texto: Abre.}  # corta\n"
+              "  - id: a02\n    categoria: corta\n    texto: Cierra.   # y ésta\n")
+    (sembrado / "frases.yml").write_text(a_mano)
+    assert banco.sembrar(_lista("Una nueva: ésta."), anadir=True) == 1
+    escrito = (sembrado / "frases.yml").read_text()
+    assert escrito.startswith(a_mano.replace("version: 4", "version: 5"))
+    assert [f["texto"] for f in banco.frases()] == ["Abre.", "Cierra.", "Una nueva: ésta."]
+    assert banco._lista()["version"] == 5 and not list(sembrado.glob("frases-antes-*"))
+
+
+def test_si_no_se_puede_anadir_al_final_queda_una_copia_de_lo_escrito_a_mano(sembrado):
+    a_mano = "# mías\nfrases: [{id: a01, categoria: corta, texto: Abre.}]   # en una línea\nversion: 4\n"
+    (sembrado / "frases.yml").write_text(a_mano)
+    assert banco.sembrar(_lista("Una nueva."), anadir=True) == 1
+    assert [f["texto"] for f in banco.frases()] == ["Abre.", "Una nueva."]
+    (copia,) = sembrado.glob("frases-antes-*.yml")
+    assert copia.read_text() == a_mano and stat.S_IMODE(copia.stat().st_mode) == 0o600
+
+
+def test_anadir_una_frase_con_el_id_de_otra_no_anade_ninguna(sembrado):
+    escrito = (sembrado / "frases.yml").read_bytes()
+    choca = {"frases": [{"id": "z1", "categoria": "corta", "texto": "Vale."},
+                        {"id": "a01", "categoria": "corta", "texto": "Otra cosa."}]}
+    with pytest.raises(ValueError, match="a01"):
+        banco.sembrar(choca, anadir=True)
+    assert (sembrado / "frases.yml").read_bytes() == escrito
+
+
+def test_anadir_con_la_lista_ilegible_no_la_sustituye(sembrado):
+    (sembrado / "frases.yml").write_text("")
+    with pytest.raises(ValueError, match="frases.yml"):
+        banco.sembrar(_lista("Una nueva."), anadir=True)
+    assert (sembrado / "frases.yml").read_text() == ""
+
+
+def test_las_frases_nuevas_llevan_lo_que_se_confunde_y_lo_que_no_se_puede_tocar():
+    pares, _ = transcribir.leer_pares(transcribir.PARES_BASE)
+    textos = [f["texto"] for f in banco.AMPLIACION]
+    assert all(transcribir.aplicar_pares(t, pares) == (t, 0) for t in textos)   # bien leídas, nada que corregir
+    juntas = " ".join(textos)
+    for termino in ("MCP", "MCPs", "Claude", "Kiro", "Jira", "AWS", "Lambda", "Ollama", "Google Cloud", "Gira"):
+        assert banco._contiene(juntas, termino), termino
+    assert all(banco._contiene(f["texto"], t) for f in banco.AMPLIACION for t in f["terminos"])
+    # Un banco nuevo las trae puestas.
+    assert set(textos) <= {f["texto"] for f in banco.frases()} and banco.por_anadir() == []
+
+
+def test_la_pantalla_anade_las_frases_nuevas_con_un_boton_y_luego_lo_quita(cliente, sembrado):
+    banco.guardar("pc", "a01", b"audio", "a.webm", {})
+    n = len(banco.AMPLIACION)
+    assert f"Añadir {n} frases nuevas" in cliente.get("/voz/banco").text
+    ajeno = cliente.post("/voz/banco/anadir", headers={"Origin": "https://malo.example"}, data={"aparato": "pc"})
+    assert ajeno.status_code == 403 and len(banco.frases()) == 3
+    r = cliente.post("/voz/banco/anadir", headers=CASA, data={"aparato": "pc"}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"].startswith("/voz/banco?aparato=pc")
+    assert len(banco.frases()) == 3 + n and banco.progreso("pc")["hechas"] == 1
+    assert "frases nuevas" not in cliente.get("/voz/banco").text
+    cliente.post("/voz/banco/anadir", headers=CASA, data={"aparato": "pc"})   # dos pulsaciones
+    assert len(banco.frases()) == 3 + n
+
+
 def test_sembrar_se_niega_si_ya_hay_grabaciones(sembrado):
     banco.guardar("pc", "a01", b"audio", "a.webm", {})
     with pytest.raises(ValueError, match="ya hay 1 grabaci"):
@@ -539,6 +623,38 @@ def test_si_el_servidor_no_aplica_el_glosario_pedido_la_frase_no_cuenta(whisper_
 def test_un_glosario_desconocido_no_se_mide():
     with pytest.raises(ValueError, match="glosario desconocido"):
         banco._config({"modelo": "small", "glosario": "todo"})
+
+
+def test_medir_con_pares_puntua_la_misma_transcripcion_antes_y_despues_de_corregir(
+        whisper_falso, sembrado, monkeypatch, capsys):
+    """Una sola pasada de Whisper: la diferencia entre las dos filas son los pares y nada más."""
+    _grabar({("pc", "a01"): "Abre la bentana."})
+    (banco.config.HUB_HOME / "voz" / "glosario.txt").write_text("bentana → ventana\n")
+    pedidos = []
+    original = transcribir.pedir
+    monkeypatch.setattr(transcribir, "pedir", lambda e, p, *a, **k: pedidos.append(p) or original(e, p, *a, **k))
+    r = banco.medir([{"modelo": "small", "glosario": "prompt"}], pares=True)
+    sin, con = r["configs"]
+    assert r["terminada"] is True and len([p for p in pedidos if isinstance(p, dict) and "ruta" in p]) == 1
+    assert not sin["config"].get("pares") and con["config"]["pares"] is True
+    assert sin["totales"]["wer"] > 0 and con["totales"]["wer"] == 0.0
+    assert sin["totales"]["pares"] == 0 and con["totales"]["pares"] == 1
+    assert con["frases"][0]["hipotesis"] == "Abre la ventana." and con["glosario"] == sin["glosario"]
+    assert banco.main(["resultados"]) == 0
+    assert "+pares" in capsys.readouterr().out
+
+
+def test_medir_con_pares_no_repite_una_configuracion_que_fallo(whisper_falso, sembrado, monkeypatch):
+    _grabar({("pc", "a01"): "Abre la ventana."})
+    monkeypatch.setattr(transcribir, "arrancar_servidor", lambda *a, **k: None)
+    (c,) = banco.medir([{"modelo": "small"}], pares=True)["configs"]
+    assert "no se pudo lanzar" in c["error"]
+
+
+def test_la_linea_de_comandos_mide_con_pares(whisper_falso, sembrado, capsys):
+    _grabar({("pc", "a01"): "Abre la ventana."})
+    assert banco.main(["medir", "--modelos", "small", "--dispositivo", "cpu", "--pares"]) == 0
+    assert "+pares" in capsys.readouterr().out
 
 
 def test_los_dictados_largos_se_componen_de_las_frases_con_su_referencia_y_se_borran(tmp_path, monkeypatch):

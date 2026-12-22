@@ -1,4 +1,8 @@
-"""El propio hub como fuente (definición 1.3): reuniones grabadas y notas de slots.
+"""El propio hub como fuente (definición 1.3): las reuniones grabadas.
+
+🔴 Las notas de los slots ya no entran (decisión 512): son del dueño y no las
+lee ningún agente. Las copias que dejó la versión anterior las borra
+`memoria.conectar`.
 
 Va primero porque no pide nada: ni cuentas, ni llaves, ni salir de la máquina
 para leer. Lo vivo —qué sesiones hay, qué proyectos— no se copia aquí: lo
@@ -12,13 +16,11 @@ sola no dice quién dijo qué ni qué quedó.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
-import sqlite3
 from datetime import date, timedelta
 
-from ... import api, config, db, reuniones
+from ... import reuniones
 from ..piezas import Evento, Fuente
 
 # Una reunión de dos horas son ~20 000 palabras; más que esto no ayuda a
@@ -99,28 +101,24 @@ def _dia_de_id(id_: str) -> date | None:
 class FuenteHub(Fuente):
     id = "hub"
     nombre = "El hub"
-    descripcion = "Reuniones grabadas con su resumen y las notas de los slots."
+    descripcion = "Reuniones grabadas con su resumen."
     intervalo = 120
 
     def conversaciones(self) -> list[str]:
-        return ["reuniones", "slots"]
+        return ["reuniones"]
 
     def leer(self, cursor: str, ajustes: dict) -> tuple[list[Evento], str]:
         """El cursor guarda lo justo para no releer, acotado: las reuniones
-        vistas de entre las que aún lista Reuniones, y la huella de la última
-        nota de cada slot. Antes era la lista de TODO lo visto (cada versión de
-        cada nota) y crecía sin fin; repetir algo no duplica, porque la memoria
-        ignora un evento que ya tiene (`UNIQUE (fuente, id_externo)`)."""
+        vistas de entre las que aún lista Reuniones. Repetir algo no duplica,
+        porque la memoria ignora un evento que ya tiene (`UNIQUE (fuente,
+        id_externo)`). Las huellas de notas de slot de antes (`slots`) se
+        sueltan al reescribirlo."""
         previo = json.loads(cursor) if cursor else {}
         if isinstance(previo, list):  # el formato viejo: una lista de claves
-            previo = {"reuniones": [c.split(":", 1)[1] for c in previo if c.startswith("reunion:")],
-                      "slots": {}}
+            previo = {"reuniones": [c.split(":", 1)[1] for c in previo if c.startswith("reunion:")]}
         vistas = set(previo.get("reuniones") or [])
-        huellas = dict(previo.get("slots") or {})
-        eventos: list[Evento] = []
-        eventos += self._reuniones(vistas)
-        eventos += self._slots(huellas)
-        return eventos, json.dumps({"reuniones": sorted(vistas), "slots": huellas})
+        eventos = self._reuniones(vistas)
+        return eventos, json.dumps({"reuniones": sorted(vistas)})
 
     def _reuniones(self, vistas: set) -> list[Evento]:
         out = []
@@ -144,36 +142,6 @@ class FuenteHub(Fuente):
                               conversacion="reuniones", autor="Reunión",
                               texto=_texto_reunion(det, _dia_de_id(r["id"])), enlace=f"/reuniones/{r['id']}"))
             vistas.add(r["id"])
-        return out
-
-    def _slots(self, huellas: dict) -> list[Evento]:
-        """Cada versión de la nota de un slot es un evento: si la nota cambia,
-        la nueva se busca igual que la vieja, y la vieja dice qué se pensaba."""
-        if not config.DB_PATH.is_file():
-            return []
-        try:
-            con = db.conectar()
-        except db.BaseIlegible:
-            return []
-        try:
-            filas = api.notas_de_slots(con)
-        except sqlite3.Error:
-            return []
-        finally:
-            con.close()
-        out = []
-        for f in filas:
-            huella = hashlib.sha1(f["nota"].encode()).hexdigest()[:12]
-            if huellas.get(str(f["id"])) == huella:
-                continue
-            out.append(Evento(fuente=self.id, id_externo=f"slot:{f['id']}:{huella}", fecha=f["fecha"] or "",
-                              conversacion="slots", autor=f"{f['proyecto_id']} / {f['nombre']}",
-                              texto=f"Nota del slot «{f['nombre']}» del proyecto {f['proyecto_id']}: {f['nota']}",
-                              enlace="/trabajo"))
-            huellas[str(f["id"])] = huella
-        # Un slot borrado deja de contar.
-        for viejo in set(huellas) - {str(f["id"]) for f in filas}:
-            del huellas[viejo]
         return out
 
 

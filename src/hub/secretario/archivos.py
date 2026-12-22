@@ -833,16 +833,126 @@ def leer(lugar: str, ruta: str, desde: int = 1, max_chars: int = MAX_LEER) -> di
     confin, raiz, f = _resolver(lugar, ruta)
     if not f.is_file():
         raise FueraDeAlcance(f"{ruta} no es un archivo")
+    return _leido(f, confin.nombre, str(f.relative_to(raiz)), desde, max_chars)
+
+
+def _leido(f: Path, lugar: str, ruta: str, desde: int, max_chars: int) -> dict:
+    """Lo que devuelve `leer`, venga de un lugar o del intercambio: los mismos
+    topes (`texto_de`) y los secretos tapados (`memoria.ocultar_secretos`)."""
     lineas = texto_de(f, max_chars + MAX_LEER).splitlines()
     desde = max(1, int(desde or 1))
     texto = "\n".join(lineas[desde - 1:])
     cortado = len(texto) > max_chars
-    out = {"lugar": confin.nombre, "ruta": str(f.relative_to(raiz)), "lineas": len(lineas), "desde": desde,
+    out = {"lugar": lugar, "ruta": ruta, "lineas": len(lineas), "desde": desde,
            "texto": memoria.ocultar_secretos(texto[:max_chars]),
            "cortado": f"sigue: pide desde la línea {desde + texto[:max_chars].count(chr(10)) + 1}" if cortado else ""}
     if f.suffix.lower() in DOCUMENTOS:
         out["convertido"] = f"texto sacado del {f.suffix.lower()[1:]}: sin formato ni imágenes"
     return out
+
+
+# --- Lo que él le pasa del intercambio (decisión 514) ------------------------
+
+#: Cómo se llama el intercambio cuando el modelo lo da como `lugar`. No es un
+#: lugar de `lugares()`: no se lista ni se busca ahí, sólo se abre lo que él pasó.
+INTERCAMBIO = "intercambio"
+#: Los enlaces con que la web enseña o baja un archivo del intercambio,
+#: enteros, sin el servidor o sin la barra de delante.
+_ENLACE_INTERCAMBIO = re.compile(r"(?:^|/)intercambio/(?:ver|bajar)/(.+)$")
+
+
+def ruta_en_el_intercambio(ruta: str) -> str | None:
+    """Si `ruta` apunta al intercambio, cómo dársela a `intercambio.relativa`;
+    si no, None. Es la única lectura de «esto es del intercambio»: la usan
+    `del_intercambio` (lo que pide el modelo) y `conversacion._nombradas`
+    (lo que escribió él), para que lo que cuenta como pasado sea lo mismo que
+    se puede abrir.
+
+    Vale la ruta absoluta que cae dentro (con letra de Windows o `~`), un
+    enlace `/intercambio/ver/…` o `/intercambio/bajar/…` (con o sin el
+    servidor, codificado o no) y `intercambio/<relativa>`."""
+    from urllib.parse import unquote
+
+    from .. import intercambio
+    crudo = _de_windows_a_linux(unquote(str(ruta or "").strip().strip('"')).split("?", 1)[0].split("#", 1)[0])
+    if crudo.startswith("~/"):
+        crudo = str(Path(crudo).expanduser())
+    if crudo.startswith("/"):
+        raiz = intercambio.carpeta().resolve()
+        try:
+            real = Path(crudo).resolve()
+        except OSError:
+            return None
+        if real == raiz or raiz in real.parents:
+            return crudo
+    m = _ENLACE_INTERCAMBIO.search(crudo)
+    if m:
+        return m.group(1)
+    if crudo.startswith(INTERCAMBIO + "/"):
+        return crudo[len(INTERCAMBIO) + 1:]
+    return None
+
+
+def del_intercambio(lugar: str, ruta: str) -> str | None:
+    """Si `leer_archivo` apunta al intercambio, la ruta tal cual hay que
+    dársela a `intercambio.relativa`; si no, None y sigue por `leer`.
+
+    Apunta ahí una ruta absoluta que cae dentro (la que ve el modelo de lo
+    adjunto), un enlace `/intercambio/ver/…` o `/intercambio/bajar/…` (el que
+    copia él de la web), o `lugar` «intercambio» con la relativa, si no hay un
+    lugar suyo con ese nombre."""
+    suya = ruta_en_el_intercambio(ruta)
+    if suya is not None:
+        return suya
+    if (lugar or "").strip().lower() == INTERCAMBIO and INTERCAMBIO not in lugares():
+        return _de_windows_a_linux(str(ruta or "").strip().strip('"'))
+    return None
+
+
+def vetado_en_el_intercambio(relativa: str) -> str | None:
+    """Por qué no se abre un archivo del intercambio aunque lo pasara él, o
+    None. `relativa`, ya como la da `intercambio.relativa`. Lo usan
+    `leer_del_intercambio` y `ver_imagen`."""
+    from .. import intercambio
+    from .investigar import CARPETA_IMAGENES
+    tramos = relativa.split("/")
+    if relativa.startswith(CARPETA_IMAGENES + "/"):
+        return "eso lo bajó de la web la investigación: no se abre"
+    if es_llave(tramos[-1]) or any(t.lower() in CARPETAS_LLAVE for t in tramos[:-1]):
+        return f"{tramos[-1]} parece una llave: no se abre"
+    never = {intercambio.nombre_seguro(pid) for pid in _never()}
+    if len(tramos) > 1 and tramos[0] in never:
+        return f"eso está en la carpeta del proyecto «{tramos[0]}», que tiene guardrail never: no se abre (regla 7)"
+    return None
+
+
+def leer_del_intercambio(ruta: str, desde: int = 1, max_chars: int = MAX_LEER) -> dict:
+    """Un archivo del intercambio, con los topes de `texto_de` y lo mismo que
+    devuelve `leer` (decisión 514).
+
+    🔴 No mira si él se lo pasó: eso lo decide quien llama
+    (`conversacion.pasado_por_el_dueno`), con lo que escribió él en su hilo.
+    Aquí sólo lo que no se abre nunca, aunque lo haya pasado él:
+
+    - lo que `intercambio.relativa` rechaza: fuera de la carpeta (también por
+      un enlace), o un nombre que habría que sanear (llevaría a otro archivo);
+    - lo que bajó de la web la investigación (504): lo escribió cualquiera;
+    - lo que suele ser una llave, por nombre o por carpeta (regla dura 5);
+    - la carpeta de un proyecto `never` (regla dura 7).
+
+    Nada de esto lista ni busca en el intercambio: abre un archivo concreto."""
+    from .. import ideas, intercambio
+    try:
+        relativa = intercambio.relativa(ruta)
+    except ValueError as exc:
+        raise FueraDeAlcance(str(exc)) from None
+    motivo = vetado_en_el_intercambio(relativa)
+    if motivo:
+        raise FueraDeAlcance(motivo)
+    f = intercambio.carpeta().resolve() / relativa
+    if f.suffix.lower() in ideas.TIPOS_IMAGEN:
+        raise FueraDeAlcance(f"{f.name} es una imagen: mírala con `ver_imagen`")
+    return _leido(f, INTERCAMBIO, relativa, desde, max_chars)
 
 
 # --- Buscar ------------------------------------------------------------------

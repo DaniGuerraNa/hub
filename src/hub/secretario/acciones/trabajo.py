@@ -1,7 +1,7 @@
 """Lo que el asistente hacía en el hub, ahora del secretario (C-0161, decisión 355).
 
 Las mismas puertas que la pantalla y el CLI: la nota de un slot por
-`slots.editar`, un lienzo por `lienzos.escribir`. Ni una forma propia ni una
+`slots.anexar_nota`, que añade sin leerla (decisión 512), un lienzo por `lienzos.escribir`. Ni una forma propia ni una
 copia de `asistente.escribir_nota`. Y la regla de siempre (16): escriben en el
 hub, nunca en un proyecto.
 """
@@ -18,7 +18,8 @@ class AnotarEnSlot(Accion):
     nombre = "Anotar en un slot"
     resumen = "Añade una línea a la nota de un slot, sin tocar lo que ya tenía."
     descripcion = ("Añade texto AL FINAL de la nota de un slot del hub (nunca la reescribe). `slot` es su id "
-                   "(míralo con `hub_slots`). `texto`, autocontenido: se leerá dentro de semanas.")
+                   "(míralo con `hub_slots`). `texto`, autocontenido: se leerá dentro de semanas. Lo que ya dice "
+                   "la nota no lo ves: es privada del dueño.")
     parametros = {"type": "object", "properties": {"slot": {"type": "integer"}, "texto": {"type": "string"}},
                   "required": ["slot", "texto"]}
     riesgo = "reversible"
@@ -31,14 +32,12 @@ class AnotarEnSlot(Accion):
             raise ValueError("una nota vacía no se guarda")
         h = db.conectar()
         try:
-            s = api.obtener_slot(h, int(params["slot"]))
+            # Sin leer lo que ya dice: la nota es del dueño (decisión 512).
+            s = api.slot_para_agentes(h, int(params["slot"]))
             if not s:
                 raise ValueError(f"no hay ningún slot {params['slot']}")
-            previo = (s["nota"] or "").rstrip()
-            slots.editar(h, s["id"], nota=f"{previo}\n\n{texto}" if previo else texto)
+            slots.anexar_nota(h, s["id"], texto)
             h.commit()
-            if texto not in (api.obtener_slot(h, s["id"])["nota"] or ""):
-                raise RuntimeError("la nota no quedó guardada")
         finally:
             h.close()
         return f"anotado en el slot «{s['nombre']}» de {s['proyecto_id']}"
@@ -107,7 +106,7 @@ class ArchivarSlot(Accion):
             numero = int(params.get("slot"))
         except (TypeError, ValueError):
             raise ValueError("`slot` es su id (míralo con `hub_slots`)") from None
-        s = api.obtener_slot(h, numero)
+        s = api.slot_para_agentes(h, numero)
         if not s:
             raise ValueError(f"no hay ningún slot {numero}")
         if que == "archivar" and s["status"] == "archivado":
@@ -134,7 +133,7 @@ class ArchivarSlot(Accion):
             return []
         h = db.conectar()
         try:
-            s = api.obtener_slot(h, numero)
+            s = api.slot_para_agentes(h, numero)
         finally:
             h.close()
         if not s:
@@ -154,7 +153,7 @@ class ArchivarSlot(Accion):
             else:
                 slots.desarchivar(h, s["id"])
             h.commit()
-            ahora = api.obtener_slot(h, s["id"])
+            ahora = api.slot_para_agentes(h, s["id"])
             if not ahora or ahora["status"] != queda:
                 raise RuntimeError(f"el slot no quedó {queda}")
         finally:

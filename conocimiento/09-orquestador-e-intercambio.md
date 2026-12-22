@@ -173,7 +173,10 @@ uv run python -m hub.banco_dictado sembrar --de mis-frases.yml
 ```
 
 La lista se congela con la primera grabación; para cambiarla, vacía antes el
-banco (sección «Vaciar», en cada aparato).
+banco (sección «Vaciar», en cada aparato). Añadir sí se puede sin perder nada:
+cuando una versión del hub trae frases que tu lista no tiene, la pantalla
+enseña **«Añadir N frases nuevas»**. Van detrás de las que hay, y lo grabado se
+queda como está. Las tuyas, con `sembrar --de mis-frases.yml --anadir`.
 
 Para medir, en una terminal en la carpeta del hub:
 

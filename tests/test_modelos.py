@@ -26,29 +26,21 @@ from hub import agentes, asistente, modelos
 RAIZ = Path(__file__).resolve().parents[1]
 SRC = RAIZ / "src" / "hub"
 
-# Los alias son la trampa: `fable`, `sonnet` u `opus` resuelven a lo que toque
-# ese día. El fallo lo dio un alias, y la decisión 91 ya lo había dicho.
-ALIAS = {"fable", "sonnet", "opus", "haiku"}
-
 
 def test_el_techo_es_sonnet_salvo_el_orquestador() -> None:
     """Decisión suya: *«nada del hub debería usar más de sonnet»* — y su
     excepción del 2026-09-22 (decisión 257): el orquestador y las sesiones que
-    abre van en Opus. Lo mecánico sigue en Sonnet."""
-    for mecanico in (modelos.AGENTE, modelos.ASISTENTE):
-        assert mecanico in modelos.PERMITIDOS
-        assert "opus" not in mecanico and "fable" not in mecanico
-    excepciones = {modelos.ORQUESTADOR, modelos.SESION_ORQUESTADA}
-    por_encima = {m for m in modelos.PERMITIDOS if "opus" in m or "fable" in m}
-    assert por_encima <= excepciones, f"por encima del techo acordado: {por_encima - excepciones}"
+    abre van en Opus. Lo mecánico sigue en Sonnet. El techo es de familia, no de
+    versión (519): cuál es la última de cada una lo dice Claude Code."""
+    assert modelos.AGENTE == modelos.ASISTENTE == "sonnet"
+    assert modelos.ORQUESTADOR == modelos.SESION_ORQUESTADA == "opus"
+    assert modelos.PERMITIDOS == {"haiku", "sonnet", "opus"} and modelos.A_PETICION == {"fable"}
 
 
-def test_ningun_modelo_es_un_alias() -> None:
-    for modelo in {modelos.AGENTE, modelos.ASISTENTE, modelos.ORQUESTADOR} | set(modelos.PERMITIDOS):
-        assert modelo not in ALIAS, (
-            f"«{modelo}» es un alias y resuelve a lo que toque ese día;"
-            " va el id exacto (decisión 91)"
-        )
+def test_lo_anterior_sigue_valiendo_por_su_id() -> None:
+    """C-0595: un `modelos.yml` propio que nombra el modelo anterior no se rompe."""
+    for anterior in ("claude-opus-5-5", "claude-sonnet-5", "claude-sonnet-4-6", "claude-haiku-4-5"):
+        assert modelos.resolver(anterior) == anterior and anterior not in modelos.ALIAS.values()
 
 
 def test_un_modelo_fuera_de_la_politica_no_arranca() -> None:
@@ -60,14 +52,14 @@ def test_un_modelo_fuera_de_la_politica_no_arranca() -> None:
 def test_el_agente_lanzado_por_el_hub_lleva_su_modelo() -> None:
     for sin_preguntar in (False, True):
         comando = agentes.comando("haz algo", sin_preguntar=sin_preguntar)
-        assert f"--model {modelos.AGENTE}" in comando, comando
+        assert f"--model {modelos.actual(modelos.AGENTE)} " in comando, comando
         # Y va antes del prompt, que es el argumento posicional: un `--model`
         # detrás del prompt sería una palabra más del prompt.
         assert comando.index("--model") < comando.index("haz algo")
 
 
 def test_el_asistente_lleva_su_modelo() -> None:
-    assert f"--model {modelos.ASISTENTE}" in asistente.comando_de_arranque()
+    assert f"--model {modelos.actual(modelos.ASISTENTE)}" in asistente.comando_de_arranque()
 
 
 def test_el_asistente_no_duplica_la_politica() -> None:
@@ -125,7 +117,7 @@ def test_nadie_en_src_arranca_claude_sin_modelo() -> None:
         "Esto arranca `claude` sin decir con qué modelo, así que hereda el"
         " `\"model\"` de ~/.claude/settings.json:\n  "
         + "\n  ".join(sospechosos)
-        + "\n\nUsa `modelos.bandera(modelos.AGENTE)`. Si de verdad tiene que"
+        + "\n\nUsa `modelos.linea_claude(modelos.AGENTE, …)`. Si de verdad tiene que"
         " heredarlo —una ventana de trabajo suya, no un agente del hub—, dilo"
         " en el mismo renglón con un comentario y añádelo aquí."
     )
@@ -150,9 +142,9 @@ def test_leer_la_linea_de_claude_devuelve_lo_que_linea_claude_escribio(modelo, e
 def test_leer_la_linea_entiende_lo_que_escribe_una_persona():
     """Una sesión del dueño puede venir con `--model=…` o con el atajo de
     saltarse los permisos: también hay que leerla."""
-    assert modelos.leer_linea(["claude", "--model=claude-sonnet-5", "--effort=low",
+    assert modelos.leer_linea(["claude", "--model=claude-sonnet-5-6", "--effort=low",
                                "--dangerously-skip-permissions"]) == {
-        "modelo": "claude-sonnet-5", "esfuerzo": "low", "permisos": "bypassPermissions"}
+        "modelo": "claude-sonnet-5-6", "esfuerzo": "low", "permisos": "bypassPermissions"}
 
 
 def test_fable_solo_se_lanza_si_el_dueno_lo_pide_y_nunca_en_una_terminal() -> None:
@@ -167,7 +159,7 @@ def test_fable_solo_se_lanza_si_el_dueno_lo_pide_y_nunca_en_una_terminal() -> No
     with pytest.raises(ValueError):
         modelos.linea_claude("fable")
     # Lo de siempre no cambia por pedirlo.
-    assert modelos.resolver("opus", a_peticion=True) == modelos.resolver("opus") == "claude-opus-5-5"
+    assert modelos.resolver("opus", a_peticion=True) == modelos.resolver("opus") == "claude-opus-5-6"
     with pytest.raises(ValueError):
         modelos.resolver("claude-fable-5-1", a_peticion=True)
 
@@ -175,5 +167,5 @@ def test_fable_solo_se_lanza_si_el_dueno_lo_pide_y_nunca_en_una_terminal() -> No
 def test_cada_alias_dice_para_que_sirve_y_se_lee_como_lo_diria_una_persona() -> None:
     assert set(modelos.PARA_QUE) == set(modelos.ALIAS)
     assert [modelos.legible(modelos.ALIAS[a]) for a in ("haiku", "sonnet", "opus", "fable")] == [
-        "Haiku 4.5", "Sonnet 5", "Opus 5.5", "Fable 5.2"]
-    assert modelos.alias_de("claude-fable-5-2") == "fable" and modelos.alias_de("otro") == ""
+        "Haiku 5.5", "Sonnet 5.6", "Opus 5.6", "Fable 5.2"]
+    assert modelos.familia("claude-fable-5-2") == "fable" and modelos.familia("otro") == ""

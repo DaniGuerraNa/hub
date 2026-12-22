@@ -178,3 +178,67 @@ def test_las_voces_de_otros_se_transcriben_sin_el_glosario_del_dueno(casa, monke
     for modulo in (orquestador, rele_encargos, telegram):
         fuente = open(modulo.__file__, encoding="utf-8").read()
         assert "transcribir.dictado(" not in fuente and "glosario(" not in fuente, modulo.__name__
+
+
+# ── añadir sin sustituir la base (C-0594, decisión 518) ──────────────────────
+
+def test_una_linea_con_mas_se_suma_a_la_base_y_una_suelta_la_sustituye(casa):
+    casa.mkdir(parents=True)
+    transcribir.ruta_glosario().write_text("+ Cometa\n")
+    g = transcribir.glosario()
+    assert g["terminos_lista"] == [*transcribir.GLOSARIO_BASE, "Cometa", "Proyecto Uno"]
+    assert g["de"]["origen"] == "base y archivo"
+    transcribir.ruta_glosario().write_text("Pulsar\n+ Cometa\n")
+    assert transcribir.glosario()["terminos_lista"] == ["Pulsar", "Cometa", "Proyecto Uno"]
+
+
+def test_un_archivo_con_solo_pares_no_deja_a_whisper_sin_la_base(casa):
+    casa.mkdir(parents=True)
+    transcribir.ruta_glosario().write_text("# míos\nZeta → Ceta\n")
+    assert transcribir.glosario()["terminos_lista"] == [*transcribir.GLOSARIO_BASE, "Ceta", "Proyecto Uno"]
+
+
+@pytest.mark.parametrize("contenido", ["", "\n\n", "# nada mío\n# Cometa\n"])
+def test_un_archivo_vacio_o_solo_con_comentarios_sigue_quitando_la_base(casa, contenido):
+    """Vaciarlo es cómo se quita la lista del hub, y ya era así antes de los pares."""
+    casa.mkdir(parents=True)
+    transcribir.ruta_glosario().write_text(contenido)
+    g = transcribir.glosario()
+    assert g["terminos_lista"] == ["Proyecto Uno"] and g["de"]["origen"] == "archivo"
+
+
+@pytest.mark.parametrize("salto", ["\n", "\r", "\x0b", "\x0c", "\x1c", "\x85", "\u2028", "\u2029"])
+def test_nada_que_parta_la_linea_se_anade(casa, salto):
+    """Lo que `splitlines` parte dejaría una segunda línea suelta, que sustituye la base."""
+    casa.mkdir(parents=True)
+    for linea in (f"+ Cometa{salto}Pulsar", f"Zeta → Ceta{salto}Pulsar"):
+        with pytest.raises(ValueError):
+            transcribir.anadir_al_glosario(linea)
+    assert not transcribir.ruta_glosario().exists()
+
+
+def test_anadir_al_glosario_conserva_lo_escrito_a_mano(casa):
+    casa.mkdir(parents=True)
+    transcribir.ruta_glosario().write_bytes("\ufeff# mío\r\nCometa".encode())   # sin salto final
+    transcribir.anadir_al_glosario("Zeta → Ceta")
+    transcribir.anadir_al_glosario("+ Pulsar")
+    transcribir.anadir_al_glosario("+ Pulsar")                                    # dos veces, una línea
+    assert transcribir.ruta_glosario().read_bytes() == (
+        "\ufeff# mío\r\nCometa\nZeta → Ceta\n+ Pulsar\n".encode())
+    assert transcribir.glosario()["terminos_lista"] == ["Cometa", "Ceta", "Pulsar", "Proyecto Uno"]
+
+
+@pytest.mark.parametrize("linea", ["Cometa", "+ dos\nlíneas", "Zeta →", "+", ""])
+def test_no_se_anade_una_linea_que_sustituiria_la_base_o_que_no_se_entiende(casa, linea):
+    casa.mkdir(parents=True)
+    with pytest.raises(ValueError):
+        transcribir.anadir_al_glosario(linea)
+    assert not transcribir.ruta_glosario().exists()
+
+
+def test_un_termino_que_no_cabe_se_dice_y_no_se_escribe(casa):
+    casa.mkdir(parents=True)
+    transcribir.anadir_al_glosario("+ " + "x" * 60)
+    with pytest.raises(ValueError, match="llena"):
+        transcribir.anadir_al_glosario("+ " + "y" * 60)
+    assert "y" not in transcribir.ruta_glosario().read_text().splitlines()[-1]

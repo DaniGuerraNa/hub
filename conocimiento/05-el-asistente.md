@@ -68,7 +68,12 @@ Lo que hace hoy cada valor, medido en el código:
 Lo que lanzas tú con un botón no pide una segunda confirmación: pulsarlo ya es
 tu sí.
 
-`never` significa nunca: primero se cambia el guardrail en el registro.
+`never` significa nunca: primero se cambia el guardrail. Se cambia al pie
+de la ficha del proyecto, con un botón por nivel. Dejarle hacer más al hub
+(`never` → `ask` → `auto`) sólo se puede desde la PC del hub, nunca desde un
+aparato de fuera aunque esté dado de alta; apretarlo, desde donde sea. Pasar
+a `auto` pregunta dos veces. Ni el asistente, ni el secretario, ni el
+orquestador pueden cambiarlo.
 
 El guardrail **no es el permiso del asistente**. El asistente es de sólo
 lectura sobre tus proyectos sea cual sea su guardrail (ver arriba).

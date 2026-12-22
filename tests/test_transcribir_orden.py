@@ -84,7 +84,7 @@ def test_el_glosario_va_con_lo_dictado_y_no_con_un_audio_de_otra_persona(tmp_pat
     monkeypatch.setattr(transcribir, "_python_del_servidor", lambda aj: "")
     monkeypatch.setattr(transcribir, "eleccion", lambda: "small")
     monkeypatch.setattr(transcribir, "GLOSARIO_MODO", "prompt")
-    monkeypatch.setattr(transcribir, "glosario", lambda: {"texto": "hub, Kiro."})
+    monkeypatch.setattr(transcribir, "glosario", lambda: {"texto": "hub, Kiro.", "pares": []})
     vistos = []
 
     def servidor(ruta, python, idioma, medidas, con_glosario=None):

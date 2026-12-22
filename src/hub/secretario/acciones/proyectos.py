@@ -96,7 +96,7 @@ class CrearSlot(Accion):
             if not nombre:
                 raise ValueError("un slot necesita nombre")
             sid = slots.crear(h, params["proyecto"], nombre, nota=params.get("nota") or "")
-            if not api.obtener_slot(h, sid):
+            if not api.slot_para_agentes(h, sid):
                 raise RuntimeError("el slot no quedó guardado")
         finally:
             h.close()

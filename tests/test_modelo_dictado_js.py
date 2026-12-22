@@ -174,3 +174,82 @@ def test_un_fallo_de_la_descarga_se_dice_en_claro(tmp_path):
     assert r["errores"] == []
     assert "No se pudo bajar Preciso (turbo, en la GPU): Connection reset by peer." in r["nota"]
     assert ["↓ Descargar (≈1,6 GB)", False, "large-v3-turbo"] in r["vistos"]
+
+
+# ── Las palabras por revisar (C-0594, decisión 518) ─────────────────────────
+
+VOCABULARIO = {"candidatos": [{"palabra": "Cloude", "propuesta": "Claude", "veces": 5, "dictados": 4},
+                              {"palabra": "Grafana", "propuesta": "", "veces": 3, "dictados": 3}], "hay_mas": True}
+
+# Un DOM que sí guarda los hijos, para leer lo que queda pintado.
+CAJA = """
+  const crear = document.createElement;
+  document.createElement = (t) => { const e = crear(t); e.hijos = []; e.appendChild = (h) => e.hijos.push(h); return e; };
+  const caja = document.querySelectorAll('[data-modelo-dictado]')[0].querySelector('[data-md-vocabulario]');
+  caja.hijos = []; caja.hidden = true;
+  Object.defineProperty(caja, 'textContent', { set() { caja.hijos = []; } });
+  caja.appendChild = (h) => caja.hijos.push(h);
+  globalThis.ver = () => {
+    registro.oculta = caja.hidden;
+    registro.filas = caja.hijos.filter(h => h.className === 'md-palabra').map(f => f.hijos.map(x => x.textContent));
+    registro.pie = caja.hijos.length ? caja.hijos[caja.hijos.length - 1].textContent : '';
+  };
+"""
+ABRE = """
+  const m = document.querySelectorAll('[data-modelo-dictado]')[0];
+  m.open = true; m.disparar('toggle');
+  setTimeout(ver, 10);
+"""
+DECIDE = """
+  const m = document.querySelectorAll('[data-modelo-dictado]')[0];
+  const b = { dataset: { mdDecide: 'aceptada', mdPalabra: 'Cloude', mdPropuesta: 'Claude' }, disabled: false };
+  const pulsar = () => m.disparar('click', { target: { closest: (s) => s === '[data-md-decide]' ? b : null } });
+  pulsar(); pulsar();
+  setTimeout(ver, 10);
+"""
+
+
+def test_al_abrirse_ensena_las_palabras_por_revisar_con_sus_dos_botones(tmp_path):
+    r = ejecutar(GUION, tmp_path, previo=CAJA, accion=ABRE, respuestas={
+        "GET /api/voz/estado": ESTADO, "GET /api/voz/vocabulario": VOCABULARIO})
+    assert r["errores"] == [] and r["oculta"] is False
+    assert r["filas"] == [["Cloude → Claude", "Aceptar", "Descartar"], ["Grafana", "Aceptar", "Descartar"]]
+    assert "Hay más" in r["pie"]
+
+
+def test_sin_palabras_por_revisar_no_se_ve_nada_y_cerrado_no_se_pregunta(tmp_path):
+    r = ejecutar(GUION, tmp_path, previo=CAJA, accion=ABRE, respuestas={
+        "GET /api/voz/estado": ESTADO, "GET /api/voz/vocabulario": {"candidatos": [], "hay_mas": False}})
+    assert r["errores"] == [] and r["oculta"] is True and r["filas"] == []
+    cerrado = ejecutar(GUION, tmp_path, respuestas={"GET /api/voz/estado?solo": {"eleccion": "small", "selector": True}})
+    assert not [p for p in cerrado["peticiones"] if "vocabulario" in str(p)]
+
+
+def test_aceptar_manda_la_que_se_ve_una_sola_vez_y_repinta_sin_ella(tmp_path):
+    r = ejecutar(GUION, tmp_path, previo=CAJA, accion=DECIDE, respuestas={"POST /api/voz/vocabulario": {
+        "ok": True, "aviso": "", "candidatos": VOCABULARIO["candidatos"][1:], "hay_mas": False}})
+    assert r["errores"] == []
+    assert r["enviados"] == [{"url": "/api/voz/vocabulario", "metodo": "POST",
+                              "cuerpo": "palabra=Cloude&propuesta=Claude&que=aceptada"}]
+    assert r["filas"] == [["Grafana", "Aceptar", "Descartar"]] and r["pie"].startswith("Aceptada: Cloude → Claude.")
+
+
+def test_un_doble_toque_no_decide_la_palabra_que_queda_debajo(tmp_path):
+    """Al repintar, la siguiente sube a donde estaba la decidida."""
+    r = ejecutar(GUION, tmp_path, previo=CAJA, respuestas={"POST /api/voz/vocabulario": {
+        "ok": True, "candidatos": VOCABULARIO["candidatos"][1:], "hay_mas": False}}, accion="""
+      const m = document.querySelectorAll('[data-modelo-dictado]')[0];
+      const pulsar = (p) => m.disparar('click', { target: { closest: (s) => s === '[data-md-decide]'
+        ? { dataset: { mdDecide: 'aceptada', mdPalabra: p, mdPropuesta: '' }, disabled: false } : null } });
+      pulsar('Cloude');
+      setTimeout(() => pulsar('Grafana'), 100);
+      setTimeout(ver, 150);
+    """)
+    assert r["errores"] == [] and len(r["enviados"]) == 1
+
+
+def test_si_no_se_pudo_guardar_dice_por_que_y_deja_la_fila(tmp_path):
+    r = ejecutar(GUION, tmp_path, previo=CAJA, accion=DECIDE, respuestas={"POST /api/voz/vocabulario": {
+        "ok": False, "error": "la lista está llena", **VOCABULARIO}})
+    assert r["errores"] == [] and len(r["filas"]) == 2
+    assert r["pie"] == "No se guardó: la lista está llena."

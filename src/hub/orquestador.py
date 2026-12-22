@@ -1010,7 +1010,7 @@ def abrir_sesion(con: sqlite3.Connection, proyecto_id: str, nombre: str = "",
                                    compactar=True).completa()
     # La fija se reutiliza: nadie cierra su slot (principio 9), y otro igual
     # al lado sería otra sesión del Tablero.
-    previo = next((s for s in api.slots_de(con, proyecto_id)
+    previo = next((s for s in api.slots_para_agentes(con, proyecto_id)
                    if fija and s["nombre"] == nombre and _dentro(s.get("ruta") or "", fija["ruta"])), None)
     slot_id = previo["id"] if previo else slots.crear(
         con, proyecto_id, nombre, ruta=ruta,
@@ -1018,7 +1018,9 @@ def abrir_sesion(con: sqlite3.Connection, proyecto_id: str, nombre: str = "",
               if fija else f"Abierta por el orquestador para la tarea {tarea['id']}."),
         comando=comando)
     con.commit()
-    pane_id = slots.abrir(con, slot_id, conservar_al_morir=True)
+    # Con el comando recién armado y no con el guardado: la fija seguiría siempre
+    # en el modelo con que nació, y sin el esfuerzo que se pide ahora (519).
+    pane_id = slots.abrir(con, slot_id, conservar_al_morir=True, comando=comando)
     con.commit()
     if not pane_id:
         raise RuntimeError(f"no se pudo abrir la ventana en «{proyecto_id}»")

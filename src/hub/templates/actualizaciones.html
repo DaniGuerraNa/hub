@@ -18,6 +18,9 @@
              /* Una ruta larga sin espacios (un cambio sin guardar) no se parte
                 con `pre-wrap` y sacaba la página de lado en el móvil. */
              overflow-wrap:anywhere; }
+  .act .modelos { list-style:none; margin:0 0 10px; padding:0; display:grid; gap:8px; }
+  .act .modelos li { display:grid; grid-template-columns:104px 1fr; gap:4px 12px; align-items:baseline; font-size:var(--letra-3); }
+  .act .modelos p { grid-column:2; margin:0; font-size:var(--letra-2); }
   .act #registro { max-height:420px; overflow-y:auto; }
   .act .marca { font-size:var(--letra-1); padding:1px 8px; border-radius:var(--r-pildora); }
   .act .marca.ok { color:var(--ok); background:color-mix(in srgb, var(--ok) 14%, transparent); }
@@ -157,6 +160,46 @@ git restore .</pre>
     {% endif %}
   </div>
   {% endif %}
+
+  {# Con qué modelo corre cada cosa y cómo quedarse con los del hub (C-0598,
+     decisión 519). De dónde salen se dice una vez arriba; en su línea, sólo la
+     del que no viene de Claude Code. #}
+  <div class="tarjeta" id="modelos">
+    <h2>Modelos de Claude</h2>
+    {% if not modelos.seguir %}
+    <p><span class="marca espera">fijos</span> Elegiste quedarte con los que trae el hub: sólo cambian cuando
+      actualizas el hub.</p>
+    {% elif modelos.version %}
+    <p>El hub usa el más nuevo de cada tipo que conozca tu Claude Code (tienes la {{ modelos.version }}). Suben
+      solos cuando actualizas Claude Code.</p>
+    {% if modelos.familias | selectattr('origen', 'equalto', 'anterior') | list %}
+    <p><span class="marca espera">Claude Code atrasado</span> Al tuyo le faltan modelos que el hub ya trae. Se usan los
+      del hub, pero conviene que actualices Claude Code.</p>
+    {% endif %}
+    {% else %}
+    <p>El hub usa el más nuevo de cada tipo que conozca tu Claude Code. Todavía no ha podido preguntárselo, y lo
+      vuelve a intentar solo; mientras tanto usa los que trae él.</p>
+    {% endif %}
+    <ul class="modelos">
+      {% for m in modelos.familias %}
+      <li><strong>{{ m.nombre }}</strong><div>{{ m.usa }}</div>
+        {% if m.origen == 'anterior' %}
+        <p>El que trae el hub: tu Claude Code sólo llega a {{ m.conoce }}.</p>
+        {% elif m.origen == 'raro' %}
+        <p>El que trae el hub: tu Claude Code contesta «{{ m.conoce }}», que el hub no reconoce.</p>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    <p class="tenue">Vale para lo que se abra desde ahora: lo que ya está abierto sigue con el suyo. Si en los ajustes
+      del secretario pusiste tú un modelo concreto, ahí manda ése.
+      {% if modelos.seguir %}Si con un modelo nuevo algo va peor, o tu cuenta todavía no lo tiene, quédate con los que
+      trae el hub.{% endif %}</p>
+    <form class="acciones" method="post" action="/actualizaciones/modelos">
+      <input type="hidden" name="seguir" value="{{ 'no' if modelos.seguir else 'si' }}">
+      <button class="boton">{{ 'Usar los que trae el hub' if modelos.seguir else 'Usar siempre el más nuevo' }}</button>
+    </form>
+  </div>
 
   {% if vers.novedades %}
   <details class="tarjeta plegado">

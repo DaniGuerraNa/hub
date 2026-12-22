@@ -310,7 +310,7 @@ def test_sin_sesion_se_crea_con_claude_como_proceso_de_la_ventana(
     assert resultado == {"pane_id": "%42", "session": "asistente",
                          "creada": True, "listo": True}
     # El comando va DENTRO de `new-session`: nunca se teclea en una shell.
-    assert creadas[0][3].endswith("claude --model claude-sonnet-5")
+    assert creadas[0][3].endswith("claude --model claude-sonnet-5-6")
     assert creadas[0][2] == "asistente"
 
 
@@ -326,7 +326,7 @@ def test_el_asistente_arranca_con_su_bin_en_el_path(proyectos):
     assert comando.startswith("env PATH=") and comando.count("env ") == 1
     assert f"{proyecto.asiento}/bin" in comando
     # `env` se sustituye por `claude`, así que `localizar()` lo sigue viendo.
-    assert comando.endswith("claude --model claude-sonnet-5")
+    assert comando.endswith("claude --model claude-sonnet-5-6")
 
 
 def test_el_asistente_arranca_sabiendo_donde_escribir_su_contexto(proyectos, monkeypatch, tmp_path):

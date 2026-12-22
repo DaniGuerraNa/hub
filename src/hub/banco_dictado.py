@@ -57,7 +57,8 @@ APARATOS = ("pc", "telefono")
 NOMBRES_APARATO = {"pc": "PC", "telefono": "Teléfono"}
 #: Cómo se nombra cada categoría de la plantilla en la pantalla; una que
 #: traiga la lista sembrada y no esté aquí se enseña tal cual.
-CATEGORIAS = {"corta": "Corta", "tecnica": "Técnica", "hub": "Del hub", "cifras": "Cifras", "larga": "Larga"}
+CATEGORIAS = {"corta": "Corta", "tecnica": "Técnica", "hub": "Del hub", "cifras": "Cifras", "larga": "Larga",
+              "vocabulario": "Palabras que se confunden"}
 
 #: Las frases que trae el hub, genéricas. `{proyecto}` se rellena con los
 #: proyectos del registro (uno distinto en cada frase, por orden) y
@@ -141,6 +142,37 @@ PLANTILLA: tuple[dict, ...] = (
      "rompe mientras duermo, me lo dejes anotado para leerlo con calma en la mañana, en lugar de mandarme un aviso a "
      "cada rato.", "terminos": []},
 )
+
+#: Las que llegaron después (C-0594), con lo que Whisper confundía y no estaba en
+#: el banco: van también en `PLANTILLA`, y a un banco ya grabado se le añaden con el
+#: botón de `/voz/banco`. Las dos últimas son la trampa: «Gira» y «Google Cloud» están
+#: bien y los pares de corrección no pueden tocarlas. Un id ya publicado no cambia.
+AMPLIACION: tuple[dict, ...] = (
+    {"id": "voc01", "categoria": "vocabulario", "texto": "Conecta el MCP a la base de datos y dime si responde.",
+     "terminos": ["MCP"]},
+    {"id": "voc02", "categoria": "vocabulario", "texto": "Hay dos MCPs que no arrancan, mira qué les falta.",
+     "terminos": ["MCPs"]},
+    {"id": "voc03", "categoria": "vocabulario", "texto": "Antes de seguir, revisa si el servidor MCP tiene permiso "
+     "para escribir, porque ayer el MCP sólo podía leer.", "terminos": ["MCP"]},
+    {"id": "voc04", "categoria": "vocabulario", "texto": "Quiero que Claude lea el registro antes de tocar nada.",
+     "terminos": ["Claude"]},
+    {"id": "voc05", "categoria": "vocabulario", "texto": "Eso mejor pregúntaselo a Claude.", "terminos": ["Claude"]},
+    {"id": "voc06", "categoria": "vocabulario", "texto": "Abre la carpeta en Kiro y sigue la especificación.",
+     "terminos": ["Kiro"]},
+    {"id": "voc07", "categoria": "vocabulario", "texto": "Pasa a Jira lo que falta y cierra el ticket de ayer.",
+     "terminos": ["Jira", "ticket"]},
+    {"id": "voc08", "categoria": "vocabulario", "texto": "Sube la función a AWS y mira cuánto tarda la Lambda en "
+     "arrancar.", "terminos": ["AWS", "Lambda"]},
+    {"id": "voc09", "categoria": "vocabulario", "texto": "Corre el modelo en Ollama para que no salga nada de la "
+     "máquina.", "terminos": ["Ollama"]},
+    {"id": "voc10", "categoria": "vocabulario", "texto": "La idea es que Claude lea los tickets con el MCP de Jira y "
+     "que Kiro escriba las pruebas.", "terminos": ["Claude", "tickets", "MCP", "Jira", "Kiro"]},
+    {"id": "voc11", "categoria": "vocabulario", "texto": "Gira la imagen a la derecha y guárdala otra vez.",
+     "terminos": ["Gira"]},
+    {"id": "voc12", "categoria": "vocabulario", "texto": "Esa copia está en Google Cloud, no la borres todavía.",
+     "terminos": ["Google Cloud"]},
+)
+PLANTILLA += AMPLIACION
 
 #: Lo que se acepta de una lista sembrada. El id va en el nombre del audio.
 _ID = re.compile(r"^[a-z0-9][a-z0-9_]{0,15}$")
@@ -311,12 +343,87 @@ def _guardar_lista(d: Path, lista: dict) -> None:
     _escribir(d / "frases.yml", texto.encode("utf-8"))
 
 
-def sembrar(lista) -> int:
+def _con_frases_al_final(crudo: str, nuevas: list[dict], esperado: dict) -> str | None:
+    """El mismo `frases.yml` con las nuevas detrás y su versión, sin tocar lo demás
+    —sus comentarios, su formato—, o None si así no se leería `esperado`."""
+    import textwrap
+
+    import yaml
+
+    lista = re.search(r"(?m)^frases:[ \t]*(?:#.*)?\n(?:[ \t]*(?:#.*)?\n)*([ \t]*)- ", crudo)
+    if not lista:
+        return None
+    version = f"version: {esperado['version']}"
+    texto = crudo + ("" if crudo.endswith("\n") else "\n") + textwrap.indent(
+        yaml.safe_dump(nuevas, allow_unicode=True, sort_keys=False, width=1000), lista[1])
+    texto, habia = re.subn(r"(?m)^version:[ \t]*\d+", version, texto, count=1)
+    if not habia:
+        texto = f"{texto[:lista.start()]}{version}\n{texto[lista.start():]}"
+    try:
+        return texto if config.leer_yaml(texto) == esperado else None
+    except yaml.YAMLError:
+        return None
+
+
+def _guardar_con_nuevas(d: Path, actual: dict, nuevas: list[dict]) -> None:
+    version = actual.get("version")
+    lista = {**actual, "version": (version if isinstance(version, int) else 1) + 1,
+             "frases": [*actual["frases"], *nuevas]}
+    ruta = d / "frases.yml"
+    if not ruta.is_file():
+        return _guardar_lista(d, lista)
+    crudo = ruta.read_bytes()
+    if (texto := _con_frases_al_final(crudo.decode("utf-8"), nuevas, lista)) is not None:
+        return _escribir(ruta, texto.encode("utf-8"))
+    # No se puede añadir sin reescribirlo: lo escrito a mano se queda al lado.
+    _escribir(d / f"frases-antes-{time.strftime('%Y%m%d-%H%M%S')}.yml", crudo)
+    _guardar_lista(d, lista)
+
+
+def _faltan(nuevas: list[dict], hay: list[dict]) -> list[dict]:
+    """Las de `nuevas` que no están en `hay`, ni por su id ni por su texto: leer
+    dos veces lo mismo no mide nada. Un id que ya es de otra frase es un error:
+    su audio lleva ese nombre."""
+    textos, de_id = {f.get("texto") for f in hay}, {f.get("id"): f.get("texto") for f in hay}
+    for f in nuevas:
+        if f["id"] in de_id and f["texto"] not in textos:
+            raise ValueError(f"el id «{f['id']}» ya es de otra frase de la lista: ponle otro a la nueva")
+    return [f for f in nuevas if f["texto"] not in textos]
+
+
+def por_anadir() -> list[dict]:
+    """Las frases de `AMPLIACION` que le faltan a una lista ya congelada: lo que
+    añade el botón de `/voz/banco`. Sin congelar no falta ninguna. Una lista propia
+    que use esos ids para otra cosa se queda como está."""
+    if not congelada():
+        return []
+    try:
+        return _faltan(list(AMPLIACION), frases())
+    except ValueError:
+        return []
+
+
+def sembrar(lista, anadir: bool = False) -> int:
     """Pone la lista de frases (la de quien lo usa, con su vocabulario).
     Se niega si ya hay grabaciones: cambiarla debajo de ellas haría que la
-    referencia no fuera lo que se leyó. Devuelve cuántas frases quedaron."""
+    referencia no fuera lo que se leyó. Devuelve cuántas frases quedaron.
+
+    Con `anadir`, las pone detrás de las que hay sin tocar ni una ni lo grabado,
+    y devuelve cuántas eran nuevas: repetirlo no hace nada (C-0594). Los comentarios
+    de un `frases.yml` escrito a mano se conservan, o queda una copia al lado."""
     limpia = _validar_lista(lista)
     with _en_exclusiva() as d:
+        if anadir:
+            actual = _lista()
+            hay = actual.get("frases")
+            if not isinstance(hay, list) or not hay:
+                raise ValueError("no entiendo la lista que hay en frases.yml: no la toco")
+            nuevas = _faltan(limpia["frases"], hay)
+            if len(hay) + len(nuevas) > MAX_FRASES:
+                raise ValueError(f"serían {len(hay) + len(nuevas)} frases (como mucho {MAX_FRASES})")
+            if nuevas:
+                _guardar_con_nuevas(d, actual, nuevas)
+            return len(nuevas)
         hay = len(_grabaciones())
         if hay:
             raise ValueError(f"ya hay {hay} grabaciones: para cambiar la lista, vacía antes el banco "
@@ -578,10 +685,12 @@ def _rss_pico_mb(pid) -> float | None:
     return None
 
 
-def _puntuar(g: dict, respuesta: dict | None, del_glosario: list[str] | None = None) -> dict:
+def _puntuar(g: dict, respuesta: dict | None, del_glosario: list[str] | None = None, pares: list | None = None) -> dict:
     """`del_glosario`: los términos del glosario del dictado. La frase cuya
     referencia lleva alguno se marca `con_glosario`: el glosario la mejora por
-    construcción, y lo que hay que vigilar es que no empeore las demás (C-0036)."""
+    construcción, y lo que hay que vigilar es que no empeore las demás (C-0036).
+    `pares`: los de corrección, si se mide con ellos, donde los pone el dictado:
+    después de tirar lo inventado (C-0594)."""
     from . import transcribir
     fila = {"frase": g["frase"], "aparato": g["aparato"], "categoria": g.get("categoria", ""),
             "referencia": g["referencia"],
@@ -595,11 +704,12 @@ def _puntuar(g: dict, respuesta: dict | None, del_glosario: list[str] | None = N
     # Lo que el dictado tira por ser silencio o un subtítulo inventado
     # (`transcribir.alucinacion`) cuenta como no oído: es lo que le llega.
     nada = transcribir.alucinacion(texto)
+    texto, cambios = transcribir.aplicar_pares(texto, pares or [])
     dicho = "" if nada else texto
     terminos = list(g.get("terminos") or [])
     acertados = [t for t in terminos if _contiene(dicho, t)]
     medidas = (respuesta or {}).get("medidas") or {}
-    fila.update({"hipotesis": texto, "nada": nada, "wer": wer(g["referencia"], dicho),
+    fila.update({"hipotesis": texto, "nada": nada, "pares": cambios, "wer": wer(g["referencia"], dicho),
                  "wer_sin_tildes": wer(g["referencia"], dicho, tildes=False), "cer": cer(g["referencia"], dicho),
                  "terminos": {"total": len(terminos), "acertados": len(acertados),
                               "fallados": [t for t in terminos if t not in acertados]},
@@ -637,6 +747,7 @@ def _resumir(filas: list[dict]) -> dict:
             "inserciones": sum(f["wer"]["i"] for f in oidas),
             # Y las que se dijeron y no salen: en un dictado largo se pierden frases enteras.
             "borradas": sum(f["wer"]["b"] for f in oidas),
+            "pares": sum(f["pares"] for f in oidas),   # palabras que cambiaron los pares (C-0594)
             "ms_p50": _percentil(ms, 0.5), "ms_p90": _percentil(ms, 0.9)}
 
 
@@ -652,7 +763,11 @@ def _informe(filas: list[dict]) -> dict:
                             for a in sorted({f["aparato"] for f in filas})}}
 
 
-def _medir_una(cfg: dict, grabaciones: list[dict], enchufe: Path, python: str, al_avance) -> dict:
+def _medir_una(cfg: dict, grabaciones: list[dict], enchufe: Path, python: str, al_avance,
+               pares: bool = False) -> list[dict]:
+    """El resultado de una configuración y, con `pares`, otro detrás con la
+    MISMA transcripción ya corregida: la diferencia son los pares y nada más, y
+    no se le pide a la GPU dos veces lo mismo."""
     from . import transcribir
     d = enchufe.parent
     glosario = transcribir.glosario()
@@ -661,14 +776,14 @@ def _medir_una(cfg: dict, grabaciones: list[dict], enchufe: Path, python: str, a
         huella = transcribir.arrancar_servidor(enchufe, python=python, modelo=cfg["modelo"], tipo=cfg.get("tipo"),
                                                dispositivo=cfg["dispositivo"], ocioso=OCIOSO_S)
     except ValueError as exc:
-        return {"config": cfg, "error": str(exc)}
+        return [{"config": cfg, "error": str(exc)}]
     if huella is None:
-        return {"config": cfg, "error": "no se pudo lanzar el servidor de Whisper: " + _cola_del_registro(d)}
+        return [{"config": cfg, "error": "no se pudo lanzar el servidor de Whisper: " + _cola_del_registro(d)}]
     try:
         if not _esperar_socket(enchufe, huella, ESPERA_CARGA_S):
-            return {"config": cfg, "error": "el servidor no llegó a cargar el modelo: " + _cola_del_registro(d)}
+            return [{"config": cfg, "error": "el servidor no llegó a cargar el modelo: " + _cola_del_registro(d)}]
         estado = transcribir.estado_servidor(enchufe) or {}
-        filas = []
+        respuestas = []
         pedido = {"idioma": "es"}
         if cfg.get("glosario"):
             # El que usaría el dictado ahora mismo, por la misma puerta.
@@ -681,7 +796,7 @@ def _medir_una(cfg: dict, grabaciones: list[dict], enchufe: Path, python: str, a
                 # configuración (regla 13): la frase no cuenta, y se dice.
                 respuesta = {"error": f"el servidor aplicó glosario «{aplicado}» y se pidió "
                                       f"«{cfg.get('glosario') or 'no'}»"}
-            filas.append(_puntuar(g, respuesta, glosario["terminos_lista"]))
+            respuestas.append(respuesta)
             al_avance({"fase": "frase", "config": cfg, "hechas": n, "total": len(grabaciones)})
         rss = _rss_pico_mb(estado.get("pid"))
         # Si alguien dictó mientras tanto, hubo dos modelos a la vez y la cifra
@@ -693,10 +808,15 @@ def _medir_una(cfg: dict, grabaciones: list[dict], enchufe: Path, python: str, a
         except RuntimeError as exc:   # dicho, no tragado (regla 21)
             print(f"[banco] {exc}", flush=True)
     # Del glosario, su huella y cuántos términos: el texto no se guarda aquí.
-    return {"config": cfg, "servidor": estado, "rss_pico_mb": rss, "dictado_cargado": dictado,
-            "glosario": {"huella": glosario["huella"], "terminos": glosario["terminos"],
-                         "recortado": glosario["recortado"]} if cfg.get("glosario") else None,
-            **_informe(filas), "frases": filas}
+    comun = {"servidor": estado, "rss_pico_mb": rss, "dictado_cargado": dictado,
+             "glosario": {"huella": glosario["huella"], "terminos": glosario["terminos"],
+                          "recortado": glosario["recortado"]} if cfg.get("glosario") else None}
+    salida = []
+    for con in (False, True) if pares else (False,):
+        filas = [_puntuar(g, resp, glosario["terminos_lista"], glosario["pares"] if con else None)
+                 for g, resp in zip(grabaciones, respuestas, strict=True)]
+        salida.append({"config": {**cfg, "pares": True} if con else cfg, **comun, **_informe(filas), "frases": filas})
+    return salida
 
 
 def _componer_largos(d: Path, lista: list[dict]) -> list[dict]:
@@ -737,7 +857,7 @@ def _borrar_largos(d: Path) -> None:
 
 
 def medir(configs: list[dict], al_avance=None, *, aparatos: tuple[str, ...] | None = None,
-          largos: bool = False) -> dict:
+          largos: bool = False, pares: bool = False) -> dict:
     """Mide cada configuración (`{modelo, tipo, dispositivo, …}`, abierta)
     contra lo grabado, y lo deja en `resultados/<fecha>.json`.
 
@@ -747,7 +867,9 @@ def medir(configs: list[dict], al_avance=None, *, aparatos: tuple[str, ...] | No
     servidor sólo lee audios de la carpeta de su socket, que es ésta. Antes
     apaga el del dictado, y no empieza si Reuniones procesa (`Ocupado`): dos
     modelos a la vez no caben en la GPU, y la cifra de uno con el otro
-    cargado no sería la suya. `al_avance` recibe lo que va pasando.
+    cargado no sería la suya. `al_avance` recibe lo que va pasando. Con
+    `pares`, cada configuración sale además corregida con los pares del
+    dictado (`transcribir.aplicar_pares`), en su propia fila.
     """
     avisar = al_avance or (lambda _x: None)
     configs = [_config(c) for c in configs]
@@ -766,16 +888,16 @@ def medir(configs: list[dict], al_avance=None, *, aparatos: tuple[str, ...] | No
         except BlockingIOError:
             raise Ocupado("ya hay otra medida en marcha: espera a que acabe") from None
         if not largos:
-            return _medir(configs, lista, avisar)
+            return _medir(configs, lista, avisar, pares)
         try:
-            return _medir(configs, lista + _componer_largos(d, lista), avisar)
+            return _medir(configs, lista + _componer_largos(d, lista), avisar, pares)
         finally:
             _borrar_largos(d)
     finally:
         os.close(fd)
 
 
-def _medir(configs: list[dict], lista: list[dict], avisar) -> dict:
+def _medir(configs: list[dict], lista: list[dict], avisar, pares: bool = False) -> dict:
     from . import reuniones, transcribir
     d = carpeta()
     ocupadas = reuniones.procesando()
@@ -798,9 +920,9 @@ def _medir(configs: list[dict], lista: list[dict], avisar) -> dict:
                  "terminada": False, "configs": []}
     # Se guarda tras cada configuración: un Ctrl+C en la segunda no pierde la
     # primera, y `terminada` dice si llegó al final.
-    for c in configs:
-        resultado["configs"].append(_medir_una(c, lista, enchufe, python, avisar))
-        resultado["terminada"] = len(resultado["configs"]) == len(configs)
+    for n, c in enumerate(configs, 1):
+        resultado["configs"] += _medir_una(c, lista, enchufe, python, avisar, pares)
+        resultado["terminada"] = n == len(configs)
         _escribir(salida / f"{fecha}.json", json.dumps(resultado, ensure_ascii=False, indent=1).encode("utf-8"))
     return resultado
 
@@ -847,6 +969,8 @@ def _tabla(r: dict) -> str:
         nombre = " ".join(str(cfg.get(k)) for k in ("modelo", "tipo", "dispositivo") if cfg.get(k))
         if cfg.get("glosario"):
             nombre += f" +glosario:{cfg['glosario']}"
+        if cfg.get("pares"):
+            nombre += " +pares"
         if c.get("error"):
             lineas.append(f"{nombre:<36} no se midió: {c['error']}")
             continue
@@ -863,6 +987,10 @@ def _tabla(r: dict) -> str:
                 lineas.append(f"    {rotulo:<32} {_pct(ct.get('wer')):>8} {_pct(ct.get('wer_sin_tildes')):>11} "
                               f"{_pct(ct.get('cer')):>8}   {ct.get('frases')} frases, "
                               f"{ct.get('inserciones', 0)} inventadas")
+        if cfg.get("pares"):
+            # De todo lo medido, también lo que no entra en el total (cifras y largos).
+            n = sum((ct.get("pares") or 0) for ct in (c.get("por_categoria") or {}).values())
+            lineas.append(f"    {'palabras cambiadas por los pares':<32} {n:>8}")
         if c.get("dictado_cargado"):
             lineas.append("    ⚠ el Whisper del dictado estaba cargado al acabar: hubo dos modelos a la vez")
         for cat, ct in sorted((c.get("por_categoria") or {}).items()):
@@ -882,6 +1010,7 @@ def main(argv: list[str] | None = None) -> int:
     ordenes.add_parser("frases", help="la lista que se lee, en YAML (para copiarla y editarla)")
     s = ordenes.add_parser("sembrar", help="pone tu lista de frases (con el banco vacío)")
     s.add_argument("--de", required=True, help="un YAML con `version:` y `frases:`")
+    s.add_argument("--anadir", action="store_true", help="detrás de las que hay, sin tocar lo grabado")
     ordenes.add_parser("estado", help="cuántas hay grabadas en cada aparato")
     m = ordenes.add_parser("medir", help="el WER de cada configuración de Whisper contra lo grabado")
     m.add_argument("--modelos", default="small", help="separados por comas: small,large-v3-turbo")
@@ -892,7 +1021,11 @@ def main(argv: list[str] | None = None) -> int:
                    help=f"además, dictados de más de 30 s: las frases unidas de {LARGO_FRASES} en {LARGO_FRASES}")
     m.add_argument("--glosarios", default="", help="no,hotwords,prompt: medir cada modelo con y sin el "
                                                    "glosario del dictado (vacío: sin él)")
-    g = ordenes.add_parser("glosario", help="el glosario que lleva el dictado: de dónde sale y si se recorta")
+    m.add_argument("--pares", action="store_true",
+                   help="además, cada una corregida con los pares del dictado (Cloud → Claude…), "
+                        "sin volver a transcribir")
+    g = ordenes.add_parser("glosario", help="el glosario que lleva el dictado, de dónde sale, si se recorta "
+                                            "y qué pares corrige después")
     g.add_argument("--sembrar", action="store_true",
                    help="escribe la lista de base en voz/glosario.txt para editarla (si aún no existe)")
     r = ordenes.add_parser("resultados", help="las medidas guardadas")
@@ -904,11 +1037,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.orden == "sembrar":
         try:
-            n = sembrar(config.leer_yaml(Path(args.de).read_text(encoding="utf-8")))
+            n = sembrar(config.leer_yaml(Path(args.de).read_text(encoding="utf-8")), anadir=args.anadir)
         except (OSError, ValueError, yaml.YAMLError) as exc:
             print(f"no se sembró: {exc}")
             return 1
-        print(f"{n} frases en {carpeta() / 'frases.yml'}")
+        print(f"{n} frases {'nuevas ' if args.anadir else ''}en {carpeta() / 'frases.yml'}")
         return 0
     if args.orden == "glosario":
         from . import transcribir
@@ -920,6 +1053,15 @@ def main(argv: list[str] | None = None) -> int:
               f"{len(gl['texto'])} caracteres{', RECORTADO' if gl['recortado'] else ''}; "
               f"modo del dictado: {transcribir.GLOSARIO_MODO or 'sin glosario'}")
         print(gl["texto"])
+        print(f"{sum(p.mal != p.bien for p in gl['pares'])} pares, que se corrigen después de transcribir:")
+        for p in gl["pares"]:
+            if p.mal == p.bien:
+                print(f"  {p.mal}: se deja como sale")
+                continue
+            salvo = [*p.excepto, *([transcribir.AL_EMPEZAR] if p.al_empezar else [])]
+            print(f"  {p.mal} → {p.bien}" + (f"  (salvo: {', '.join(salvo)})" if salvo else ""))
+        for linea in gl["pares_mal"]:
+            print(f"  no entiendo esta línea, y no corrige nada: {linea}")
         return 0
     if args.orden == "estado":
         for a in APARATOS:
@@ -943,7 +1085,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"{nombre}: {a['hechas']} de {a['total']}", flush=True)
         try:
             resultado = medir(configs, avance, aparatos=(args.aparato,) if args.aparato else None,
-                              largos=args.largos)
+                              largos=args.largos, pares=args.pares)
         except (ValueError, Ocupado, RuntimeError) as exc:
             print(f"no se midió: {exc}")
             return 1

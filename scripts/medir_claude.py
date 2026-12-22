@@ -390,7 +390,7 @@ class Escucha:
 #: El modelo de las mediciones: el más barato de los del hub, por su alias.
 def _modelo_barato() -> str:
     from hub import modelos
-    return modelos.ALIAS["haiku"]
+    return modelos.actual("haiku")
 
 
 # Lo que se quita del entorno de quien corre esto antes de lanzar nada: su
@@ -441,6 +441,9 @@ class Banco:
         self.api = ApiFalsa()
         self.version = ""
         self.a_peticion: tuple[str, ...] = ()
+        # Antes de aislar: los que lanza hoy el hub de esta máquina (519).
+        from hub import modelos
+        self.modelos = {alias: modelos.actual(alias) for alias in modelos.ALIAS}
         self.cwd_turno: Path | None = None
         self._turno: tuple[str, str] | None = None
         self._panel: tuple[str, str, tuple] | None = None   # (sesion, pane, clave)
@@ -714,6 +717,24 @@ def banderas_del_hub() -> set[str]:
     return banderas
 
 
+def _l5(b: Banco) -> str:
+    """De esto vive `modelos.refrescar` (decisión 519): si una versión cambia la
+    línea `init` o la forma del id, el hub se queda sin aviso en los que trae."""
+    from hub import modelos
+    vistos, raros = [], []
+    for alias in modelos.ALIAS:
+        try:
+            modelo, _ = modelos.preguntar(str(b.bin / "claude"), alias)
+        except modelos.NoContesta as exc:
+            raise Falla(str(exc)) from exc
+        vistos.append(modelo)
+        if modelos.familia(modelo) != alias or not modelos.version_de(modelo):
+            raros.append(f"{alias} → {modelo}")
+    if raros:
+        raise Falla("no es un id que el hub acepte: " + "; ".join(raros))
+    return ", ".join(vistos)
+
+
 def _l2(b: Banco) -> str:
     r = subprocess.run([str(b.bin / "claude"), "--help"], capture_output=True, text=True, timeout=60,
                        stdin=subprocess.DEVNULL)
@@ -942,10 +963,9 @@ def _f6(b: Banco) -> str:
 
 
 def _f7(b: Banco) -> str:
-    from hub import modelos
     from hub.secretario import motor
     rechazados = []
-    for modelo in sorted(modelos.PERMITIDOS | modelos.A_PETICION):
+    for modelo in b.modelos.values():
         marca = nueva_marca("F7")
         try:
             b.llamar(marca, modelo=modelo)
@@ -956,7 +976,7 @@ def _f7(b: Banco) -> str:
             rechazados.append(f"{modelo} (no llegó con ese id)")
     if rechazados:
         raise Falla("la CLI no los manda a la API: " + "; ".join(rechazados))
-    return f"{len(modelos.PERMITIDOS | modelos.A_PETICION)} ids llegan"
+    return f"{len(b.modelos)} ids llegan"
 
 
 def _f8(b: Banco) -> str:
@@ -1192,7 +1212,7 @@ def _motor_real(prompt: str, **kw):
 def _m2(b: Banco) -> str:
     from hub import modelos
     from hub.secretario import motor
-    ids = sorted(modelos.PERMITIDOS) + sorted(set(b.a_peticion) & modelos.A_PETICION)
+    ids = [b.modelos[f] for f in sorted(modelos.PERMITIDOS)] + [b.modelos.get(m, m) for m in b.a_peticion]
     malos = []
     with b.con_la_sesion_de_quien_lo_corre():
         for modelo in ids:
@@ -1255,6 +1275,7 @@ MEDICIONES: tuple[Medicion, ...] = (
     Medicion("L2", "`--help` nombra las banderas que pasa el hub", "motor._linea, modelos.linea_claude", LOCAL, _l2),
     Medicion("L3", "lanzado por `tmux.nueva_sesion`, el panel dice `claude`", "tui.detectar", LOCAL, _l3),
     Medicion("L4", "en la pantalla de alta `panel_apto` niega", "entrega.panel_apto", LOCAL, _l4),
+    Medicion("L5", "cada alias da en `init` un id con forma válida", "modelos.refrescar", LOCAL, _l5),
     Medicion("F1", "llamada suelta: result, session_id, total_cost_usd", "motor.llamar", API_FALSA, _f1),
     Medicion("F2", "stream-json con parciales, por al_trozo y al_evento", "motor._Trozos, motor._Actividad",
              API_FALSA, _f2),
@@ -1262,7 +1283,7 @@ MEDICIONES: tuple[Medicion, ...] = (
     Medicion("F4", "--max-budget-usd da error_max_budget_usd", "motor.TopeAgotado", API_FALSA, _f4),
     Medicion("F5", "--tools \"\" no ejecuta el Bash que pide la API", "motor.Suscripcion._linea", API_FALSA, _f5),
     Medicion("F6", "NO_LEER corta un WebFetch a 127.0.0.1", "motor.NO_LEER", API_FALSA, _f6),
-    Medicion("F7", "cada id de PERMITIDOS y A_PETICION llega a la API", "modelos.PERMITIDOS, modelos.A_PETICION",
+    Medicion("F7", "el modelo actual de cada familia llega a la API", "modelos.actual",
              API_FALSA, _f7),
     Medicion("F8", "carpeta confiada: sin diálogo, listo, cuadro vacío", "agentes.confiar, asistente.listo",
              API_FALSA, _f8),
@@ -1278,7 +1299,7 @@ MEDICIONES: tuple[Medicion, ...] = (
     Medicion("F15", "API callada: reintenta a los 45 s, api_error, --resume", "motor.CORTES_DE_RED",
              API_FALSA, _f15, lenta=True),
     Medicion("M1", "una llamada real contesta con coste", "motor.llamar", MODELO, _m1),
-    Medicion("M2", "cada id de PERMITIDOS contesta (A_PETICION si se nombra)", "modelos.PERMITIDOS", MODELO, _m2),
+    Medicion("M2", "el actual de cada familia de PERMITIDOS contesta (A_PETICION si se nombra)", "modelos.PERMITIDOS", MODELO, _m2),
     Medicion("M3", "--json-schema da Respuesta.estructurada", "motor.Respuesta", MODELO, _m3),
     Medicion("M4", "una imagen como bloque", "motor._bloques", MODELO, _m4),
     Medicion("M5", "conversación con el MCP: se ve mcp__secretario", "motor.mcp_config", MODELO, _m5),
@@ -1306,7 +1327,7 @@ def correr(ids=None, *, con_modelo: bool = False, a_peticion=(), lentas: bool = 
     """Las mediciones pedidas, cada una en su `try`, en un banco que se cierra
     siempre. Lanza `SinClaude` si no hay qué medir."""
     from hub import modelos
-    fuera = set(a_peticion) - modelos.A_PETICION
+    fuera = {m for m in a_peticion if modelos.familia(m) not in modelos.A_PETICION}
     if fuera:
         raise ValueError(f"no son de A_PETICION: {sorted(fuera)}")
     pedidas = [m for m in MEDICIONES if ids is None or m.id in ids]
@@ -1363,7 +1384,7 @@ def main(argv=None) -> int:
     p = argparse.ArgumentParser(description="Re-mide contra la CLI `claude` lo que el hub supone de ella (C-0327).")
     p.add_argument("--con-modelo", action="store_true", help="también el nivel que llama al modelo de verdad (gasta)")
     p.add_argument("--a-peticion", action="append", default=[], metavar="ID",
-                   help="un modelo de A_PETICION que M2 sí llama (sólo con --con-modelo)")
+                   help="un modelo de A_PETICION (alias o id) que M2 sí llama (sólo con --con-modelo)")
     p.add_argument("--lentas", action="store_true", help="también F15 (la API callada): minutos")
     p.add_argument("--solo", default="", help="sólo estas, separadas por comas (L1,F3,…)")
     p.add_argument("--claude", default=None, help="la CLI a medir; por omisión, la del PATH")

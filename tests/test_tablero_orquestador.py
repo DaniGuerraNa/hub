@@ -148,15 +148,17 @@ def test_la_sesion_fija_se_abre_en_la_copia_aunque_el_dueno_tenga_otras_y_se_reu
     monkeypatch.setattr(agentes, "confiar", lambda r: None)
     monkeypatch.setattr(entrevistador, "comprobar_arranque", lambda p: None)
     monkeypatch.setattr(tui, "listo", lambda *a: True)
-    creados, abiertos = [], []
+    creados, abiertos, comandos = [], [], []
     real_crear = slots.crear
     monkeypatch.setattr(slots, "crear", lambda c, p, n, **k: creados.append((n, k["ruta"])) or real_crear(c, p, n, **k))
-    monkeypatch.setattr(slots, "abrir", lambda c, sid, **k: abiertos.append(sid) or "%9")
+    monkeypatch.setattr(slots, "abrir", lambda c, sid, **k: abiertos.append(sid) or comandos.append(k["comando"]) or "%9")
     con.execute("INSERT OR IGNORE INTO proyecto (id, nombre) VALUES ('hub', 'hub')")
     orquestador.abrir_sesion(con, "hub")
     assert creados == [("Tablero", orquestador.cargar(tarea)["sesion_fija"]["ruta"])]
-    orquestador.abrir_sesion(con, "hub")
+    orquestador.abrir_sesion(con, "hub", modelo="claude-opus-5-5", esfuerzo="low")
     assert len(creados) == 1 and len(abiertos) == 2 and abiertos[0] == abiertos[1], "el mismo slot, otra vez"
+    # Con el comando de ahora, no con el que el slot guardó al nacer (519).
+    assert "--effort high" in comandos[0] and "--model claude-opus-5-5 --effort low" in comandos[1]
 
 
 def test_la_fija_es_la_que_trabaja_en_la_copia_no_la_que_se_llama_tablero(con, monkeypatch):

@@ -24,7 +24,7 @@ import yaml
 from typing import get_args
 
 from . import config, db, recordar, tiempos
-from .models import Conexion, Dominio, EstadoProyecto, Proyecto, Ruta
+from .models import Conexion, Dominio, EstadoProyecto, Guardrail, Proyecto, Ruta
 
 
 @contextlib.contextmanager
@@ -587,6 +587,40 @@ def poner_estado(id: str, estado: EstadoProyecto, ruta: Path | None = None) -> N
     """
     if estado not in get_args(EstadoProyecto):
         raise YamlInvalido(f"«{estado}» no es un estado de proyecto.")
+    _poner_campo(id, "status", estado, ruta=ruta)
+
+
+def poner_guardrail(id: str, nivel: Guardrail, de: Guardrail, ruta: Path | None = None) -> None:
+    """Cambia el `guardrail` de un proyecto en `projects.yml`, y nada más (C-0588, decisión 515).
+
+    Es el botón del dueño en la pantalla del proyecto: la regla dura 7 pide
+    cambiar el guardrail antes de actuar sobre un `never`, y hasta ahora el
+    único camino era el YAML a mano. Lo llama sólo `web.py`; ni el secretario,
+    ni el orquestador, ni el MCP (lo fija un test): algo que actúa solo no se
+    afloja la cerradura a sí mismo.
+
+    `de` es el nivel que el dueño tenía delante al pulsar, y se comprueba bajo
+    el cerrojo: si entretanto alguien lo cambió —otra pestaña, el YAML a
+    mano—, su sí era a otra cosa y no se escribe. Lo demás, como `poner_estado`.
+    """
+    niveles = get_args(Guardrail)
+    for x in (nivel, de):
+        if x not in niveles:
+            raise YamlInvalido(f"«{x}» no es un guardrail: son {', '.join(niveles)}.")
+    _poner_campo(id, "guardrail", nivel, de=de, ruta=ruta)
+
+
+#: El valor que rige cuando la entrada no trae el campo: lo que pone `cargar`.
+_POR_OMISION = {"status": "activo", "guardrail": "ask"}
+
+
+def _poner_campo(id: str, campo: str, valor: str, de: str | None = None,
+                 ruta: Path | None = None) -> None:
+    """Pone `campo: valor` en la entrada `id` editando sólo esa línea.
+
+    Con `de`, sólo si el valor actual sigue siendo ése. Si ya vale `valor`, no
+    toca el archivo. Antes de escribir comprueba con el lector estricto que el
+    documento nuevo es el viejo salvo ese campo."""
     ruta = ruta or config.projects_yml()
     with _en_exclusiva(ruta):
         if not ruta.exists():
@@ -599,32 +633,38 @@ def poner_estado(id: str, estado: EstadoProyecto, ruta: Path | None = None) -> N
                   if isinstance(c, dict) and str(c.get("id") or "") == id), None)
         if i is None:
             raise YamlInvalido(f"No hay ningún proyecto «{id}» en `projects.yml`.")
-        if crudos[i].get("status", "activo") == estado:
+        actual = crudos[i].get(campo, _POR_OMISION[campo])
+        if de is not None and actual != de:
+            raise YamlInvalido(
+                f"El {campo} de «{id}» ya no es «{de}» sino «{actual}»: alguien lo "
+                "cambió mientras mirabas. Vuelve a mirarlo antes de decidir."
+            )
+        if actual == valor:
             return
 
         texto = ruta.read_text(encoding="utf-8")
-        nuevo = _texto_con_estado(texto, i, id, estado)
+        nuevo = _texto_con_campo(texto, i, id, campo, valor)
 
         esperado = {**viejo, "proyectos": list(crudos)}
-        esperado["proyectos"][i] = {**crudos[i], "status": estado}
+        esperado["proyectos"][i] = {**crudos[i], campo: valor}
         try:
             comprobado = yaml.load(nuevo, _SinDuplicados) or {}
         except yaml.YAMLError as exc:
             raise YamlInvalido(f"El resultado no sería YAML válido: {exc}") from exc
         if comprobado != esperado:
             raise YamlInvalido(
-                f"Cambiar el estado de «{id}» habría tocado algo más que su línea "
-                "`status:`. No se escribió: cámbialo a mano en `projects.yml`."
+                f"Cambiar el {campo} de «{id}» habría tocado algo más que su línea "
+                f"`{campo}:`. No se escribió: cámbialo a mano en `projects.yml`."
             )
         _escribir_atomico(ruta, nuevo)
 
 
-def _texto_con_estado(texto: str, i: int, id: str, estado: str) -> str:
-    """`texto` con la línea `status:` del proyecto `i` puesta a `estado`.
+def _texto_con_campo(texto: str, i: int, id: str, campo: str, valor: str) -> str:
+    """`texto` con la línea `campo:` del proyecto `i` puesta a `valor`.
 
     Las posiciones salen de `yaml.compose` con el cargador de Python puro: sus
     columnas cuentan caracteres, y aquí se corta por columna. Sólo se acepta
-    `status:` con su valor en la misma línea; un valor en otra (un bloque, un
+    `campo:` con su valor en la misma línea; un valor en otra (un bloque, un
     alias que apunta a otro sitio) haría cortar donde no es."""
     raiz = yaml.compose(texto, Loader=yaml.SafeLoader)
     lista = None
@@ -637,33 +677,33 @@ def _texto_con_estado(texto: str, i: int, id: str, estado: str) -> str:
         raise YamlInvalido(
             f"«{id}» está escrito en una sola línea (`{{id: …}}`) y aquí no se "
             "reescribe a ciegas. Pásalo a la forma de bloque, un campo por "
-            "línea, o cambia su `status:` a mano."
+            f"línea, o cambia su `{campo}:` a mano."
         )
     filas = texto.splitlines(keepends=True)
     campos = {k.value: (k, v) for k, v in entrada.value if isinstance(k, yaml.ScalarNode)}
 
-    if "status" in campos:
-        clave, valor = campos["status"]
-        if (not isinstance(valor, yaml.ScalarNode)
-                or valor.start_mark.line != clave.start_mark.line
-                or valor.end_mark.line != clave.start_mark.line):
+    if campo in campos:
+        clave, actual = campos[campo]
+        if (not isinstance(actual, yaml.ScalarNode)
+                or actual.start_mark.line != clave.start_mark.line
+                or actual.end_mark.line != clave.start_mark.line):
             raise YamlInvalido(
-                f"El `status:` de «{id}» no está escrito en una sola línea, así "
+                f"El `{campo}:` de «{id}» no está escrito en una sola línea, así "
                 "que no se toca. Cámbialo a mano en `projects.yml`."
             )
         n = clave.start_mark.line
         fila = filas[n]
-        filas[n] = fila[:valor.start_mark.column] + estado + fila[valor.end_mark.column:]
+        filas[n] = fila[:actual.start_mark.column] + valor + fila[actual.end_mark.column:]
         return "".join(filas)
 
-    clave, valor = campos["id"]
-    if valor.end_mark.line != clave.start_mark.line:
-        raise YamlInvalido(f"El `id:` de «{id}» ocupa más de una línea: no sé dónde añadir `status:`.")
+    clave, actual = campos["id"]
+    if actual.end_mark.line != clave.start_mark.line:
+        raise YamlInvalido(f"El `id:` de «{id}» ocupa más de una línea: no sé dónde añadir `{campo}:`.")
     n = clave.start_mark.line
     fin = "\r\n" if filas[n].endswith("\r\n") else "\n"
     if not filas[n].endswith("\n"):
         filas[n] += fin
-    filas.insert(n + 1, " " * clave.start_mark.column + f"status: {estado}{fin}")
+    filas.insert(n + 1, " " * clave.start_mark.column + f"{campo}: {valor}{fin}")
     return "".join(filas)
 
 

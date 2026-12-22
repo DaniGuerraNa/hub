@@ -51,6 +51,7 @@ PASOS_LENTOS = {
     "maquina": "la salud del equipo",
     "copia_base": "la copia de la base",
     "version": "la búsqueda de versión nueva",
+    "modelos": "la consulta de los modelos de Claude",
     "intercambio": "la limpieza de lo pegado en la terminal",
     "dictados": "la limpieza de dictados",
     "reuniones": "el procesado de las reuniones del puente",

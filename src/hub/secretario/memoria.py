@@ -277,6 +277,11 @@ def ruta() -> Path:
     return carpeta(crear=False) / "memoria.db"
 
 
+#: Lo que se antepone al `origen` de lo que el triaje sacó de una nota de slot
+#: (decisión 512): así se encuentra en Memoria cuando ya no hay evento.
+DE_NOTA_DE_SLOT = "nota de slot (apartada) · "
+
+
 def conectar(r: Path | str | None = None) -> sqlite3.Connection:
     """La memoria para escribir: la crea si no existe y la migra en el sitio.
     La abren `hub-secretario` y las rutas POST de la web; lo que sólo mira
@@ -332,6 +337,16 @@ def conectar(r: Path | str | None = None) -> sqlite3.Connection:
     # con este código; en una base nueva, desde el primero.
     con.execute("INSERT OR IGNORE INTO estado (clave, valor) SELECT ?, COALESCE(MAX(id), 0) + 1 FROM hilo",
                 (TERCEROS_DESDE,))
+    # Las notas de slot son del dueño y ningún agente las lee (decisión 512):
+    # se van las copias que la fuente «hub» metía aquí antes, y con ellas su
+    # índice (`evento_ad`). Lo que el triaje sacó de ellas es memoria que no
+    # se rehace (regla dura 1): no se borra sin su sí, pero antes de perder el
+    # enlace al evento se marca su origen, para que en Memoria pueda buscarlo
+    # («nota de slot») y decidir. Idempotente: sin copias, no toca nada.
+    copias = "SELECT id FROM evento WHERE fuente = 'hub' AND conversacion = 'slots'"
+    for tabla in ("nota", "compromiso"):
+        con.execute(f"UPDATE {tabla} SET origen = ? || origen WHERE evento IN ({copias})", (DE_NOTA_DE_SLOT,))
+    con.execute(f"DELETE FROM evento WHERE id IN ({copias})")
     return con
 
 
@@ -1401,10 +1416,12 @@ def aprobadas_seguidas(con: sqlite3.Connection, accion: str) -> int:
     """Las veces que el dueño aprobó `accion` y salió bien desde su último
     rechazo o fallo. Es lo que pide la 303 para sugerir `auto` («cinco
     aprobaciones sin fallo»): contar todas sugería subir algo que acababa de
-    rechazar (SEC-45)."""
+    rechazar (SEC-45). Pedir que la rehaga (`complementada`, 516) también
+    corta: estaba casi bien, y «casi» no es «sí»."""
     return con.execute(
         "SELECT COUNT(*) FROM bitacora WHERE accion = ? AND nivel = 'aprobada' AND ok = 1 AND id > COALESCE("
-        "(SELECT MAX(id) FROM bitacora WHERE accion = ? AND (nivel = 'rechazada' OR (nivel = 'aprobada' AND ok = 0)))"
+        "(SELECT MAX(id) FROM bitacora WHERE accion = ? AND (nivel IN ('rechazada', 'complementada')"
+        " OR (nivel = 'aprobada' AND ok = 0)))"
         ", 0)", (accion, accion)).fetchone()[0]
 
 
@@ -1506,7 +1523,9 @@ def resolver_solicitud(con: sqlite3.Connection, sid: int, estado: str, resultado
     cierra quien la ejecutó, esté como esté.
 
     Los estados, que no tienen otra lista (el campo es texto libre):
-    `pendiente` (espera su sí) → `aprobada` | `rechazada`; `aprobada` →
+    `pendiente` (espera su sí) → `aprobada` | `rechazada` | `complementada`
+    (le pidió rehacerla con lo que le faltaba: final como un rechazo, nunca
+    se ejecuta; el secretario propone otra, 516); `aprobada` →
     `ejecutando` (reclamada: se está haciendo, o murió a mitad) → `hecha` |
     `fallo` | `caducada`; y `ejecutando` → `cortada` sólo lo que el servicio
     encontró a medias al arrancar (`servicio.recoger_cortadas`): no se sabe
@@ -1521,7 +1540,7 @@ def resolver_solicitud(con: sqlite3.Connection, sid: int, estado: str, resultado
 
     `params`: los que se quedan guardados, en la misma escritura y con la
     misma condición. Se pasan tapados al cerrarla (hecha, fallo, caducada,
-    rechazada, cortada: C-0431): en claro sólo hacen falta mientras puede
+    rechazada, complementada, cortada: C-0431): en claro sólo hacen falta mientras puede
     ejecutarse, y resuelta sigue en esta base y en sus catorce copias."""
     de = "pendiente" if solo_pendiente and de is None else de
     cond, extra = (" AND estado = ?", (de,)) if de is not None else ("", ())

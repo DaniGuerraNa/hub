@@ -49,8 +49,9 @@ def reindexar(con: sqlite3.Connection) -> int:
            FROM slot s LEFT JOIN proyecto p ON p.id = s.proyecto_id
            WHERE s.status = 'activo'"""
     ):
-        # La nota sigue encontrándose por sus palabras, pero se indexa ya
-        # tapada (C-0255): buscar un trozo de una llave no la encuentra
+        # La nota sigue encontrándose por sus palabras en la paleta del dueño
+        # (un agente busca con `por_la_nota=False`, decisión 512), pero se
+        # indexa ya tapada (C-0255): buscar un trozo de una llave no la encuentra
         # porque no está. Red de patrones, no garantía (regla dura 22); por
         # eso, además, la nota no se enseña nunca (`_detalle_de_slots`).
         filas.append(
@@ -120,8 +121,13 @@ def _consulta_fts(texto: str) -> str:
     return " AND ".join(f'"{t}"*' for t in terminos)
 
 
-def buscar(con: sqlite3.Connection, texto: str, limite: int = 20) -> list[dict]:
-    """Resultados ordenados por relevancia, cada uno con su destino."""
+def buscar(con: sqlite3.Connection, texto: str, limite: int = 20, *, por_la_nota: bool = True) -> list[dict]:
+    """Resultados ordenados por relevancia, cada uno con su destino.
+
+    `por_la_nota=False` es como busca un agente (el secretario): un slot sólo
+    se encuentra por su nombre, su ruta o su proyecto, nunca por lo que dice
+    su nota, que es del dueño (decisión 512). Encontrarlo por una palabra
+    suya sería leerla a trozos. La paleta (Ctrl+K) sí busca en ella."""
     texto = (texto or "").strip()
     if len(texto) < 2:
         return []
@@ -144,6 +150,8 @@ def buscar(con: sqlite3.Connection, texto: str, limite: int = 20) -> list[dict]:
     else:
         filas = _buscar_like(con, texto, limite * 5)
 
+    if not por_la_nota:
+        filas = [f for f in filas if f["clase"] != "slot"] + _slots_sin_nota(con, texto, limite)
     filas = sorted(filas, key=lambda f: _orden(f, texto))[:limite]
     de_slots = _detalle_de_slots(con, [f["ref"] for f in filas if f["clase"] == "slot"])
 
@@ -176,6 +184,22 @@ def _detalle_de_slots(con: sqlite3.Connection, refs: list) -> dict[str, str]:
         ids,
     )
     return {str(f["id"]): " · ".join(x for x in (f["proyecto"], f["ruta"]) if x) for f in filas}
+
+
+def _slots_sin_nota(con: sqlite3.Connection, texto: str, limite: int) -> list[dict]:
+    """Los slots activos cuyo nombre, ruta o proyecto contienen cada palabra
+    buscada, sin mirar su nota (decisión 512). Por la puerta de los agentes."""
+    from . import api
+    terminos = [t.casefold() for t in re.split(r"\W+", texto, flags=re.UNICODE) if t]
+    if not terminos:
+        return []
+    salida = []
+    for s in api.slots_para_agentes(con):
+        donde = " ".join(str(x or "") for x in (s["nombre"], s.get("ruta"), s.get("proyecto_nombre"))).casefold()
+        if all(t in donde for t in terminos):
+            salida.append({"clase": "slot", "ref": str(s["id"]), "titulo": s["nombre"], "cuerpo": "",
+                           "proyecto_id": s["proyecto_id"]})
+    return salida[:limite]
 
 
 def _buscar_like(con: sqlite3.Connection, texto: str, limite: int) -> list[sqlite3.Row]:

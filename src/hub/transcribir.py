@@ -26,7 +26,9 @@ import contextlib
 import re
 import shlex
 import subprocess
+import sys
 from pathlib import Path
+from typing import NamedTuple
 
 # Un audio largo transcribe lento, y el relé no puede quedarse colgado en él: es
 # el mismo proceso que atiende a todo el mundo. Medido con `small`, 105 s de
@@ -707,6 +709,26 @@ GLOSARIO_BASE = (
     "branch", "main", "deploy", "endpoint", "middleware", "WebSocket", "frontend", "backend", "bug",
     "test", "pytest", "Docker", "VPS", "logs", "SQLite", "WAL", "Tailscale", "GPU", "changelog",
     "pyproject", "snapshotter", "lienzos", "kit", "Python", "JavaScript", "JSON", "YAML", "GitHub",
+    # C-0594. Cada término de más deja fuera nombres de proyectos (`TOPE_GLOSARIO`):
+    # sólo entra lo que Whisper no escribe bien solo.
+    "MCP", "Kiro", "Jira", "AWS", "Lambda", "Ollama",
+)
+#: «Se escribió X, quiso decir Y», después de Whisper (C-0594, decisión 517): el
+#: glosario va una vez al principio y pasados unos 30 s deja de pesar, así que
+#: «Claude» salía «Cloud» en los dictados largos del banco. Con la misma sintaxis que una línea
+#: de `voz/glosario.txt` (`leer_pares`). Distinguen mayúsculas: «el cloud» es la nube
+#: y «Cloud», casi siempre, Claude. Genéricos, como la base: viajan al repo público.
+PARES_BASE = (
+    "Cloud → Claude !Google Cloud !AWS Cloud !Microsoft Cloud !Azure Cloud !Oracle Cloud !IBM Cloud !Alibaba Cloud"
+    " !Adobe Cloud !Creative Cloud !Sales Cloud !Jira Cloud !i Cloud !Cloud de Google !Cloud de AWS !Cloud Run"
+    " !Cloud Storage !Cloud SQL !Cloud Function !Cloud Functions !Cloud Build !Cloud Shell !Cloud Computing"
+    " !Cloud Native !Cloud Watch !Cloud Formation !Cloud Front !Cloud Trail !Cloud Flare",
+    "MSP → MCP !proveedor MSP !proveedor de MSP !proveedores MSP !proveedores de MSP !proveedores MSPs"
+    " !proveedores de MSPs",
+    "Quiro → Kiro",
+    # «Gira a la derecha» empieza frase; «la Gira», con artículo, es la de un grupo.
+    "Gira → Jira !al empezar !la Gira !una Gira",
+    "Tilescale → Tailscale",
 )
 #: Cómo se le da a Whisper: «hotwords», «prompt» (initial_prompt) o None (sin
 #: glosario). Lo fija el banco de dictado, no una preferencia: se activa sólo
@@ -731,54 +753,233 @@ def ruta_glosario() -> Path:
     return _carpeta_voz() / "glosario.txt"
 
 
-def glosario() -> dict:
-    """El glosario que lleva el dictado ahora mismo. No escribe nada.
+#: La excepción que no es una frase: no corregir la palabra con que empieza una.
+AL_EMPEZAR = "al empezar"
 
-    `{texto, terminos, terminos_lista, recortado, huella, de: {origen,
-    proyectos}}`. El archivo (un término por línea, `#` comenta) sustituye a la
-    base entera: así se puede quitar uno que estorbe."""
-    import hashlib
 
-    from . import registry
+class Par(NamedTuple):
+    """`mal` se cambia por `bien`, salvo dentro de una frase de `excepto` y,
+    con `al_empezar`, salvo que sea la primera palabra de una frase."""
+    mal: str
+    bien: str
+    excepto: tuple[str, ...] = ()
+    al_empezar: bool = False
 
+
+#: «→» y las que salen del teclado o del autocorrector: `->`, `-->`, `=>`, `–>`.
+_FLECHA = re.compile(r"→|[-=–—]+>")
+#: Lo que en un par delata una nota, unas comillas o una lista: escrito tal cual
+#: acabaría en lo dictado, así que la línea no vale. El último caso, un trozo sin
+#: ninguna letra («Claude # nota», «Cloud -»).
+_NO_ES_TEXTO = re.compile(r"""[,;()"«»“”]|[.:]$|(?:^|\s)[^\w\s]+(?:\s|$)""")
+
+
+def _es_par(linea: str) -> bool:
+    return bool(_FLECHA.search(linea))
+
+
+def leer_pares(lineas) -> tuple[list[Par], list[str]]:
+    """Los pares de unas líneas `mal → bien !excepción !excepción`, y las que no
+    se entienden. Se perdona la viñeta de delante y la nota `# …` de detrás. Una
+    excepción que no contiene `mal` no protegería nunca nada: esa línea entera no
+    corrige, en vez de corregir de más."""
+    pares, malas = [], []
+    for linea in lineas:
+        lados = _FLECHA.split(re.sub(r"^\s*[-*•]\s+|\s#.*$", "", linea))
+        mal = " ".join(lados[0].split())
+        bien, *excepto = (" ".join(x.split()) for x in lados[-1].split("!"))
+        frases = tuple(x for x in excepto if x and x.casefold() != AL_EMPEZAR)
+        if (len(lados) != 2 or not mal or not bien or any(_NO_ES_TEXTO.search(x) for x in (mal, bien, *frases))
+                or any(mal.casefold() not in x.casefold() for x in frases)):
+            malas.append(linea)
+            continue
+        pares.append(Par(mal, bien, frases, any(x.casefold() == AL_EMPEZAR for x in excepto)))
+    return pares, malas
+
+
+def _como_palabra(frase: str) -> str:
+    """La frase como palabra completa. Un compuesto con guion («Cloud-native»)
+    es otra palabra; los espacios de dentro, los que sean."""
+    return r"(?<!\w)(?<!\w-)" + r"\s+".join(map(re.escape, frase.split())) + r"(?!\w)(?!-\w)"
+
+
+def empieza_frase(texto: str, donde: int) -> bool:
+    # Hacia atrás y sin copiar lo de delante: se pregunta por cada palabra de un dictado.
+    fin = donde
+    while fin and texto[fin - 1].isspace():
+        fin -= 1
+    if not fin or "\n" in texto[fin:donde] or texto[fin - 1] in ".?!…:¿¡«“\"'(—–":
+        return True
+    return texto[fin - 1] == "-" and (fin == 1 or texto[fin - 2].isspace())   # suelto, no el de un compuesto
+
+
+def aplicar_pares(texto: str, pares: list[Par]) -> tuple[str, int]:
+    """El texto con los pares aplicados, y cuántas palabras cambió (C-0594).
+
+    Todo se mira sobre el texto original y de una pasada: un par no corrige lo
+    que acaba de escribir otro. Distingue mayúsculas en `mal`, no en las
+    excepciones, que Whisper escribe de las dos formas. El plural de unas siglas
+    («MSPs») va con ellas, salvo que tenga su propio par; el de una palabra no
+    («las Giras»). Un par de una palabra a sí misma la deja como está."""
+    por_mal = {f"{p.mal}s": p._replace(mal=f"{p.mal}s", bien=f"{p.bien}s")
+               for p in pares if p.mal.isupper() and p.bien.isupper()}
+    por_mal |= {p.mal: p for p in pares}
+    if not por_mal:
+        return texto, 0
+    protegido = [(p.mal, m.start(), m.end()) for p in por_mal.values() for x in p.excepto
+                 for m in re.finditer(_como_palabra(x), texto, re.IGNORECASE)]
+    cambios = 0
+
+    def cambiar(m: re.Match) -> str:
+        nonlocal cambios
+        par = por_mal[" ".join(m.group().split())]
+        if (par.al_empezar and empieza_frase(texto, m.start())
+                or any(mal == par.mal and a <= m.start() and m.end() <= b for mal, a, b in protegido)):
+            return m.group()
+        cambios += par.bien != par.mal
+        return par.bien
+
+    # El más largo primero: «Cloud Code» manda sobre «Cloud».
+    todos = "|".join(_como_palabra(mal) for mal in sorted(por_mal, key=len, reverse=True))
+    return re.sub(todos, cambiar, texto), cambios
+
+
+def _lineas_del_glosario() -> list[str] | None:
+    """Las líneas con algo del archivo del dueño, o None si no hay archivo."""
     try:
         # `utf-8-sig`: un BOM de un editor no se cuela en el primer término.
         lineas = ruta_glosario().read_text(encoding="utf-8-sig").splitlines()
-        propios = [l.strip() for l in lineas if l.strip() and not l.strip().startswith("#")]
-        origen = "archivo"
     except FileNotFoundError:
-        propios, origen = list(GLOSARIO_BASE), "base"
-    except (OSError, UnicodeDecodeError) as exc:
-        # Editado a mano en otra codificación: el dictado sigue con la base, y se dice.
-        print(f"[voz] no pude leer {ruta_glosario().name} ({exc}): uso la lista de base", flush=True)
-        propios, origen = list(GLOSARIO_BASE), "base"
-    proyectos = registry.nombres_activos()
+        return None
+    return [l.strip() for l in lineas if l.strip() and not l.strip().startswith("#")]
+
+
+def _componer(lineas: list[str] | None, proyectos: list[str]) -> dict:
+    """El glosario que sale de esas líneas (`glosario`). Pura."""
+    import hashlib
+
+    sueltos, suyos, pares_mal = [], [], []
+    sustituye = lineas == []   # vaciarlo es cómo se quita la lista de base
+    for l in lineas or ():
+        if _es_par(l):
+            leidos, malas = leer_pares([l])
+            suyos += leidos
+            pares_mal += malas
+            sueltos += [p.bien for p in leidos]
+        elif l.startswith("+"):
+            if termino := l[1:].strip():
+                sueltos.append(termino)
+        else:
+            sueltos.append(l)
+            sustituye = True
+    propios = sueltos if sustituye else [*GLOSARIO_BASE, *sueltos]
     # La lista (su archivo o la base) primero y los proyectos detrás: el
     # recorte va por la cola. Medido el 24-nov: con los proyectos delante, el
     # recorte dejaba fuera los términos técnicos y el glosario no mejoraba
     # nada (5,6 % → 5,8 %); lo que se dicta son sobre todo esos términos.
-    orden = [*propios, *proyectos]
-    vistos: set[str] = set()
+    unicos: dict[str, str] = {}
+    for t in [*propios, *proyectos]:
+        unicos.setdefault(t.casefold(), t)
+    todos = list(unicos.values())
     elegidos: list[str] = []
     largo = 0
-    recortado = False
-    for t in orden:
-        clave = t.casefold()
-        if clave in vistos:
-            continue
-        vistos.add(clave)
+    for t in todos:
         extra = len(t) + (2 if elegidos else 0)
         if largo + extra + 1 > TOPE_GLOSARIO:   # +1, el punto final
-            recortado = True
             break   # por la cola: lo de después es lo menos suyo
         elegidos.append(t)
         largo += extra
+    fuera = todos[len(elegidos):]
     # Con su punto final: sin él, Whisper dejaba de puntuar el final de las
     # frases (medido el 24-nov) y la tilde de una frase sin términos se perdía.
     texto = ", ".join(elegidos) + ("." if elegidos else "")
-    return {"texto": texto, "terminos": len(elegidos), "terminos_lista": elegidos, "recortado": recortado,
-            "huella": hashlib.sha256(texto.encode()).hexdigest()[:8],
-            "de": {"origen": origen, "proyectos": len(proyectos)}}
+    pares = {p.mal: p for p in [*leer_pares(PARES_BASE)[0], *suyos]}   # el suyo, encima del de base
+    return {"texto": texto, "terminos": len(elegidos), "terminos_lista": elegidos, "recortado": bool(fuera),
+            "fuera": fuera, "huella": hashlib.sha256(texto.encode()).hexdigest()[:8],
+            "pares": list(pares.values()), "pares_mal": pares_mal,
+            "de": {"origen": "base" if lineas is None else "archivo" if sustituye else "base y archivo",
+                   "proyectos": len(proyectos)}}
+
+
+def glosario() -> dict:
+    """El glosario que lleva el dictado ahora mismo. No escribe nada.
+
+    `{texto, terminos, terminos_lista, recortado, fuera, huella, pares,
+    pares_mal, de: {origen, proyectos}}`; `fuera`, lo que no cabe. En el
+    archivo, por línea (`#` comenta):
+
+    - `Término`: con uno solo así, el archivo sustituye a la base entera, y así
+      se puede quitar uno que estorbe. Vacío o sólo con comentarios, también.
+    - `+ Término`: se suma a la base (518). Es lo que escribe «Aceptar».
+    - Con flecha, un par (`leer_pares`), y a Whisper sólo va su destino. Se SUMAN
+      siempre a `PARES_BASE`: un archivo de antes de que existieran no los tiene
+      y tiene que corregir igual. Uno con la misma palabra sustituye al de base,
+      y a sí misma (`MSP → MSP`) lo apaga: sigue en `pares`, para que mande
+      sobre el plural."""
+    from . import registry
+
+    try:
+        lineas = _lineas_del_glosario()
+    except (OSError, UnicodeDecodeError) as exc:
+        # Editado a mano en otra codificación: el dictado sigue con la base, y se dice. Por
+        # stderr: en la orden `dictar`, stdout es el texto y nada más.
+        print(f"[voz] no pude leer {ruta_glosario().name} ({exc}): uso la lista de base", file=sys.stderr, flush=True)
+        lineas = None
+    return _componer(lineas, registry.nombres_activos())
+
+
+#: Lo primero de un `glosario.txt` que nace al aceptar una palabra: quien lo abra a
+#: mano tiene que saber que una línea sin «+» le quita la lista de base.
+CABECERA_AL_ANADIR = ("# Lo que añades al dictado. «+ Término» se suma a la lista de base; con una sola línea\n"
+                      "# sin «+» ni flecha, este archivo la sustituye entera. «mal → bien» corrige después.\n")
+
+
+def anadir_al_glosario(linea: str) -> list[str]:
+    """Añade al archivo una línea `+ Término` o un par, detrás de lo que haya y
+    sin tocarlo; si ya estaba, nada. Devuelve los términos que dejan de caber.
+
+    `ValueError` si la línea no es una de esas dos —una suelta sustituiría la
+    base entera—, si no se puede leer el archivo o si el término no cabría."""
+    import os
+
+    from . import registry
+
+    linea = linea.strip()
+    es_par = _es_par(linea)
+    # `splitlines` parte también por \u2028, \x85 o \x0b, y la segunda mitad sería una línea suelta.
+    if len(linea.splitlines()) != 1 or not linea.isprintable() or (leer_pares([linea])[1] if es_par else not re.match(r"\+\s*\w", linea)):
+        raise ValueError("eso no es un término ni una corrección que se pueda añadir al glosario")
+    ruta = ruta_glosario()
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    with _cerrojo(ruta):
+        try:
+            lineas = _lineas_del_glosario()
+        except (OSError, UnicodeDecodeError) as exc:
+            raise ValueError(f"no puedo leer {ruta.name}, así que no lo toco: {exc}") from exc
+        proyectos = registry.nombres_activos()
+        antes, despues = _componer(lineas, proyectos), _componer([*(lineas or ()), linea], proyectos)
+        if not es_par and linea[1:].strip().casefold() not in {t.casefold() for t in despues["terminos_lista"]}:
+            raise ValueError(f"la lista que se le da a Whisper está llena ({TOPE_GLOSARIO} caracteres): "
+                             f"quita algún término de {ruta.name} antes de añadir otro")
+        if linea not in (lineas or ()):
+            # Sólo se añade: lo que escribió a mano, con sus saltos y su codificación, no se reescribe.
+            crudo = ruta.read_bytes() if ruta.exists() else None
+            delante = CABECERA_AL_ANADIR if crudo is None else "\n" if crudo and not crudo.endswith(b"\n") else ""
+            fd = os.open(ruta, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+            try:
+                resto = f"{delante}{linea}\n".encode()
+                while resto:
+                    resto = resto[os.write(fd, resto):]
+            except OSError:
+                # Disco lleno a media línea: «Clou» sería un término suelto y sustituiría la base.
+                if crudo is None:
+                    ruta.unlink()
+                else:
+                    os.ftruncate(fd, len(crudo))
+                raise
+            finally:
+                os.close(fd)
+    return [t for t in despues["fuera"] if t not in antes["fuera"]]
 
 
 def sembrar_glosario() -> bool:
@@ -793,8 +994,15 @@ def sembrar_glosario() -> bool:
     fd = os.open(ruta, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write("# Glosario del dictado: un término por línea. Este archivo sustituye a la lista\n"
-                "# de base; los proyectos activos se añaden solos. Tope: 500 caracteres en total.\n")
+                "# de base; los proyectos activos se añaden solos. Tope: 500 caracteres en total.\n"
+                "# Si sólo quieres sumar a la lista de base, deja aquí únicamente líneas «+ Término».\n")
         f.write("\n".join(GLOSARIO_BASE) + "\n")
+        # Comentados: ya se aplican solos, y así siguen llegando los que cambien en la base.
+        f.write("#\n# Correcciones: «lo que se escribió → lo que quisiste decir !salvo en esta frase».\n"
+                f"# Distinguen mayúsculas; «!{AL_EMPEZAR}» no toca la primera palabra de una frase.\n"
+                "# Éstas ya se aplican. Para cambiar una, quítale el «#» y edítala; para apagarla,\n"
+                "# escribe la palabra hacia sí misma: MSP → MSP. Las tuyas, una por línea, se suman.\n")
+        f.write("".join(f"# {linea}\n" for linea in PARES_BASE))
     return True
 
 
@@ -1189,6 +1397,22 @@ def dictado(datos: bytes, nombre: str, idioma: str = "es", medidas: dict | None 
         raise
 
 
+def _contar_vocabulario(texto: str, medidas: dict) -> None:
+    """Que el vocabulario aprenda de este dictado (518). Nunca lo rompe ni lo
+    frena: lo que falle se dice, sin una palabra de lo dictado (regla 22)."""
+    import sqlite3
+    import time
+
+    t0 = time.perf_counter()
+    try:
+        from . import vocabulario
+        vocabulario.apuntar(texto)
+    except Exception as exc:  # noqa: BLE001 — contar es un extra: el texto ya está
+        detalle = f": {exc}" if isinstance(exc, (sqlite3.Error, OSError)) else ""
+        print(f"[voz] no se pudo contar el vocabulario ({type(exc).__name__}{detalle})", file=sys.stderr, flush=True)
+    medidas["ms_vocabulario"] = round((time.perf_counter() - t0) * 1000)
+
+
 def _dictar_guardado(ruta: Path, idioma: str, medidas: dict | None, usar_glosario: bool) -> str:
     """La transcripción del audio ya escrito en `voz/`; lo borra si sale bien."""
     import time
@@ -1203,13 +1427,12 @@ def _dictar_guardado(ruta: Path, idioma: str, medidas: dict | None, usar_glosari
                          "para el inglés, usa el del hub (scripts/transcribir-whisper.py)")
     medidas = {} if medidas is None else medidas
     t0 = time.perf_counter()
+    del_dueno = glosario() if usar_glosario and idioma == "es" else None
     # El glosario, sólo con nuestro guion (servidor o frío) y en español: otro
     # transcriptor declarado no sabe de él (C-0036).
     con_glosario = None
-    if usar_glosario and GLOSARIO_MODO and python is not None and idioma == "es":
-        texto_glosario = glosario()["texto"]
-        if texto_glosario:
-            con_glosario = {"modo": GLOSARIO_MODO, "texto": texto_glosario}
+    if del_dueno and del_dueno["texto"] and GLOSARIO_MODO and python is not None:
+        con_glosario = {"modo": GLOSARIO_MODO, "texto": del_dueno["texto"]}
     # Con «apagado» ni se pregunta ni se arranca: por la CPU (C-0313).
     rapido = (None if python is None or eleccion() == APAGADO
               else _servidor(ruta, python, idioma, medidas, con_glosario))
@@ -1239,6 +1462,10 @@ def _dictar_guardado(ruta: Path, idioma: str, medidas: dict | None, usar_glosari
             medidas["ms_whisper"] = round((time.perf_counter() - t1) * 1000)
         if python is not None:
             medidas.setdefault("dispositivo", "cpu")   # lo que usa nuestro guion
+    if del_dueno:
+        # Los pares van sobre el texto: valen con cualquier transcriptor (517).
+        texto, medidas["pares"] = aplicar_pares(texto, del_dueno["pares"])
+        _contar_vocabulario(texto, medidas)
     ruta.unlink(missing_ok=True)
     return texto
 
@@ -1261,8 +1488,8 @@ def linea_de_medidas(medidas: dict) -> str:
     un campo nuevo con texto no llega al journal por descuido. Del texto vale
     el número de caracteres y nada más.
     """
-    claves = ("resultado", "origen", "camino", "modelo", "dispositivo", "glosario", "ms_total",
-              "ms_whisper", "s_audio", "s_voz", "caracteres")
+    claves = ("resultado", "origen", "camino", "modelo", "dispositivo", "glosario", "pares",
+              "ms_total", "ms_whisper", "ms_vocabulario", "s_audio", "s_voz", "caracteres")
     partes = [f"{k}={medidas.get(k, '-')}" for k in claves]
     return "[voz] " + " ".join(p.replace("\n", " ") for p in partes)
 
@@ -1315,7 +1542,6 @@ SALIDA_SIN_TRANSCRIPTOR = 4
 def main(argv: list[str] | None = None) -> int:
     import argparse
     import json
-    import sys
     import time
 
     ap = argparse.ArgumentParser(prog="python -m hub.transcribir",

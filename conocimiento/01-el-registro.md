@@ -33,7 +33,7 @@ proyectos:
 | `asiento` | Desde dónde trabajas |
 | `rutas` | Repos y otras ubicaciones (ver abajo) |
 | `estado_ref` | Puntero al documento que dice cómo va el proyecto |
-| `guardrail` | `never`: el hub no lanza agentes ahí (ni los botones que abren `claude` ni el orquestador). `ask`: lo que el hub haría solo —hoy, el orquestador— te pide confirmación antes. `auto`: no pregunta. Detalle en `05-el-asistente.md` |
+| `guardrail` | `never`: el hub no lanza agentes ahí (ni los botones que abren `claude` ni el orquestador). `ask`: lo que el hub haría solo —hoy, el orquestador— te pide confirmación antes. `auto`: no pregunta. No hace falta escribirlo a mano: al pie de la ficha del proyecto hay un botón por cada nivel (aflojarlo sólo desde la PC del hub; pasar a `auto` pregunta dos veces). Detalle en `05-el-asistente.md` |
 | `status` | `archivado` lo saca de las listas sin borrarlo. No hace falta escribirlo a mano: **«Archivar»**, al pie de la ficha del proyecto, lo cambia (te dice antes cuántos slots activos y ventanas abiertas tiene: se quedan como están), y **«Desarchivar»** lo devuelve. Los archivados se ven al pie del panorama, en «Archivados (N)». Sólo cambia esa línea del archivo, y el guardrail sigue valiendo |
 | `tipo` | `kit` o `asistente`. Un proyecto normal no lo lleva; un kit sin él se mide, pero no sale en la vista de kits |
 | `contenedores` | **Prefijos** de nombres de contenedores Docker |

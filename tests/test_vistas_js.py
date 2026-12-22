@@ -38,6 +38,7 @@ CONTEXTO_PROYECTO = {
     # haciendo su trabajo: en Jinja, leer un atributo de algo indefinido no
     # devuelve vacío, revienta la plantilla entera.
     "consumo": {"hay_datos": False},
+    "niveles_guardrail": ["never", "ask", "auto"],
     "titulo": "Demo", "seccion": "panorama",
 }
 

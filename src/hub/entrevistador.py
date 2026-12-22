@@ -673,7 +673,7 @@ def abrir_agente(con: sqlite3.Connection, encargo_id: str) -> dict:
     asegurar_proyecto(con)
 
     slot_id = int(fila["slot_id"] or 0)
-    if not slot_id or not api.obtener_slot(con, slot_id):
+    if not slot_id or not api.slot_para_agentes(con, slot_id):
         slot_id = slots.crear(
             con, PROYECTO, encargo_id, ruta=str(carpeta),
             nota="Entrevistador del encargo. Lo abre el hub; no escribas aquí tú.",

@@ -344,11 +344,13 @@ def test_grabar_pide_permiso_y_parar_no(con):
     assert acciones["parar_grabacion"].nivel_inicial == "auto"
 
 
-def test_hub_slots_no_le_da_al_modelo_la_llave_de_la_nota_pero_si_el_resto(con, hub_con_datos):
+def test_hub_slots_no_le_da_al_modelo_nada_de_la_nota(con, hub_con_datos):
+    # Antes se tapaba la llave y se daba el resto; ahora la nota no sale
+    # entera (decisión 512): una contraseña sin forma de llave no se tapaba.
     llave = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789"
     hub_con_datos.execute("UPDATE slot SET nota = ? WHERE nombre = 'Login'",
                           (f"rehacer el login, clave {llave} y probar el cron",))
     hub_con_datos.commit()
     (slot,) = herramientas.todas()["hub_slots"].funcion(con, {"proyecto": "web"})
-    assert "sk-ant-api03" not in slot["nota"] and "abcdefghijklmnop" not in slot["nota"]
-    assert "rehacer el login" in slot["nota"] and "probar el cron" in slot["nota"]
+    assert "nota" not in slot and slot["nombre"] == "Login"
+    assert "rehacer el login" not in str(slot) and "sk-ant-api03" not in str(slot)

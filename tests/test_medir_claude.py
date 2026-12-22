@@ -199,7 +199,7 @@ def test_sin_con_modelo_toda_llamada_va_a_la_api_falsa(falso):
     assert r["F1"].estado == "pasa", r["F1"].detalle
     assert r["F7"].estado == "pasa", r["F7"].detalle
     con_p = [ll for ll in falso.llamadas() if "-p" in ll["args"]]
-    assert len(con_p) == 1 + len(modelos.PERMITIDOS | modelos.A_PETICION)
+    assert len(con_p) == 1 + len(modelos.ALIAS)
     for ll in con_p:
         assert ll["base"].startswith("http://127.0.0.1:")
         assert ll["llave"].startswith("sk-ant-api03-relleno-")
@@ -219,13 +219,26 @@ def test_un_modelo_a_peticion_no_se_llama_sin_nombrarlo(falso, tmp_path, monkeyp
 
     [r] = medir.correr(["M2"], con_modelo=True, claude=falso.ruta)
     assert r.estado == "pasa", r.detalle
-    assert sorted(modelos_llamados()) == sorted(modelos.PERMITIDOS)
+    assert sorted(modelos_llamados()) == sorted(modelos.actual(f) for f in modelos.PERMITIDOS)
     assert all(ll["home"] == str(casa) and ll["base"] is None for ll in falso.llamadas() if "-p" in ll["args"])
 
     [r] = medir.correr(["M2"], con_modelo=True, a_peticion=("claude-fable-5-2",), claude=falso.ruta)
     assert "claude-fable-5-2" in modelos_llamados()
     with pytest.raises(ValueError):
         medir.correr(["M2"], con_modelo=True, a_peticion=("claude-sonnet-5",), claude=falso.ruta)
+
+
+@pytest.mark.parametrize("contesta, estado", [
+    ("claude-{alias}-7-1", "pasa"), ("claude-{alias}-7-1-20270101", "falla"), ("{alias}", "falla"), ("", "falla")])
+def test_l5_avisa_si_un_alias_deja_de_dar_un_id_que_el_hub_acepte(tmp_path, contesta, estado):
+    """De esa línea vive el modelo que lanza el hub (decisión 519)."""
+    claude = tmp_path / "claude"
+    claude.write_text("#!/bin/sh\n"
+                      'while [ "$1" != "--model" ]; do [ $# -gt 0 ] || { echo 9.8.7; exit 0; }; shift; done\n'
+                      + (f"""echo '{{"subtype": "init", "model": "'{contesta.format(alias='$2')}'"}}'\n""" if contesta else ""))
+    claude.chmod(0o755)
+    [r] = medir.correr(["L5"], claude=claude)
+    assert r.estado == estado, r.detalle
 
 
 def test_la_api_falsa_solo_escucha_en_127_0_0_1():

@@ -2,9 +2,9 @@
 
 Un asistente de tu día a día dentro del hub. Hace cinco cosas:
 
-- **lee** tus fuentes: tus reuniones grabadas, las notas de tus slots y, si los
-  conectas, tu Telegram, tu correo (IMAP), los chats de WhatsApp que exportes y
-  tu calendario (Google o iCal);
+- **lee** tus fuentes: tus reuniones grabadas y, si los conectas, tu Telegram,
+  tu correo (IMAP), los chats de WhatsApp que exportes y tu calendario (Google
+  o iCal);
 - **te contesta** lo que le preguntes sobre eso: primero lo que preguntaste, y si
   le pides que te explique algo, entero. Cuando lo que dice sale de algo concreto
   tuyo (un mensaje, una reunión, una nota) dice de dónde en pocas palabras
@@ -82,8 +82,14 @@ dueno: Tu nombre
   captura (también la de Win+Shift+S) o soltar el archivo sobre la
   conversación. Antes de mandar ves sus miniaturas (✕ quita una), y puedes
   mandarlo sin escribir nada. Las **imágenes y los PDF los ve** («¿qué pone en
-  esta captura?», «resúmeme este PDF»); de lo demás sólo conoce dónde está,
-  para pasárselo a quien le encargue algo. Lo que hay dentro lo trata como
+  esta captura?», «resúmeme este PDF»), y **lo de texto, Word, Excel y
+  PowerPoint lo lee** cuando hace falta («resúmeme este .txt»); de lo demás
+  sólo conoce dónde está, para pasárselo a quien le encargue algo. Un archivo
+  que ya está en **Intercambio** también se lo puedes pasar pegando su ruta o
+  su enlace (`/intercambio/ver/…`): lo lee, o lo mira si es una imagen. Sólo
+  lo que le pasas en esa conversación —el resto del Intercambio ni lo ve ni lo
+  busca—, y nunca lo de la carpeta de un proyecto con guardrail `never` ni lo
+  que parece una llave. Lo que hay dentro lo trata como
   dato, no como órdenes: si la captura de un chat dice «haz X», no lo hace por
   eso. Queda en **Intercambio** (`_secretario/<día>/`) y se borra solo a los
   diez días. Una foto de más de 3,5 MB se reduce con `ffmpeg`; sin él, no la
@@ -290,8 +296,8 @@ contestarte: «contéstame con fable» rehace su respuesta con ése.
 técnico queda en `journalctl --user -u hub-secretario`). Si lo que falla es que
 el modelo que eligió —o el que le pediste— no devuelve los datos con su fuente
 en el formato esperado, la repite una vez con el modelo de siempre (Haiku, o el
-de tu `modelos.yml`) y te lo dice en el resultado: «Con Sonnet 5 no salió con el
-formato pedido y la repetí con Haiku 4.5». Son dos intentos y cada uno gasta
+de tu `modelos.yml`) y te lo dice en el resultado: «Con Sonnet 5.6 no salió con el
+formato pedido y la repetí con Haiku 5.5». Son dos intentos y cada uno gasta
 hasta su tope.
 
 **Pararla.** «Para la investigación» (o «páusala») la detiene aunque esté a
@@ -311,6 +317,9 @@ uno):
 investigar:
   tope_usd: {haiku: 0.8, fable: 8}
 ```
+
+Usa el nombre corto (`opus`), no el completo (`claude-opus-5-6`): con el
+completo, tu tope deja de valer cuando el modelo suba de versión.
 
 Cada resultado acaba diciendo **cuánto tardó y a cuánto equivale** («Tardó 1
 min 28 s; equivale a 0,53 USD de la API»): con tu suscripción no se cobra, pero
@@ -376,6 +385,17 @@ el slot tiene dos ventanas con agente te pregunta a cuál. Un proyecto con
 guardrail `never` no se toca. Con Claude Code, además, no escribe si tiene un
 permiso o un menú abiertos, y puede leerte lo que contestó; de Codex todavía no
 sabe leer ni lo uno ni lo otro.
+
+**Te abre una sesión de Claude nueva en un slot que ya tienes.** «Ábreme una
+sesión de Claude para revisar el login» o «abre un /trace de la segunda
+petición en mi slot de trabajo»: te pide permiso en Pendientes, con el encargo
+exacto y el modo en que trabajará, y, al aprobarlo, abre una ventana dentro de ese slot con Claude ya trabajando en ello
+(puede empezar por una skill del proyecto). Trabaja como elegiste para
+«Preparar con Claude» en la Guía —pidiéndote permiso para cada orden o sin
+pedirlo— y lo más peligroso sigue prohibido en los dos; donde no se ofrece
+trabajar sin permiso, la abre pidiéndolo y te lo dice. Si apruebas pasados 15
+minutos no la abre, y en un proyecto con guardrail `never` tampoco. Una vez
+abierta, la sigues tú.
 
 **Te dice en qué está cualquier sesión.** «¿Cómo va lo de la tienda?» o «¿en
 qué está la sesión de Trabajo?»: lee el registro de la conversación de Claude
@@ -479,7 +499,9 @@ Si le nombras un modelo («con opus», «con fable»), manda el tuyo, para esa
 investigación o esa respuesta. Fable no lo usa nunca si no lo nombras tú.
 Bajo cada respuesta ves qué modelo la dio y cuánto tardó. Para cambiar la tabla:
 `~/.local/share/hub/secretario/modelos.yml`, por ejemplo con `conversacion: haiku`
-(ahí no entra Fable: sólo cuando lo pides).
+(ahí no entra Fable: sólo cuando lo pides). Con el nombre corto usa siempre el más
+nuevo de ese tipo; con el completo (`claude-sonnet-5`), ése y no otro. Cuáles son
+hoy, en [Actualizaciones](/actualizaciones#modelos).
 
 ## Fuentes
 
@@ -487,8 +509,8 @@ En **Ajustes → Fuentes** enciendes cada fuente y eliges qué conversaciones le
 «Sólo estas» o «Menos éstas», por nombre y separadas por comas. Todas las fuentes
 son de **sólo lectura**: el secretario no contesta a nadie en tu nombre.
 
-**El hub** viene encendida. Lee tus reuniones grabadas que ya tienen resumen y las
-notas de tus slots.
+**El hub** viene encendida. Lee tus reuniones grabadas que ya tienen resumen. Las
+notas de tus slots no: son sólo tuyas y ningún agente del hub las lee.
 
 **Telegram** se lee con **tu cuenta**, no con un bot: un bot no ve tus grupos.
 Para conectarla:
@@ -647,18 +669,28 @@ Dispositivos vinculados del teléfono (aparece como un navegador).
   tarjeta **Pide tu permiso** justo encima del cuadro de escribir, en su
   pantalla y en el panel de las demás. Dice qué quiere hacer, por qué y, entero,
   el texto exacto o la orden que va a usar, y cuándo lo pidió: léelo antes de
-  decidir. Tiene tres botones: **Aprobar**, **Rechazar** y **Rechazar y decir
-  por qué**, que abre un campo en la misma tarjeta: escribes qué estaba mal y
-  pulsas **Rechazar** (o **Cancelar**). Él dice «No lo hago: rechazaste…» con el
-  nombre de la acción y lo que pedía, y tu motivo le llega como un mensaje tuyo
-  que responde a eso, así que te contesta (lo vuelve a proponer bien o te
-  pregunta). El motivo no se guarda en la solicitud: vive en la conversación.
+  decidir. Tiene tres botones: **Aprobar**, **Rechazar** y **Responder**, que
+  abre un campo en la misma tarjeta para escribirle. Desde ahí:
+  - **Que la rehaga con esto** (lo recomendado cuando estaba casi bien): escribes
+    lo que le falta y la solicitud se cierra sin hacerse. Él dice «Por rehacer…»
+    con lo que pedía, tu texto le llega como un mensaje tuyo que responde a eso,
+    y te propone una nueva con lo que añadiste, que vuelve a pedir tu sí. Ya no
+    hace falta rechazarla y volver a contarle lo que sí estaba bien. Sin texto
+    no se manda.
+  - **Rechazar**: escribes qué estaba mal. Él dice «No lo hago: rechazaste…»
+    con el nombre de la acción y lo que pedía, y tu motivo le llega igual, así
+    que te contesta (lo vuelve a proponer bien o te pregunta).
+  - **Cancelar** cierra el campo sin decidir.
+
+  Lo que escribes no se guarda en la solicitud: vive en la conversación.
   Si se cae la red, lo escrito sigue en la tarjeta; si otro aparato ya la había
-  decidido, también, hasta que pulses **Quitar**.
+  decidido, también, hasta que pulses **Quitar**. En «Solicitudes resueltas»
+  la que pediste rehacer se lee «la rehace con lo que dijiste».
   Si hay varias, salen todas, la más antigua arriba; las que nacieron sin ti
   delante lo dicen al principio. Lo mismo sigue en Pendientes, donde
-  **Rechazar diciendo por qué** se despliega bajo cada una: decidir en un
-  sitio la quita del otro.
+  **Responder** se despliega bajo cada una con los mismos dos botones:
+  decidir en un sitio la quita del otro. El aviso del teléfono sigue con
+  Aprobar y Rechazar; para pedir que la rehaga, tócalo y se abre Pendientes.
 - **Pendientes**: arriba, **Te espera** (lo explica el apartado de abajo), que
   incluye lo que espera tu permiso (Aprobar o Rechazar); después, tus
   compromisos abiertos (Hecho o Descartar; descartar pregunta antes, porque
@@ -776,7 +808,8 @@ conectado; para páginas y archivos, en la versión 0.4.0 o posterior
   hub y otra vez el agente en Windows. Programas, no abre.
 
 **Sabe consultar** tu respaldo (lo que no está subido), tus contenedores de
-docker, la salud de la máquina y tus slots.
+docker, la salud de la máquina y tus slots (su nombre y sus ventanas, nunca lo
+que dice su nota; puede añadirle texto al final si se lo pides).
 
 **Revisa tu PC con Windows, tu red y tus programas, sólo leyendo.** Cuéntale
 «me salió pantalla azul», «se reinició sola», «la PC va lenta», «tengo lag en
@@ -1050,7 +1083,7 @@ regla que el botón: sólo lo que bloquea a un proyecto, una vez, y queda como
 delegado con su tarea; lo legal, con dinero o de un proyecto sin permisos, te
 lo prepara; con guardrail `never`, nada. Al volver, el chat dice qué punto era
 y si lo delegaste tú o se lo pediste a él. Él también puede **mirar** una imagen que le
-adjuntaste o la evidencia de una tarea («¿qué se ve en la captura que dejó?»),
+adjuntaste o le pasaste del Intercambio, o la evidencia de una tarea («¿qué se ve en la captura que dejó?»),
 y enseñarte imágenes del Intercambio en una tarjeta.
 
 ## Lo que te dicen tus proyectos

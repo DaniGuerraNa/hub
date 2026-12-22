@@ -485,6 +485,10 @@ def ciclo_lento(con: sqlite3.Connection, al_paso: Callable | None = None,
         # ¿Hay versión publicada más nueva? Un `git ls-remote` a la hora como
         # mucho (decisiones 286 y 296); el resto de ciclos es leer un archivo.
         ("version", lambda: (_version.buscar_remota() or {}).get("ultima")),
+        # ¿Cuál es el modelo más nuevo de cada familia? Se le pregunta a Claude
+        # Code si cambió su binario o una vez al día (decisión 519), menos de
+        # un segundo por alias; las demás vueltas son un `stat`.
+        ("modelos", lambda: modelos.refrescar()),
         # Lo soltado o pegado en la terminal caduca a los diez días (decisión
         # 288). Cuántos se fueron, no cuáles: el nombre es de un proyecto.
         ("intercambio", lambda: len(intercambio.podar_de_paso())),
@@ -507,7 +511,7 @@ def ciclo_lento(con: sqlite3.Connection, al_paso: Callable | None = None,
         try:
             resultado[clave] = funcion()
         except (servicios.NoRespondio, repos.RespaldoNoMedido,
-                consumo.ConsumoNoMedido, maquina.MaquinaNoMedida) as exc:
+                consumo.ConsumoNoMedido, maquina.MaquinaNoMedida, modelos.NoContesta) as exc:
             # Docker apagado es lo normal, no una avería: se conserva la última
             # lectura buena y no se ensucia el log con un error cada 10 minutos.
             # Con git ausente vale lo mismo, y aún más: un cero de respaldo que

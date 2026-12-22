@@ -326,15 +326,37 @@ def slots_activos(con: sqlite3.Connection) -> list[dict]:
     return filas
 
 
-def notas_de_slots(con: sqlite3.Connection) -> list[dict]:
-    """Los slots con nota, sean del estado que sean, y su última actividad.
+def _columnas_de_slot_sin_nota(con: sqlite3.Connection) -> str:
+    """Las columnas de `slot` menos `nota`, leídas del esquema: una columna
+    nueva llega sola a los agentes, y la nota no llega nunca (decisión 512)."""
+    return ", ".join(f"s.{c['name']}" for c in con.execute("PRAGMA table_info(slot)") if c["name"] != "nota")
 
-    La lee el secretario como fuente (`secretario/fuentes/hub.py`): antes la
-    consultaba con su propio SQL, el camino paralelo que esta costura existe
-    para evitar."""
-    return [dict(f) for f in con.execute(
-        "SELECT s.id, s.nombre, s.nota, s.proyecto_id, COALESCE(s.ultima_actividad, s.creado_en) AS fecha"
-        "  FROM slot s WHERE s.nota != '' ORDER BY s.id")]
+
+def slots_para_agentes(con: sqlite3.Connection, proyecto_id: str | None = None) -> list[dict]:
+    """Los slots activos como los ve un agente: sin su nota (decisión 512).
+
+    🔴 La nota de un slot es del dueño y sólo la enseña la web: guarda ahí lo
+    que no quiere que lea nadie, a veces una contraseña. Es la única puerta
+    por la que el secretario, el asistente, el orquestador y los agentes de
+    encargos leen slots; la nota no sale de SQL, ni tapada ni recortada.
+    `tests/test_nota_privada.py` vigila que no lean por otra."""
+    sql = (f"SELECT {_columnas_de_slot_sin_nota(con)}, p.nombre AS proyecto_nombre"
+           "  FROM slot s JOIN proyecto p ON p.id = s.proyecto_id WHERE s.status = 'activo'")
+    params: tuple = ()
+    if proyecto_id:
+        sql += " AND s.proyecto_id = ?"
+        params = (proyecto_id,)
+    filas = [_fila_a_dict(f) for f in con.execute(sql + " ORDER BY p.nombre, s.nombre", params)]
+    for f in filas:
+        f["ruta_corta"] = ruta_corta(f.get("ruta"))
+    return filas
+
+
+def slot_para_agentes(con: sqlite3.Connection, slot_id: int) -> dict | None:
+    """Un slot por su id, activo o archivado, sin su nota (decisión 512)."""
+    fila = con.execute(f"SELECT {_columnas_de_slot_sin_nota(con)} FROM slot s WHERE s.id = ?",
+                       (slot_id,)).fetchone()
+    return _fila_a_dict(fila) if fila else None
 
 
 def obtener_slot(con: sqlite3.Connection, slot_id: int) -> dict | None:
@@ -2081,7 +2103,8 @@ def contexto(con: sqlite3.Connection) -> dict:
             "asiento": p["asiento"],
             "estado": base.estado_de(_a_modelo(datos)),
             "capa_base": base.capa_de(_a_modelo(datos))["presente"],
-            "slots": slots_de(con, p["id"]),
+            # La costura del asistente y del MCP: sin notas de slot (512).
+            "slots": slots_para_agentes(con, p["id"]),
             "repos": repos_de(con, p["id"]),
             "servicios": servicios(con, p["id"])["contenedores"],
         })
@@ -3202,13 +3225,16 @@ def actualizaciones() -> dict[str, Any]:
     pararía (C-0100). Mirar si hay una publicada nueva no va aquí: sale a la
     red, y cuándo se mira lo decide quien abre la pantalla. `resolver` va en
     falso: la ruta lo enciende cuando no se pudo lanzar desde la pantalla y se
-    ofrece «Resolver con Claude» (C-0509), que es de esa visita, no del hub."""
+    ofrece «Resolver con Claude» (C-0509), que es de esa visita, no del hub.
+    `modelos`: con qué modelo de Claude corre cada cosa (519); sólo lo lee."""
     from . import actualizacion as _actualizacion
+    from . import modelos as _modelos
     return {
         # `vers` y no `v`: base.html hace `{% set v = rail.version %}` y lo pisaría.
         "vers": _version.para_la_guia(),
         "a": actualizacion(),
         "cambios": _actualizacion.cambios_locales(),
+        "modelos": _modelos.estado(),
         "resolver": False,
     }
 
@@ -4910,6 +4936,18 @@ def voz_estado(gpu: bool = False, solo_eleccion: bool = False, solo_descarga: bo
     return transcribir.estado_dictado(gpu=gpu)
 
 
+#: Cuántas palabras por revisar enseña el menú de una vez: al decidir una entra la siguiente.
+VOCABULARIO_A_LA_VEZ = 5
+
+
+def voz_vocabulario() -> dict:
+    """Lo que dicta mucho y aún no ha decidido (C-0594, decisión 518): lo enseña el
+    menú junto al micrófono al abrirse. Sólo lee; decidir es `vocabulario.decidir`."""
+    from . import vocabulario
+    todos = vocabulario.candidatos()
+    return {"candidatos": todos[:VOCABULARIO_A_LA_VEZ], "hay_mas": len(todos) > VOCABULARIO_A_LA_VEZ}
+
+
 def banco_dictado(aparato: str | None = None) -> dict:
     """Lo que enseña `/voz/banco` (C-0312): las frases, qué está grabado en
     cada aparato, la frase por la que seguir y las últimas medidas. Sólo lee
@@ -4925,4 +4963,5 @@ def banco_dictado(aparato: str | None = None) -> dict:
     return {"aparato": aparato, "hechas": actual["hechas"], "total": actual["total"], "frase": frase,
             "aparatos": [{"id": a, "nombre": _banco.NOMBRES_APARATO[a], **progreso[a]} for a in _banco.APARATOS],
             "frases": frases, "categorias": dict(_banco.CATEGORIAS), "congelada": _banco.congelada(),
+            "por_anadir": len(_banco.por_anadir()),
             "resultados": _banco.resultados(5)}

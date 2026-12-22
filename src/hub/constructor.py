@@ -274,8 +274,6 @@ def abrir_agente(con: sqlite3.Connection, encargo_id: str) -> dict:
 
 
 def _slot_llamado(con: sqlite3.Connection, nombre: str) -> int | None:
-    fila = con.execute(
-        "SELECT id FROM slot WHERE nombre = ? AND status = 'activo' LIMIT 1",
-        (nombre,),
-    ).fetchone()
-    return int(fila["id"]) if fila else None
+    from . import api
+    # Por la puerta sin nota, como todo lo que corre para un agente (512).
+    return next((int(s["id"]) for s in api.slots_para_agentes(con) if s["nombre"] == nombre), None)

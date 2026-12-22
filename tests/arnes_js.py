@@ -192,7 +192,11 @@ global.visualViewport = {
     (this._oyentes['scroll'] || []).forEach(f => f({}));
   },
 };
-global.addEventListener = (ev) => registro.oyentes.push('window:' + ev);
+// Las funciones también, como en el documento: el `mouseup` del clic derecho
+// se corta en `window` (C-0593), y sin poder dispararlo no se prueba.
+globalThis.VENTANA_OYENTES = {};
+global.addEventListener = (ev, fn) => { registro.oyentes.push('window:' + ev);
+                                        (globalThis.VENTANA_OYENTES[ev] ||= []).push(fn); };
 global.removeEventListener = () => {};
 // En el navegador `window` ES el objeto global. Sin esto, un script que use
 // `window.addEventListener` —perfectamente válido— fallaba sólo en el arnés.
@@ -320,6 +324,13 @@ Object.defineProperty(globalThis, 'navigator', {
         registro.portapapeles.push(t);
         return Promise.resolve();
       },
+      // Leer, para el clic derecho (C-0593): `CLIPBOARD_TEXTO` es lo que la
+      // persona tiene copiado, y `CLIPBOARD_FALLA` un permiso denegado.
+      readText() {
+        if (globalThis.CLIPBOARD_FALLA) return Promise.reject(new Error('denegado'));
+        return Promise.resolve(globalThis.CLIPBOARD_TEXTO || '');
+      },
+      read() { return Promise.resolve(globalThis.CLIPBOARD_ELEMENTOS || []); },
     },
   },
 });

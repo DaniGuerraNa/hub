@@ -252,7 +252,7 @@ def test_la_sonda_que_falla_por_lo_que_sea_dice_que_no_contesta(monkeypatch, cap
     assert motor.responde() is True
     kw = m.llamadas[0]
     assert (kw["herramientas"], kw["persistir"], kw["nueva"], kw["trabajo"]) == (False, False, True, "sonda")
-    assert kw["modelo"] == "claude-haiku-4-5" and callable(kw["parar"]), "con su propio tope de tiempo"
+    assert kw["modelo"] == "claude-haiku-5-5" and callable(kw["parar"]), "con su propio tope de tiempo"
 
 
 # ── el triaje ────────────────────────────────────────────────────────────────
@@ -313,7 +313,7 @@ def test_tres_fallos_sin_clasificar_y_la_sonda_no_contesta_el_lote_no_se_aparta(
     sondas = _sonda(monkeypatch, False)
     for _ in range(3):
         assert triaje.triar(con) == 0
-    assert sondas == ["claude-haiku-4-5"], "con el modelo del triaje, al tercer fallo y no antes"
+    assert sondas == ["claude-haiku-5-5"], "con el modelo del triaje, al tercer fallo y no antes"
     assert _apartados(con) == 0 and len(memoria.sin_triar(con)) == 1
     assert motor.en_pausa(con)["causa"] == "api"
     assert triaje.triar(con) == 0 and len(m.llamadas) == 3, "en pausa: ni se llama ni se sondea"

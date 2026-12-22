@@ -20,7 +20,7 @@ U = "0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0"
 
 def test_el_orden_es_fijo_y_el_prompt_va_el_ultimo_entrecomillado_una_vez():
     l = modelos.linea_claude("opus", esfuerzo="high", permisos="dontAsk", reanudar=U, prompt="haz 'x'")
-    assert shlex.split(l.comando) == ["claude", "--model", "claude-opus-5-5", "--effort", "high",
+    assert shlex.split(l.comando) == ["claude", "--model", "claude-opus-5-6", "--effort", "high",
                                       "--permission-mode", "dontAsk", "--resume", U, "haz 'x'"]
     assert l.entorno == {}
 
@@ -44,7 +44,7 @@ def test_rechaza_lo_que_no_vale_antes_de_llegar_a_una_terminal(malo):
 def test_compactar_va_en_el_entorno_y_completa_lo_deja_en_un_solo_env():
     l = modelos.linea_claude("opus", compactar=True)
     assert l.entorno == {"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "70"}
-    assert l.completa() == "env CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=70 claude --model claude-opus-5-5"
+    assert l.completa() == "env CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=70 claude --model claude-opus-5-6"
 
 
 def test_el_agente_del_hub_no_admite_dos_modos_de_permiso():

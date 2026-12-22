@@ -84,7 +84,7 @@ CLAVE = "investigaciones_pendientes"
 EN_CURSO = "investigacion_en_curso"
 #: Cuántas veces se repite una que se cortó al reiniciar el servicio (C-0308).
 #: Sin tope, una que lo tumba volvería en cada arranque, con su gasto cada vez
-#: (hasta `TOPE_POR_MODELO` por intento). Al corte siguiente se dice y no vuelve.
+#: (hasta `TOPE_POR_FAMILIA` por intento). Al corte siguiente se dice y no vuelve.
 MAX_REINTENTOS = 2
 #: Una marca en curso más vieja que esto no se relanza ni se dice (C-0308): es
 #: de un servicio que murió hace días, y repetir sola —con su gasto— algo que
@@ -120,12 +120,8 @@ TOPE_S = 20 * 60
 #: cuatro o cinco veces eso: deja sitio a una pregunta amplia sin que una que
 #: se alarga se coma la suscripción. Una que no cabe se dice (`TopeAgotado`).
 TOPE_USD = 0.50
-TOPE_POR_MODELO = {
-    "claude-haiku-4-5": TOPE_USD,
-    "claude-sonnet-5": 1.00,
-    "claude-opus-5-5": 1.50,
-    "claude-fable-5-2": 2.50,
-}
+#: Por familia y no por id: el modelo más nuevo entra sin tocar esto (519).
+TOPE_POR_FAMILIA = {"haiku": TOPE_USD, "sonnet": 1.00, "opus": 1.50, "fable": 2.50}
 NATIVAS = ("WebSearch", "WebFetch")
 #: Una investigación a fondo (C-0577, decisión 510): la misma, con más tope y
 #: más tiempo, y con el sí del dueño al gasto (acción `investigar_a_fondo`).
@@ -396,17 +392,17 @@ def trabajo(a_fondo: bool = False) -> str:
 def tope(modelo: str | None = None, a_fondo: bool = False) -> float:
     """El tope de una investigación con `modelo` (id exacto; sin él, el de la
     tabla): `investigar: {tope_usd: …}` en `secretario.yml` —un número para
-    todos, o uno por alias o id—, o el de `TOPE_POR_MODELO`. Lo que no es un
+    todos, o uno por alias o id—, o el de `TOPE_POR_FAMILIA`. Lo que no es un
     importe positivo no cuenta. `a_fondo` (C-0577): `tope_a_fondo_usd`, con
     la misma forma, o `TOPE_A_FONDO` (el normal del modelo si es mayor)."""
     modelo = modelo or enrutador.modelo(trabajo(a_fondo))
-    propio = TOPE_POR_MODELO.get(modelo, TOPE_USD)
+    propio = TOPE_POR_FAMILIA.get(modelos.familia(modelo), TOPE_USD)
     if a_fondo:
         propio = max(TOPE_A_FONDO, propio)
     ajuste = piezas.ajuste("investigar")
     valor = ajuste.get("tope_a_fondo_usd" if a_fondo else "tope_usd") if isinstance(ajuste, dict) else None
     if isinstance(valor, dict):
-        valor = valor.get(modelo, valor.get(modelos.alias_de(modelo)))
+        valor = valor.get(modelo, valor.get(modelos.familia(modelo)))
     try:
         valor = float(valor) if valor is not None and not isinstance(valor, bool) else propio
     except (TypeError, ValueError):

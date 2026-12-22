@@ -22,6 +22,7 @@ import subprocess
 import sys
 import threading
 import time
+from typing import get_args
 
 import jinja2
 from fastapi import FastAPI, File, Form, Request, UploadFile, WebSocket, WebSocketDisconnect
@@ -43,6 +44,7 @@ from . import (acceso, agentes, api, asistente, busqueda, canal, catalogo, color
                programados, registry, restauracion, rele, rele_encargos, salud, servicios,
                slots, snapshotter, terminal, tiempos, tmux, transcripts)
 from . import conexiones as conexiones_mod
+from .models import Guardrail
 from . import repos as repos_git
 
 @contextlib.asynccontextmanager
@@ -918,6 +920,9 @@ def proyecto(request: Request, proyecto_id: str, archivados: int = 0):
                 "titulo": p["nombre"],
                 "seccion": "panorama",
                 "proyecto_actual": proyecto_id,
+                # Aflojar el guardrail sólo se ofrece desde la PC (C-0588, decisión 515).
+                "desde_casa": _desde_casa(request),
+                "niveles_guardrail": list(_HOLGURA),
             },
         )
     finally:
@@ -952,6 +957,60 @@ def proyecto_estado(proyecto_id: str, accion: str = Form("")):
         return _volver(destino, "Archivado: ya no sale en el panorama ni en el raíl. "
                                 "Sus slots y ventanas siguen como estaban.", fugaz=True)
     return _volver(destino, "Desarchivado: vuelve a salir en el panorama.", fugaz=True)
+
+
+#: Cuánto deja hacer cada guardrail al hub sin el dueño delante: subir es aflojar.
+#: Sale del `Literal` (de más suelto a más estricto) para que la pantalla, que
+#: lo recibe como `niveles_guardrail`, y esta ruta no discrepen nunca.
+_HOLGURA = {n: i for i, n in enumerate(reversed(get_args(Guardrail)))}
+
+
+@app.post("/proyecto/{proyecto_id}/guardrail")
+def proyecto_guardrail(request: Request, proyecto_id: str, nivel: str = Form(""),
+                       de: str = Form(""), seguro: str = Form("")):
+    """Cambiar el guardrail de un proyecto: el botón del dueño en su pantalla (C-0588, decisión 515).
+
+    Sólo cambia su línea `guardrail:` en `projects.yml`
+    (`registry.poner_guardrail`), y sólo si sigue siendo `de`, el nivel que él
+    vio al pulsar. Aflojar se hace desde la PC del hub y nunca desde un aparato
+    de fuera, aunque esté dado de alta: es el caso del teléfono perdido (160),
+    con el mismo criterio que el gestor de archivos (489). Apretar, desde donde
+    sea. Pasar a `auto` lleva dos confirmaciones, y la segunda llega como
+    `seguro=auto`: sin ella no se cambia nada. Reindexa en el acto porque el
+    orquestador lee el índice, no el YAML.
+    """
+    destino = f"/proyecto/{quote(proyecto_id, safe='')}"
+    if nivel not in _HOLGURA or de not in _HOLGURA:
+        return _volver(destino, "No se conoce ese guardrail: no se ha cambiado nada.")
+    nombre = insignias.nombre_nivel
+    if nivel == de:
+        return _volver(destino, f"Ya es «{nombre(nivel)}»: no se ha cambiado nada.", fugaz=True)
+    if _HOLGURA[nivel] > _HOLGURA[de] and not _desde_casa(request):
+        return _volver(destino, f"No se ha cambiado nada: pasar de «{nombre(de)}» a «{nombre(nivel)}» deja "
+                                "hacer más al hub, y eso sólo se hace desde la PC del hub. "
+                                "Desde aquí sólo se puede apretar.")
+    if nivel == "auto" and seguro != "auto":
+        return _volver(destino, f"No se ha cambiado nada: pasar a «{nombre('auto')}» pide las dos "
+                                "confirmaciones.")
+    try:
+        registry.poner_guardrail(proyecto_id, nivel, de)
+    except registry.YamlInvalido as exc:
+        return _volver(destino, f"No se ha cambiado nada. {exc}")
+    # Una línea en el journal de hub-web: quién lo aflojó y desde dónde es lo
+    # que se quiere saber el día que algo actuó donde no debía.
+    print(f"guardrail: «{proyecto_id}» de {de} a {nivel}, desde {_aparato(request)}",
+          file=sys.stderr, flush=True)
+    con = conexion()
+    try:
+        registry.sincronizar(con, registry.cargar())
+    except Exception as exc:  # noqa: BLE001 - lo escrito ya está escrito: se dice, no se calla
+        return _volver(destino, f"Cambiado a «{nombre(nivel)}» en projects.yml, pero no se pudo "
+                                f"reindexar: el orquestador sigue viendo «{nombre(de)}» hasta que "
+                                f"se reindexe. {exc}")
+    finally:
+        con.close()
+    return _volver(destino, f"Guardrail cambiado: de «{nombre(de)}» a «{nombre(nivel)}».",
+                   fugaz=True)
 
 
 # ───────────────────────── respaldo, servicios, conexiones ─────────────────────────
@@ -2829,6 +2888,23 @@ def voz_banco_borrar(frase: str = Form(...), aparato: str = Form(...)):
                             else "Esa frase no tenía nada grabado en este aparato.", fugaz=quitada)
 
 
+@app.post("/voz/banco/anadir")
+def voz_banco_anadir(aparato: str = Form("")):
+    """Las frases que trajo el hub después de congelarse la lista (C-0594):
+    detrás de las que hay, sin tocar lo grabado. El `Origin`, el middleware."""
+    import yaml
+
+    from . import banco_dictado
+
+    try:
+        faltan = banco_dictado.por_anadir()
+        n = banco_dictado.sembrar({"frases": faltan}, anadir=True) if faltan else 0
+    except (ValueError, OSError, yaml.YAMLError) as exc:
+        return _volver_al_banco(aparato, f"No se añadieron: {exc}")
+    return _volver_al_banco(aparato, f"Añadidas {n} frases: están al final de la lista." if n
+                            else "Ya estaban todas.", fugaz=True)
+
+
 @app.post("/voz/banco/vaciar")
 def voz_banco_vaciar(aparato: str = Form(...)):
     """Quita lo grabado en UN aparato; la lista y las medidas se quedan."""
@@ -2883,6 +2959,28 @@ def api_voz_modelo(modelo: str = Form(...)):
     except (ValueError, RuntimeError, OSError) as exc:
         return JSONResponse({"ok": False, "error": str(exc)})
     return JSONResponse({"ok": True, **estado})
+
+
+@app.get("/api/voz/vocabulario")
+def api_voz_vocabulario():
+    """Las palabras por revisar del dictado, al abrirse su menú (C-0594)."""
+    return JSONResponse(api.voz_vocabulario())
+
+
+@app.post("/api/voz/vocabulario")
+def api_voz_vocabulario_decidir(palabra: str = Form(...), propuesta: str = Form(""), que: str = Form(...)):
+    """Aceptar o descartar una, la que se estaba enseñando (decisión 518). Es el
+    único sitio que lo decide. El `Origin` lo mira el middleware, como en todo POST."""
+    import sqlite3
+
+    from . import vocabulario
+
+    try:
+        fuera = vocabulario.decidir(palabra, propuesta, que)
+    except (ValueError, OSError, sqlite3.Error) as exc:
+        return JSONResponse({"ok": False, "error": str(exc), **api.voz_vocabulario()})
+    aviso = (f"Para que quepa, Whisper deja de recibir: {', '.join(fuera)}." if fuera else "")
+    return JSONResponse({"ok": True, "aviso": aviso, **api.voz_vocabulario()})
 
 
 @app.post("/api/voz/descargar")
@@ -3662,6 +3760,22 @@ def actualizaciones_comprobar():
         return _volver("/actualizaciones", f"No se pudo mirar: {datos['error']}")
     return _volver("/actualizaciones", f"Comprobado: la última publicada es la {datos.get('ultima')}.",
                    fugaz=True)
+
+
+@app.post("/actualizaciones/modelos")
+def actualizaciones_modelos(seguir: str = Form(...)):
+    """Usar el modelo más nuevo de cada familia, o los que trae el hub (519)."""
+    from . import modelos
+
+    if seguir not in ("si", "no"):
+        return _volver("/actualizaciones", "No se cambió nada: no se entendió qué modelos querías.")
+    try:
+        modelos.seguir(seguir == "si")
+    except OSError as exc:
+        return _volver("/actualizaciones#modelos", f"No se cambió nada: no se pudo guardar ({exc.strerror or exc}).")
+    return _volver("/actualizaciones#modelos",
+                   "Desde ahora se usa el modelo más nuevo que conozca tu Claude Code." if seguir == "si"
+                   else "Desde ahora se usan los modelos que trae el hub.", fugaz=True)
 
 
 @app.post("/actualizaciones/aplicar")
@@ -5253,27 +5367,78 @@ def secretario_nuevo(volver: str = Form("")):
 #: Cuánto de lo que pedía la solicitud repite el «No lo hago…»: con dos de la
 #: misma acción, el nombre solo no dice cuál (C-0395).
 QUE_PEDIA = 120
+#: Cuánto de lo que pedía repite el «Por rehacer…» (C-0587): aquí no basta con
+#: saber cuál era, tiene que poder rehacerla sin pedírsela otra vez.
+POR_REHACER = 1500
+
+
+def _por_rehacer(s, piezas, conversacion) -> str:
+    """El turno con que el secretario recibe una solicitud por rehacer
+    (C-0587, decisión 516): cuál era, para qué y con qué parámetros, tapados
+    (C-0431) como se quedó guardada. Empieza por «Por rehacer: », que está en
+    `conversacion.PROPIOS_SIN_MODELO`: lo arma el hub, no lo trae nadie de fuera."""
+    import json as _json
+    import re as _re
+
+    from .secretario import misdatos
+
+    try:
+        params = _json.loads(s["params"] or "{}")
+    except ValueError:
+        params = {}
+    datos = "; ".join(f"{piezas.rotulo_parametro(k)}: {v if isinstance(v, str) else _json.dumps(v, ensure_ascii=False)}"
+                      for k, v in (params.items() if isinstance(params, dict) else ()))
+    que = (s["motivo"] or "").strip().rstrip(" .")
+    texto = (f"Por rehacer: «{piezas.nombre_de_accion(s['accion'])}» (solicitud {s['id']}), que ya no se hará."
+             + (f" Motivo: {que}." if que else "") + (f" Datos: {datos.rstrip(' .')}." if datos else ""))
+    texto = conversacion.extracto(texto, POR_REHACER)
+    # Los datos suyos se guardan tapados (C-0431), como «[tu correo]» o
+    # `DATO_TAPADO`: que no copie el marcador en la nueva.
+    tapado = _re.search(r"\[tu [^\]]+\]", texto) or misdatos.DATO_TAPADO in texto
+    return texto + (" Lo que sale entre corchetes como «[tu …]» es un dato suyo tapado: vuelve a sacarlo de sus "
+                    "datos, no copies el marcador." if tapado else "")
+
+
+def _hereda_terceros(con, s, tid: int, memoria) -> None:
+    """El cierre que se cita lleva lo que escribió el modelo de la solicitud
+    (su motivo, sus parámetros): si aquel hilo leyó de terceros —o no tenía,
+    porque nació en un disparador—, el hilo donde cae queda marcado igual
+    (508, tras la revisión de C-0587). Cae en otro si el suyo se cerró."""
+    if memoria.leyo_terceros(con, s["hilo"]):
+        destino = con.execute("SELECT hilo FROM turno WHERE id = ?", (tid,)).fetchone()["hilo"]
+        memoria.marcar_terceros(con, destino, de=f"solicitud {s['id']}")
 
 
 def _decidir_solicitud(sid: int, decision: str, por_que: str = "", huella: str = "") -> str | None:
-    """Aprobar o rechazar. Aprobar sólo la marca: la ejecuta `hub-secretario`.
-    Devuelve el error, dicho para el dueño, o None. La única que deciden las
-    dos rutas (la del formulario y la de la tarjeta o la notificación).
+    """Aprobar, rechazar o complementar. Aprobar sólo la marca: la ejecuta
+    `hub-secretario`. Devuelve el error, dicho para el dueño, o None. La única
+    que deciden las dos rutas (la del formulario y la de la tarjeta o la
+    notificación).
 
-    `por_que`, sólo al rechazar (C-0395): lo que el dueño dice que estaba mal.
+    `por_que`, al rechazar (C-0395): lo que el dueño dice que estaba mal.
     Entra tal cual como un mensaje suyo (`conversacion.recibir`, 351) que cita
     el «No lo hago…» (406), y queda pendiente para que el secretario lo
     conteste. 🔴 No se copia a la solicitud ni a la bitácora: vive una vez, en
     su turno, y la bitácora guarda el puntero. Vacío, rechazo a secas.
+
+    `complementar` (C-0587, decisión 516): estaba casi bien y le falta algo.
+    `por_que` es obligatorio (lo que le falta). La cierra como `complementada`,
+    final como un rechazo —nunca se ejecuta—, y le devuelve al secretario lo
+    que dijo, igual que el porqué de un rechazo pero citando un «Por
+    rehacer…» que lleva lo que pedía. Él propone una nueva, con su huella y
+    su sí (303): complementar no aprueba nada.
 
     `huella`: la que se le enseñó con la solicitud (C-0575, 508). Si la
     acción la declara (`Accion.huella`), aprobar exige que case con la de
     sus parámetros ahora: lo que aprueba es lo que vio, no otra orden."""
     from .secretario import conversacion, memoria, piezas
 
-    if decision not in ("aprobar", "rechazar"):
+    if decision not in ("aprobar", "rechazar", "complementar"):
         return "Decisión no válida."
-    por_que = (por_que or "").strip() if decision == "rechazar" else ""
+    por_que = (por_que or "").strip() if decision != "aprobar" else ""
+    if decision == "complementar" and not por_que:
+        return "Escribe qué le falta: es lo que le llega para rehacerla."
+    estado = {"aprobar": "aprobada", "rechazar": "rechazada", "complementar": "complementada"}[decision]
     con = memoria.conectar()
     try:
         # Todo o nada (tras la revisión): la conexión va en autocommit, y un
@@ -5286,12 +5451,12 @@ def _decidir_solicitud(sid: int, decision: str, por_que: str = "", huella: str =
                 error = _huella_que_falla(con, sid, huella)
                 if error:
                     return error
-            # Aprobada, se ejecuta con sus parámetros: en claro. Rechazada, no
-            # se ejecutará nunca y no los necesita: se quedan tapados (C-0431).
-            # Primero se decide: sólo si la fila cambió se escribe en el chat,
-            # y una que ya estaba resuelta no deja el motivo suelto.
-            s = memoria.resolver_solicitud(con, sid, "aprobada" if decision == "aprobar" else "rechazada",
-                                           solo_pendiente=True,
+            # Aprobada, se ejecuta con sus parámetros: en claro. Rechazada o
+            # complementada, no se ejecutará nunca y no los necesita: se quedan
+            # tapados (C-0431). Primero se decide: sólo si la fila cambió se
+            # escribe en el chat, y una que ya estaba resuelta no deja el
+            # motivo suelto.
+            s = memoria.resolver_solicitud(con, sid, estado, solo_pendiente=True,
                                            params=None if decision == "aprobar" else piezas.solicitud_tapada(con, sid))
             if decision == "rechazar" and s is not None:
                 resultado = "el dueño dijo que no"
@@ -5303,9 +5468,21 @@ def _decidir_solicitud(sid: int, decision: str, por_que: str = "", huella: str =
                                              f"No lo hago: rechazaste «{piezas.nombre_de_accion(s['accion'])}»"
                                              + (f" ({que})." if que else "."))
                     if por_que:
+                        _hereda_terceros(con, s, tid, memoria)
                         suyo = conversacion.recibir(con, por_que, responde_a=tid)
                         resultado += f", y dijo por qué (turno {suyo['turno']})"
                 memoria.apuntar(con, s["accion"], nivel="rechazada", motivo=s["motivo"], resultado=resultado)
+            elif decision == "complementar" and s is not None:
+                # Siempre hay texto: al hilo de la solicitud, o al abierto si
+                # nació en un disparador (360). Su aporte, tal cual y sin
+                # enmarcar: lo escribió él (351), no es de terceros.
+                tid = conversacion.decir(con, s["hilo"], _por_rehacer(s, piezas, conversacion))
+                _hereda_terceros(con, s, tid, memoria)
+                suyo = conversacion.recibir(con, por_que, responde_a=tid)
+                # Corta la racha de aprobadas como un rechazo (303): «casi» no
+                # es «sí» para sugerir `auto`.
+                memoria.apuntar(con, s["accion"], nivel="complementada", motivo=s["motivo"],
+                                resultado=f"el dueño pidió rehacerla con lo que dijo (turno {suyo['turno']})")
     finally:
         con.close()
     return None if s is not None else "Esa solicitud ya estaba resuelta."
@@ -5341,6 +5518,8 @@ def secretario_solicitud(sid: int, decision: str = Form(...), volver: str = Form
         return _volver(destino, error)
     if decision == "aprobar":
         return _volver(destino, "Aprobada: el secretario la hace en unos segundos.", fugaz=True)
+    if decision == "complementar":
+        return _volver(destino, "Le llega lo que falta: la rehace y te pide el sí otra vez.", fugaz=True)
     return _volver(destino, "Rechazada: tu porqué le llega en la conversación." if por_que.strip() else "Rechazada.",
                    fugaz=True)
 
@@ -5350,7 +5529,8 @@ async def api_secretario_solicitud(sid: int, request: Request):
     """Lo mismo, desde los botones de la notificación (el service worker no
     sigue redirecciones de formulario: necesita una respuesta que leer)."""
     datos = await _objeto_json(request)
-    # El porqué, de la tarjeta del chat (C-0395); la notificación no lo manda.
+    # El porqué o lo que le falta, de la tarjeta del chat (C-0395, C-0587);
+    # la notificación no lo manda.
     por_que = datos.get("por_que") if isinstance(datos.get("por_que"), str) else ""
     huella = datos.get("huella") if isinstance(datos.get("huella"), str) else ""
     error = _decidir_solicitud(sid, str(datos.get("decision") or ""), por_que, huella)

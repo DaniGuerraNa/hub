@@ -19,6 +19,9 @@ La relación es: `proyecto → N slots → 1 nota por slot, y N ventanas por slo
 - El panel de la derecha **sigue a la pestaña**: enseña la nota del slot de la
   ventana que estás mirando, no la del slot con el que entraste.
 - Se guarda sola mientras escribes.
+- **Es sólo tuya.** Ni el secretario ni ningún otro agente del hub la leen
+  (pueden añadirle texto al final si se lo pides); sólo la ves tú, aquí y en
+  la pantalla del proyecto.
 
 ### El árbol de la izquierda
 
@@ -174,6 +177,51 @@ tmux.
   `python -m hub.banco_dictado glosario --sembrar` la deja en
   `voz/glosario.txt` (un término por línea); el mismo comando sin
   `--sembrar` enseña la que se está usando. Sólo se usa al dictar en español.
+
+  Y corrige después las palabras que Whisper confunde siempre: «Cloud» sale
+  «Claude», «MSP» sale «MCP», «Quiro» sale «Kiro», «Gira» sale «Jira» y
+  «Tilescale» sale «Tailscale». Cambia sólo la palabra completa, con esas
+  mayúsculas («el cloud» se queda), y deja en paz nombres como «Google Cloud»
+  o «Cloud Run» y una frase que empieza por «Gira». Para añadir la tuya,
+  escribe en `voz/glosario.txt` una línea con lo que sale, una flecha (`→` o
+  `->`) y lo que quisiste decir; detrás, con `!`, las frases en que no hay que
+  tocarla: `Cloud → Claude !Google Cloud !AWS Cloud`. `!al empezar` no toca la
+  primera palabra de una frase. Las tuyas se suman a las que trae el hub; una
+  con la misma palabra la sustituye entera, con sus excepciones, y
+  `MSP → MSP` la apaga. El plural de unas siglas va con ellas: «MSPs» sale
+  «MCPs», y al apagar «MSP» se apagan los dos. `python -m hub.banco_dictado glosario` enseña las que
+  se aplican y avisa de una línea que no entienda. Los audios que te manda
+  otra persona no se corrigen.
+
+  Para sumar un término a la lista del hub sin sustituirla, escríbelo con un
+  «+» delante: `+ Grafana`. En cuanto hay una línea sin «+» ni flecha, el
+  archivo sustituye la lista entera, y vacío
+  o sólo con comentarios, la quita. Ojo: si lo tenías vacío y aceptas una
+  palabra del menú, la lista del hub vuelve entera. En total caben 500 caracteres: tus
+  términos van antes que los nombres de tus proyectos, que son los primeros en
+  quedarse fuera.
+
+  **Las palabras que dictas mucho.** Ese mismo menú enseña debajo, cuando las
+  hay, las palabras poco corrientes que salieron en tres dictados distintos y
+  que el dictado no conoce (cinco cada vez; al decidir una entra otra):
+  - Una palabra sola («Grafana»): **Aceptar** se la enseña al dictado.
+  - Con flecha («Cloude → Claude»): suena como algo que ya conoce, y
+    **Aceptar** la cambia siempre desde el próximo dictado.
+  - **Descartar** no la vuelve a proponer. Si te equivocas, añádela a mano en
+    `voz/glosario.txt`.
+
+  Nada se acepta solo y no te avisa. **Lo que dictas no se guarda**: sólo
+  cuántas veces salió cada palabra poco corriente y qué días, en
+  `voz/vocabulario.db`, en tu máquina. Y **la palabra no se escribe hasta que
+  la dices en tres dictados distintos**; antes sólo hay una huella cifrada con
+  una clave tuya (`voz/vocabulario.clave`), y si no se repite se borra a los
+  90 días. De lo que descartas tampoco queda la palabra. Si en un dictado
+  nombras una contraseña, clave, usuario, token, PIN o NIP, de ese dictado no
+  se cuenta nada; ni lo que lleva cifras o signos (llaves, direcciones,
+  correos, rutas), ni lo que parecen letras al azar, seguidas o en trozos. Es
+  un filtro, no una garantía: no dictes tres veces una contraseña. La copia
+  diaria no lo lleva.
+
   Necesita un transcriptor: si preparaste Reuniones, usa el suyo (Whisper);
   si no, la terminal te dice cómo tenerlo. Si no puede usar el micrófono te
   dice por qué (sin permiso, sin micrófono u ocupado por otra aplicación), y
@@ -283,6 +331,10 @@ ese proyecto y slot, y su ruta queda escrita en la terminal, sin enviar, para
 que Claude Code la lea. Es de paso: se borra sola a los 10 días. En el
 móvil, debajo de la terminal hay una barra con Esc, Ctrl+C, Tab, ⇧Tab, las
 flechas, Enter e «Imagen», para adjuntar una foto del teléfono.
+
+El **clic derecho** dentro de la terminal pega lo que copiaste en tu sistema,
+como Ctrl+V (texto o una captura). **Shift+clic derecho** abre el menú del
+navegador. En el teléfono, el toque largo sigue sacando su menú con «Pegar».
 
 > 🔴 **La terminal da acceso de shell a quien alcance el puerto.** Por eso el hub
 > escucha sólo en `127.0.0.1` y nunca se pone en `0.0.0.0` ni se expone a

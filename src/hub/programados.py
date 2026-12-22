@@ -111,7 +111,7 @@ def crear(con: sqlite3.Connection, slot_id: int, texto: str, cuando: str) -> int
     limpio = (texto or "").strip()
     if not limpio:
         raise ValueError("un mensaje vacío no se programa")
-    if not api.obtener_slot(con, slot_id):
+    if not api.slot_para_agentes(con, slot_id):
         raise SlotDesconocido(f"no hay ningún slot {slot_id}")
 
     cur = con.execute(
