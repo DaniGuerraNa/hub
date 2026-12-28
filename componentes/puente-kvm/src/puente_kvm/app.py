@@ -42,7 +42,8 @@ from fastapi.templating import Jinja2Templates
 from PIL import Image, ImageDraw, ImageFont
 from starlette.background import BackgroundTask
 from starlette.exceptions import HTTPException as ErrorHTTP
-from starlette.requests import HTTPConnection
+from starlette.requests import ClientDisconnect, HTTPConnection
+import anyio
 import uvicorn
 
 from . import (archivos, cambios, colores, compartir, comprobar, config, conversaciones, foco, fuera, hid, huellas, jiggler,
@@ -66,6 +67,26 @@ plantillas.env.globals["colores"] = colores.para_la_pagina
 PAGINAS_DEL_MARCO = re.compile(r"/(panel|claude|ajustes)|/(lecturas|cambios)/[a-z0-9-]{1,64}")
 #: Una hora del día, 24 h (la agenda de Teams y la lectura de la mañana, decisión 473 del hub).
 HORA = re.compile(r"(?:[01]\d|2[0-3]):[0-5]\d")
+
+
+class DelHub(StreamingResponse):
+    """Un archivo que el hub va dando, tal cual y siempre como descarga. Se suelta
+    la conexión con el hub pase lo que pase, también si el teléfono se va a medias."""
+
+    def __init__(self, r, nombre: str):
+        self.del_hub = r
+        cabeceras = {"Content-Disposition": f'attachment; filename="{nombre}"', "X-Content-Type-Options": "nosniff",
+                     "Cache-Control": "no-store"}
+        # Con las de seguir por donde iba: 64 MB con mala red no acabarían nunca de una vez.
+        cabeceras |= {k: r.headers[k] for k in ("content-length", "content-range", "accept-ranges", "etag") if k in r.headers}
+        super().__init__(r.aiter_raw(), r.status_code, media_type="application/octet-stream", headers=cabeceras)
+
+    async def __call__(self, scope, receive, send):
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            with anyio.CancelScope(shield=True):
+                await movil.soltar_del_hub(self.del_hub)
 
 
 def explicar_error(e: Exception, dispositivo: Dispositivo) -> str:
@@ -2133,6 +2154,9 @@ def crear_app(dispositivo: Dispositivo | None = None, hosts: set[str] | None = N
             r = await movil.al_hub(archivos.RUTA_HUB + ruta, espera=archivos.ESPERA_S, **kw)
         except movil.SinHub as e:
             raise HTTPException(503, "El hub no contesta en esta máquina, y los archivos pasan por él.") from e
+        return lo_dio(r)
+
+    def lo_dio(r):
         if r.status_code == 200:
             return r
         detalle = texto_del_hub(r)
@@ -2169,7 +2193,8 @@ def crear_app(dispositivo: Dispositivo | None = None, hosts: set[str] | None = N
             raise HTTPException(400, f"no puedo leer ese archivo: {e.strerror}") from e
         d = en_json(await intercambio(metodo="POST", archivos={"archivo": (ruta.name, datos)}))
         nombre = str(d.get("nombre") or ruta.name)
-        puente(req).bitacora.apuntar("archivos", f"Claude te dejó «{nombre}» en el Intercambio del hub")
+        # `dejado`: con él, la página avisa de que hay uno (espacio.js).
+        puente(req).bitacora.apuntar("archivos", f"Claude te dejó «{nombre}»: está en Archivos", dejado=nombre)
         return {"nombre": nombre, "bytes": len(datos), "aviso": d.get("aviso")}
 
     @app.post("/api/claude/archivos/recoger")
@@ -2184,8 +2209,65 @@ def crear_app(dispositivo: Dispositivo | None = None, hosts: set[str] | None = N
             destino = await asyncio.to_thread(archivos.guardar, nombre, r.content)
         except (archivos.NoSePuede, OSError) as e:
             raise HTTPException(400, f"no pude guardarlo: {e}") from e
-        puente(req).bitacora.apuntar("archivos", f"Claude recogió «{nombre}», que subiste al Intercambio")
+        puente(req).bitacora.apuntar("archivos", f"Claude recogió «{nombre}», que subiste para él")
         return {"ruta": str(destino), "bytes": len(r.content)}
+
+    # Y los mismos, para la persona, en «Archivos» (C-0633, decisión 544 del hub).
+    # Desde fuera no piden la terminal: su aparato ya puede con ellos en el hub.
+    @app.get("/api/archivos")
+    async def api_archivos_de_la_persona(req: Request):
+        de_la_pagina(req)
+        d = en_json(await intercambio())
+        if "de_claude" not in d:  # un hub de antes: una lista vacía sería mentira
+            raise HTTPException(503, "El hub de esta máquina aún no sabe enseñar los archivos aquí: hay que actualizarlo.")
+        return {"de_claude": archivos.lista(d, "de_claude"), "para_claude": archivos.lista(d)}
+
+    @app.get("/api/archivos/{cual}/{nombre}")
+    async def api_bajar_archivo(req: Request, cual: str, nombre: str):
+        # No `de_la_pagina`: una descarga que el teléfono reintenta llega sin decir de dónde.
+        imagen_de_esta_web(req)
+        if cual not in archivos.CARPETAS or not archivos.nombre_valido(nombre):
+            raise HTTPException(404, "No hay ningún archivo con ese nombre.")
+        # «Sigue desde aquí», y sólo eso: es lo que pide una descarga cortada.
+        rango = req.headers.get("range", "")
+        seguir = {"Range": rango, **({"If-Range": v} if (v := req.headers.get("if-range")) else {})} \
+            if re.fullmatch(r"bytes=\d+-", rango) else {}
+        try:
+            r = await movil.del_hub_por_trozos(f"{archivos.RUTA_HUB}/{cual}/{nombre}", archivos.ESPERA_S,
+                                               {"Accept-Encoding": "identity", **seguir})
+        except movil.SinHub as e:
+            raise HTTPException(503, "El hub no contesta en esta máquina, y los archivos pasan por él.") from e
+        try:
+            if r.status_code != 200 and not (seguir and r.status_code == 206):  # antes de contestar: si no, el error se bajaría como si fuera el archivo
+                await r.aread()
+                lo_dio(r)
+            return DelHub(r, nombre)
+        except BaseException:
+            await movil.soltar_del_hub(r)
+            raise
+
+    @app.post("/api/archivos")
+    async def api_subir_archivo(req: Request):
+        """Uno para Claude. No se le dice: lo recoge cuando ella se lo pide."""
+        de_la_persona(req)
+        # Antes de leerlo: el formulario entero se escribiría en el disco.
+        largo = req.headers.get("content-length", "")
+        if not largo.isdigit():
+            raise HTTPException(411, "No sé cuánto pesa: vuelve a elegir el archivo.")
+        if int(largo) > archivos.LIMITE + archivos.MARGEN_FORMULARIO:
+            raise HTTPException(413, f"Pesa más de {archivos.LIMITE // 1024 // 1024} MB, lo más que admite el Intercambio.")
+        try:
+            async with req.form(max_files=1, max_fields=1) as formulario:
+                archivo = formulario.get("archivo")
+                if not hasattr(archivo, "file"):
+                    raise HTTPException(400, "Falta el archivo.")
+                d = en_json(await intercambio("/para-claude", metodo="POST",
+                                              archivos={"archivo": (archivo.filename or "archivo", archivo.file)}))
+        except ClientDisconnect:  # se le fue la red a medias: no hay a quién contestar, ni nada roto
+            return Response(status_code=400)
+        nombre = str(d.get("nombre") or "")
+        puente(req).bitacora.apuntar("archivos", f"subiste «{nombre}» para Claude", quien="persona")
+        return {"nombre": nombre, "bytes": d.get("bytes")}
 
     @app.post("/api/simulador/guardar")
     async def api_sim_guardar(req: Request):

@@ -248,6 +248,17 @@ pre.consulta { background: var(--lienzo); padding: 10px; border-radius: var(--r-
 .dialogo-reuniones > .fila { flex: none; }
 .reuniones-pedido { margin: 0 0 12px; }
 .reuniones-pedido p { margin: 0 0 8px; overflow-wrap: anywhere; }
+/* «Archivos» (decisión 544 del hub): el mismo diálogo, con lo de Claude arriba. */
+.dialogo-archivos > .archivos-cuerpo { flex: 1 1 auto; min-height: 0; overflow: auto; margin: 0 0 12px; }
+.archivos-cuerpo h3 { margin: 0 0 4px; font-size: 14px; }
+.archivos-cuerpo section + section { margin-top: 20px; }
+.archivos-lista { list-style: none; margin: 8px 0 0; padding: 0; }
+.archivos-lista li { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 8px 0;
+  border-top: 1px solid var(--borde); }
+.archivos-lista li > div { min-width: 0; overflow-wrap: anywhere; }
+.archivos-lista .boton, .archivos-lista a { flex: none; }
+.archivos-cuerpo .sub { margin: 0; }
+.archivos-subir { margin-top: 10px; }
 @media (max-width: 1100px) { .rejilla-panel > aside > .tarjeta-reuniones { grid-column: 1 / -1; } }
 .fugaz { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--elevado);
   color: var(--texto); padding: 10px 16px; border-radius: var(--r-input); z-index: 60; box-shadow: 0 10px 30px rgba(0,0,0,.4); }
@@ -416,7 +427,15 @@ input:disabled, select:disabled { opacity: .55; }
 .estrecho body[data-pagina="espacio"] .cabecera .derecha { order: 2; flex: 1 1 0; width: auto; min-width: 0; gap: 6px; }
 .estrecho body[data-pagina="espacio"] .cabecera .derecha #placa-control { flex: 0 1 auto; margin-left: auto; padding: 2px 7px; }
 .estrecho body[data-pagina="espacio"] .cabecera .derecha .peligro { margin-left: 0; padding: 8px 12px; }
-.estrecho body[data-pagina="espacio"] .nav { order: 3; width: 100%; }
+.estrecho body[data-pagina="espacio"] .nav { order: 3; flex: 1 1 60%; }
+/* «Archivos», en el renglón de la navegación y no arriba: ahí taparía quién tiene el Mac. Con Claude delante, en su barra. */
+.estrecho .boton-archivos { order: 4; padding: 6px 10px; }
+.estrecho body[data-pagina="espacio"] .nav { gap: 0; }
+.estrecho body[data-pagina="espacio"] .nav a { padding: 6px 8px; }
+.estrecho body[data-pestana="claude"] .boton-archivos, .estrecho body.pantalla-grande .boton-archivos { display: none; }
+html:not(.estrecho) .archivos-dock { display: none; }
+/* En un teléfono no caben también las letras del modelo: está en Ajustes. */
+@media (max-width: 480px) { .estrecho #placa-modelo { display: none; } }
 /* Panel, Sobre Claude y Ajustes se abren en el marco: con la terminal delante, sobran. */
 .estrecho body[data-pestana="claude"] .nav { display: none; }
 .estrecho .espacio-rejilla, .estrecho body.pantalla-grande .espacio-rejilla { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
@@ -430,7 +449,8 @@ input:disabled, select:disabled { opacity: .55; }
 .estrecho.teclado-abierto body[data-pagina="espacio"] .cabecera { display: none; }
 @media (max-height: 500px) {
   .estrecho body.pantalla-grande .cabecera { display: none; }
-  .estrecho body[data-pagina="espacio"] .nav { order: 0; width: auto; }
+  .estrecho body[data-pagina="espacio"] .nav { order: 0; flex: 0 1 auto; }
+  .estrecho .boton-archivos { order: 0; }
 }
 .estrecho .aviso-flotante { bottom: auto; top: 112px; left: 16px; right: 16px; }
 .estrecho .conv-menu { position: fixed; left: 16px; right: 16px; top: 112px; width: auto; max-height: calc(var(--alto-visible, 100dvh) - 128px); }

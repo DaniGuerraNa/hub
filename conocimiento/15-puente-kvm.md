@@ -334,16 +334,23 @@ aviso a tu teléfono, sin lo que te escribieron.
 
 ## Pasar archivos: del Claude del puente a ti, y al revés
 
-Por el **Intercambio** del hub, para cuando sólo tienes el teléfono. El puente
-no le mete ni le saca archivos al Mac: los llevas tú, por ejemplo con Teams.
+En **«Archivos»**, arriba en la pantalla del puente, sin salir de él y también con
+el teléfono. El puente no le mete ni le saca archivos al Mac: los llevas tú, por
+ejemplo con Teams.
 
 - **De la PC al Mac.** Pídele a Claude, en la terminal del puente, «hazme un PDF
-  con esto y déjamelo en el Intercambio». Te llega un aviso, «Claude te dejó un
-  archivo en el Intercambio»; al tocarlo se abre, y en *Puente KVM · De Claude*
-  pulsas *Bajar*. De ahí lo mandas por Teams y lo abres en el Mac.
-- **Del Mac a la PC.** Mándalo por Teams, bájalo en el teléfono y súbelo en el
-  Intercambio eligiendo **«Puente KVM · para Claude»** en la lista. Dile a
-  Claude «ya lo subí, recógelo». Lo que subas a otro sitio de la lista no lo ve.
+  con esto y déjamelo». Al dejarlo te llega un aviso al teléfono y, si
+  tienes el puente abierto, otro ahí con «Ver». En *Archivos → De Claude* pulsas *Descargar*;
+  de ahí lo mandas por Teams y lo abres en el Mac.
+- **Del Mac a la PC.** Mándalo por Teams, bájalo en el teléfono y, en *Archivos →
+  Para Claude*, pulsa *Subir un archivo*. Dile a Claude «ya lo subí, recógelo»:
+  él no se entera solo.
+
+Son los mismos que ves en el **Intercambio** del hub, en *Puente KVM*: ahí también
+puedes bajarlos, subir uno eligiendo **«Puente KVM · para Claude»** y borrarlos, que
+desde el puente no se puede. Desde fuera de casa no hace falta tener abierta la
+terminal para ver, bajar o subir. Si *Archivos* dice que falta reiniciar el puente,
+abre primero la terminal desde fuera en el hub y pulsa «Reiniciar el puente».
 
 Hasta 64 MB por archivo. El aviso no dice cómo se llama ni lo que lleva; lo manda
 el secretario, así que hace falta tenerlo en marcha y los avisos puestos en ese

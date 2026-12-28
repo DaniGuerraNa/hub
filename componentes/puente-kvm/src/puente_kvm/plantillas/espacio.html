@@ -10,6 +10,9 @@
     <button role="tab" id="pestana-mac" data-pestana="mac" aria-controls="marco" aria-selected="true">Mac</button>
     <button role="tab" id="pestana-claude" data-pestana="claude" aria-controls="dock" aria-selected="false">Claude</button>
   </div>
+  {# Fuera de las pestañas: no cambia lo que se ve, abre un panel encima (archivos.js, C-0633 del hub). 🔴 Aquí,
+     nada de Jinja que el programa de antes no tenga: esta plantilla se relee sin reiniciarlo. #}
+  <button class="boton-archivos" data-archivos-abrir title="Lo que te dejó Claude, y subirle algo a él">Archivos</button>
 {% endblock %}
 {% block contenido %}
 <div class="espacio-rejilla" id="espacio">
@@ -27,6 +30,7 @@
       <span class="placa" id="placa-terminal">conectando…</span>
       <span class="placa" id="placa-claude" title="Lo que está haciendo Claude ahora (lo cuentan sus hooks)">…</span>
       <span class="dock-acciones">
+        <button class="archivos-dock" data-archivos-abrir>Archivos</button>
         <button data-reiniciar-claude title="Abre una conversación nueva; la abierta se cierra y queda en la lista">Nueva<span class="solo-ancho"> conversación</span></button>
         <button data-plegar title="Ocultar o mostrar la terminal">⇥</button>
       </span>
@@ -70,6 +74,7 @@
 {% block guiones %}
 <script src="/static/xterm.js?v=1"></script>
 <script src="/static/addon-fit.js?v=1"></script>
-<script src="/static/espacio.js?v=11"></script>
+<script src="/static/archivos.js?v=1"></script>
+<script src="/static/espacio.js?v=12"></script>
 <script src="/static/terminal-tactil.js?v=2"></script>
 {% endblock %}

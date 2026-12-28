@@ -74,7 +74,7 @@ def test_claude_deja_un_pdf_suyo_y_dice_como_se_llama_alli(todo):
     assert hub.dejado == {"informe-final.pdf": b"%PDF-1"} and r["nombre"] == "informe-final.pdf" and r["bytes"] == 6
     assert "va en camino" in r["siguiente"] and "Díselo en el chat" in r["siguiente"]
     apunte = c.get("/api/bitacora").json()[-1]
-    assert "informe-final.pdf" in apunte["detalle"] and "Intercambio" in apunte["detalle"]
+    assert "informe-final.pdf" in apunte["detalle"] and apunte["dejado"] == "informe-final.pdf"
 
 
 @pytest.mark.parametrize("aviso,dice", [("apagado", "apagado"), ("secretario_parado", "no lo prometas"),

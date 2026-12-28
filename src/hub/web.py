@@ -2701,11 +2701,34 @@ def api_archivo_para_el_puente(request: Request, nombre: str):
         lambda: FileResponse(api.archivo_para_el_puente(nombre), media_type="application/octet-stream"))
 
 
+@app.get("/api/intercambio/puente/{cual}/{nombre}")
+def api_archivo_de_una_carpeta_del_puente(request: Request, cual: str, nombre: str):
+    """Para la pantalla del puente (544). Con la carpeta en la ruta y no en un
+    parámetro: un hub anterior lo ignoraría y daría la otra sin decir nada."""
+    if (rechazo := _solo_esta_maquina(request)) is not None:
+        return rechazo
+    return _respuesta_del_puente(
+        lambda: FileResponse(api.archivo_para_el_puente(nombre, cual), media_type="application/octet-stream"))
+
+
 @app.post("/api/intercambio/puente")
 def api_archivo_del_puente(request: Request, archivo: UploadFile = File(...)):
     """Lo que Claude le deja a la persona. El aviso lo manda el secretario, que
     ve la carpeta (`disparadores.por_archivo_del_puente`): aquí sólo se dice si
-    saldrá. `def`: leer y escribir hasta 64 MB es disco (C-0385)."""
+    saldrá."""
+    quedo = _guardar_del_puente(request, archivo, intercambio.PUENTE_DE_CLAUDE)
+    return quedo if isinstance(quedo, JSONResponse) else {**quedo, "enlace": "/intercambio", "aviso": api.aviso_de_archivo()}
+
+
+@app.post("/api/intercambio/puente/para-claude")
+def api_archivo_para_claude(request: Request, archivo: UploadFile = File(...)):
+    """Lo que ella sube para Claude desde la pantalla del puente (544): lo mismo
+    que en /intercambio con el destino «Puente KVM · para Claude»."""
+    return _guardar_del_puente(request, archivo, intercambio.PUENTE_PARA_CLAUDE)
+
+
+def _guardar_del_puente(request: Request, archivo: UploadFile, carpeta: str):
+    """`def` en quien la llama: leer y escribir hasta 64 MB es disco (C-0385)."""
     from . import opcionales
     if (rechazo := _solo_esta_maquina(request)) is not None:
         return rechazo
@@ -2714,10 +2737,10 @@ def api_archivo_del_puente(request: Request, archivo: UploadFile = File(...)):
     if (archivo.size or 0) > intercambio.LIMITE:
         return JSONResponse({"error": f"pasa del límite de {intercambio.tamano(intercambio.LIMITE)}"}, status_code=413)
     try:
-        quedo = intercambio.guardar(archivo.filename or "archivo", archivo.file.read(), intercambio.PUENTE_DE_CLAUDE)
+        quedo = intercambio.guardar(archivo.filename or "archivo", archivo.file.read(), carpeta)
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
-    return {"nombre": quedo.name, "bytes": quedo.stat().st_size, "enlace": "/intercambio", "aviso": api.aviso_de_archivo()}
+    return {"nombre": quedo.name, "bytes": quedo.stat().st_size}
 
 
 @app.post("/api/reuniones/miniatura/{n}")

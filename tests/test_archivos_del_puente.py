@@ -98,6 +98,21 @@ def test_lo_que_sube_la_persona_para_claude_lo_ve_y_lo_baja_y_nada_mas(cliente, 
         assert cliente.get(f"{RUTA}/{otro}").status_code == 404, otro
 
 
+def test_el_puente_ve_lo_que_dejo_claude_y_sube_para_el_sin_mezclarlos(cliente, encendido):
+    """Decisión 544: la pantalla del puente baja de las dos y sube sólo a la suya."""
+    _de_claude()
+    r = cliente.post(f"{RUTA}/para-claude", files={"archivo": ("del mac.xlsx", b"PK")})
+    assert r.json() == {"nombre": "del-mac.xlsx", "bytes": 2}, "sin «aviso»: no hay a quién avisar"
+    d = cliente.get(RUTA).json()
+    assert [a["nombre"] for a in d["de_claude"]] == ["informe.pdf"] and [a["nombre"] for a in d["archivos"]] == ["del-mac.xlsx"]
+    assert cliente.get(f"{RUTA}/de-claude/informe.pdf").content == b"%PDF-1"
+    assert cliente.get(f"{RUTA}/para-claude/del-mac.xlsx").content == b"PK"
+    for otro in ("para-claude/informe.pdf", "de-claude/del-mac.xlsx", "otra/informe.pdf", "_puente/informe.pdf",
+                 "de-claude/..%2Fpara-claude%2Fdel-mac.xlsx"):
+        assert cliente.get(f"{RUTA}/{otro}").status_code == 404, otro
+    assert cliente.post(f"{RUTA}/de-claude", files={"archivo": ("a", b"x")}).status_code == 405
+
+
 def test_uno_de_nombre_largo_subido_dos_veces_tambien_se_recoge(cliente, encendido):
     for datos in (b"uno", b"dos"):
         intercambio.guardar("a" * 116 + ".pdf", datos, intercambio.PUENTE_PARA_CLAUDE)
@@ -118,7 +133,9 @@ def test_ni_una_pagina_ni_nadie_de_fuera_pasa_por_esa_puerta(cliente, encendido,
     monkeypatch.setattr(web, "_ip", lambda r: "127.0.0.1")
     intercambio.guardar("a.pdf", b"x", intercambio.PUENTE_PARA_CLAUDE)
     for hacer in (lambda: cliente.get(RUTA, headers=cabeceras), lambda: cliente.get(f"{RUTA}/a.pdf", headers=cabeceras),
-                  lambda: cliente.post(RUTA, headers=cabeceras, files={"archivo": ("b.pdf", b"x")})):
+                  lambda: cliente.get(f"{RUTA}/para-claude/a.pdf", headers=cabeceras),
+                  lambda: cliente.post(RUTA, headers=cabeceras, files={"archivo": ("b.pdf", b"x")}),
+                  lambda: cliente.post(f"{RUTA}/para-claude", headers=cabeceras, files={"archivo": ("b.pdf", b"x")})):
         assert hacer().status_code in (400, 403)
     assert [a["archivo"] for a in intercambio.listar()] == ["a.pdf"]
 
@@ -126,8 +143,10 @@ def test_ni_una_pagina_ni_nadie_de_fuera_pasa_por_esa_puerta(cliente, encendido,
 def test_apagada_la_herramienta_no_hay_puerta_ni_destino(cliente):
     assert cliente.get(RUTA).status_code == 404
     assert cliente.get(f"{RUTA}/a.pdf").status_code == 404
-    r = cliente.post(RUTA, files={"archivo": ("a.pdf", b"x")})
-    assert r.status_code == 404 and "apagado" in r.json()["error"]
+    assert cliente.get(f"{RUTA}/de-claude/a.pdf").status_code == 404
+    for ruta in (RUTA, f"{RUTA}/para-claude"):
+        r = cliente.post(ruta, files={"archivo": ("a.pdf", b"x")})
+        assert r.status_code == 404 and "apagado" in r.json()["error"]
     con = web.conexion()
     assert "_puente" not in {d["valor"] for d in api.destinos_intercambio(con)}
     assert intercambio.destino(con, "_puente") == ""

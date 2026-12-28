@@ -554,6 +554,7 @@
   // ── avisos: lo que Claude deja listo para ti ────────────────────────────
   let ultima = null;
   let aviso = null;
+  // `ruta`, lo que se abre en el marco, o una función que lo enseña sin tocarlo.
   function avisar(texto, ruta, boton) {
     if (aviso) aviso.remove();
     aviso = document.createElement('div');
@@ -561,7 +562,10 @@
     const t = document.createElement('span'); t.textContent = texto;
     const ir = document.createElement('button'); ir.className = 'cta'; ir.textContent = boton;
     const cerrar = document.createElement('button'); cerrar.textContent = '×'; cerrar.title = 'Cerrar';
-    ir.onclick = () => { marco.src = ruta; verMarco(); aviso.remove(); aviso = null; };
+    ir.onclick = () => {
+      if (typeof ruta === 'function') ruta(); else { marco.src = ruta; verMarco(); }
+      aviso.remove(); aviso = null;
+    };
     cerrar.onclick = () => { aviso.remove(); aviso = null; };
     aviso.append(t, ir, cerrar);
     document.body.appendChild(aviso);
@@ -581,6 +585,10 @@
         if (e.tipo === 'propuesta' && e.cambio) avisar('Claude propone un cambio: ' + e.detalle, '/cambios/' + e.cambio, 'Revisar');
         else if (e.tipo === 'lectura' && e.lectura && /páginas$/.test(e.detalle)) avisar('Lectura capturada: ' + e.detalle, '/lecturas/' + e.lectura, 'Ver');
         else if (e.tipo === 'tramo' && e.cambio && /escrito/.test(e.detalle)) { /* el aviso llega al terminar */ }
+        else if (e.tipo === 'archivos' && e.dejado && window.PuenteArchivos) {
+          // Con el panel ya abierto, aparece en su lista.
+          if (!window.PuenteArchivos.refrescar()) avisar('Claude te dejó un archivo', window.PuenteArchivos.abrir, 'Ver');
+        }
         // Claude pide una reunión (decisión 494 del hub): en el panel se abre sola; desde otra página, el aviso.
         else if (e.tipo === 'reunion_pedida' && !enElPanel()) avisar('Claude te pide una reunión', '/panel', 'Elegir');
       }

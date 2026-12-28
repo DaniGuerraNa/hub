@@ -127,11 +127,11 @@ Todo se hace en **una sola pantalla: http://127.0.0.1:8794**.
      con macOS). Hace falta el firmware 0.5.9 o posterior; el puente enciende
      el audio del JetKVM al empezar cada reunión (la imagen se corta unos
      segundos) y lo apaga al terminar.
-   - **Pasar un archivo entre tú y Claude**, también con sólo el teléfono, por el
-     Intercambio del hub: «hazme un PDF con esto y déjamelo» y lo bajas de ahí
-     (con un aviso al teléfono, si el secretario del hub está en marcha); al
-     revés, súbelo al Intercambio eligiendo «Puente KVM · para Claude» y
-     dile que lo recoja. De aquí al Mac no va nada solo: lo pasas tú.
+   - **Pasar un archivo entre tú y Claude**, también con sólo el teléfono, en
+     **«Archivos»**, arriba en la pantalla: «hazme un PDF con esto y déjamelo» y lo
+     bajas de ahí (con un aviso al teléfono, si el secretario del hub está en
+     marcha); al revés, súbelo ahí y dile que lo recoja. Los guarda el hub, en su
+     Intercambio, y se ven también allí. De aquí al Mac no va nada solo: lo pasas tú.
 3. Pídele lo que necesites en la terminal. Lee el documento página a página;
    en la página de la lectura ves **cada captura junto a su transcripción** y la
    comprobación con la **huella** de la base.

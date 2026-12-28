@@ -3777,25 +3777,29 @@ def _exigir_puente() -> None:
 
 
 def archivos_para_el_puente() -> dict[str, Any]:
-    """Lo que la persona subió para el Claude del Puente KVM, lo más nuevo
-    primero: nombre, tamaño y cuándo. Sólo de su carpeta, y sin rutas."""
+    """Los archivos del Puente KVM, lo más nuevo primero: nombre, tamaño y
+    cuándo, sin rutas. En `archivos`, lo que la persona subió para su Claude; en
+    `de_claude`, lo que él le dejó a ella, que se lo enseña el puente (544)."""
     from . import intercambio as _intercambio
     _exigir_puente()
-    return {"archivos": [{"nombre": a["archivo"], "bytes": a["bytes"], "cuando": a["cuando"]}
-                         for a in _intercambio.listar(_intercambio.PUENTE_PARA_CLAUDE)
-                         if a["subcarpeta"] == _intercambio.PUENTE_PARA_CLAUDE]}
+    def de(carpeta: str) -> list[dict]:
+        return [{"nombre": a["archivo"], "bytes": a["bytes"], "cuando": a["cuando"]}
+                for a in _intercambio.listar(carpeta) if a["subcarpeta"] == carpeta]
+    return {"archivos": de(_intercambio.PUENTE_PARA_CLAUDE), "de_claude": de(_intercambio.PUENTE_DE_CLAUDE)}
 
 
-def archivo_para_el_puente(nombre: str) -> Path:
-    """Uno de esos, por su nombre tal cual. Se busca en la misma lista y no se
-    arma una ruta con lo que llega: lo que no se lista no se baja, y uno que
-    quedó como `…-2` con un nombre largo sí. `LookupError` si no está."""
+def archivo_para_el_puente(nombre: str, cual: str = "para-claude") -> Path:
+    """Uno de esos, por su nombre tal cual; `cual`, `para-claude` o `de-claude`.
+    Se busca en la misma lista y no se arma una ruta con lo que llega: lo que no
+    se lista no se baja, y uno que quedó como `…-2` con un nombre largo sí.
+    `LookupError` si no está."""
     from . import intercambio as _intercambio
     _exigir_puente()
-    for a in _intercambio.listar(_intercambio.PUENTE_PARA_CLAUDE):
-        if a["nombre"] == f"{_intercambio.PUENTE_PARA_CLAUDE}/{nombre}":
+    carpeta = {"para-claude": _intercambio.PUENTE_PARA_CLAUDE, "de-claude": _intercambio.PUENTE_DE_CLAUDE}.get(cual)
+    for a in _intercambio.listar(carpeta) if carpeta else ():
+        if a["nombre"] == f"{carpeta}/{nombre}":
             return Path(a["ruta"])
-    raise LookupError("no hay ningún archivo con ese nombre para Claude")
+    raise LookupError("no hay ningún archivo con ese nombre")
 
 
 def aviso_de_archivo() -> str:

@@ -78,6 +78,8 @@ DE_FUERA = frozenset({
     "GET /api/vigilancia", "POST /api/vigilancia", "POST /api/ocr", "POST /api/movil",
     "POST /api/reunion/empezar", "POST /api/reunion/parar",
     "GET /api/reuniones", "POST /api/reuniones/{id_}/compartir", "POST /api/reuniones/pedido/{id_}/cerrar",
+    # Sus archivos con Claude (544 del hub): sin la terminal, como ya puede en el Intercambio del hub.
+    "GET /api/archivos", "GET /api/archivos/{cual}/{nombre}", "POST /api/archivos",
     "POST /api/mediciones/preparar", "POST /api/mediciones/borrar",
 })
 #: Pide la terminal según lo que lleve el cuerpo: lo mira la propia ruta, con la

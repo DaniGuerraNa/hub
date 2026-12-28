@@ -11,6 +11,9 @@ Quien guarda, lista y sirve es el hub (`movil.al_hub`): el puente no conoce su
 carpeta. Aquí se decide qué puede salir —un archivo de `trabajo/`, y sólo de
 ahí— y dónde cae lo que entra. Las reuniones viven fuera de `trabajo/`, así que
 no pueden salir por aquí.
+
+Y la persona ve, baja y sube esos mismos archivos sin salir del puente (decisión
+544 del hub, C-0633): `/api/archivos`, sólo esas dos carpetas y sin borrar.
 """
 
 from __future__ import annotations
@@ -21,10 +24,14 @@ from pathlib import Path
 from . import config
 
 RUTA_HUB = "/api/intercambio/puente"
+#: Las dos carpetas, como las llama el hub en sus rutas (544).
+CARPETAS = ("de-claude", "para-claude")
 #: El límite del Intercambio del hub: se mira antes de leer el archivo entero.
 LIMITE = 64 * 1024 * 1024
 #: Lo que se tarda como mucho en pasar 64 MB por loopback y escribirlos.
 ESPERA_S = 60.0
+#: Lo que el formulario de una subida añade al archivo: separadores y cabeceras.
+MARGEN_FORMULARIO = 16 * 1024
 #: Los nombres que da el hub, ya limpios. Otra cosa no se le pide ni se escribe.
 _NOMBRE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,130}")
 
@@ -81,8 +88,8 @@ def guardar(nombre: str, datos: bytes) -> Path:
     raise NoSePuede(f"hay demasiados archivos llamados «{nombre}» en {base}")
 
 
-def lista(datos: object) -> list[dict]:
-    """La del hub, con sólo lo que Claude necesita y con nombres que valen."""
-    crudos = datos.get("archivos") if isinstance(datos, dict) else None
+def lista(datos: object, clave: str = "archivos") -> list[dict]:
+    """La del hub, con sólo lo que hace falta y con nombres que valen."""
+    crudos = datos.get(clave) if isinstance(datos, dict) else None
     return [{"nombre": a["nombre"], "bytes": a.get("bytes"), "cuando": a.get("cuando")}
             for a in crudos if isinstance(a, dict) and nombre_valido(a.get("nombre"))] if isinstance(crudos, list) else []

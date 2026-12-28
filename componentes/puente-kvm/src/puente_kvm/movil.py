@@ -156,7 +156,7 @@ async def al_hub(ruta: str, params: dict | None = None, cabeceras: dict | None =
     """El único cliente del puente hacia el hub: sus puertas para programas de
     esta máquina, que contestan sin `Origin` (no las pide un navegador). Lo
     usan la puerta del teléfono (el aparato), las reuniones para Claude
-    (decisión 494 del hub) y los archivos del Intercambio (543), lo único que
+    (decisión 494 del hub) y los archivos del Intercambio (543 y 544), lo único que
     le manda algo: un `POST` con `archivos`. Sin proxies del entorno ni redirecciones: va a
     127.0.0.1 y a nada más. Lanza `SinHub` si no contesta."""
     try:
@@ -165,6 +165,26 @@ async def al_hub(ruta: str, params: dict | None = None, cabeceras: dict | None =
                                    headers=cabeceras or {}, files=archivos)
     except httpx.HTTPError as e:
         raise SinHub(f"el hub no contesta en el puerto {PUERTO_HUB}: {type(e).__name__}") from None
+
+
+async def del_hub_por_trozos(ruta: str, espera: float, cabeceras: dict | None = None) -> httpx.Response:
+    """Lo mismo que `al_hub`, sin leer el cuerpo: hasta 64 MB para un teléfono
+    lento (544) serían minutos en la memoria del proceso que lleva el vídeo.
+    `espera` es por lectura. Quien lo pide lo cierra con `soltar_del_hub`."""
+    c = httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=espera)
+    try:
+        r = await c.send(c.build_request("GET", f"http://127.0.0.1:{PUERTO_HUB}{ruta}", headers=cabeceras or {}), stream=True)
+    except httpx.HTTPError as e:
+        await c.aclose()
+        raise SinHub(f"el hub no contesta en el puerto {PUERTO_HUB}: {type(e).__name__}") from None
+    r.extensions["puente.cliente"] = c
+    return r
+
+
+async def soltar_del_hub(r: httpx.Response) -> None:
+    await r.aclose()
+    if c := r.extensions.get("puente.cliente"):
+        await c.aclose()
 
 
 async def preguntar_al_hub(testigo: str, host: str) -> dict:

@@ -25,7 +25,7 @@ import threading
 import time
 from pathlib import Path
 
-from fastapi import Request
+from fastapi import Request, UploadFile
 
 PARTES = ("transcripcion", "resumen", "fotos")
 ID = re.compile(r"\d{8}-\d{6}-kvm")
@@ -46,6 +46,10 @@ class HubFalso:
         self.nombres = {"maquina.ejemplo.ts.net"}
         self.aparatos: dict[str, dict] = {}  # por testigo
         self.terminal = False
+        # La de los archivos (543 y 544): por carpeta, nombre → bytes.
+        self.archivos: dict[str, dict[str, bytes]] = {"de-claude": {}, "para-claude": {}}
+        self.archivos_de_antes = False  # como la 0.30.0: sólo la 543
+        self.enviado = 0  # de lo que se baja: cuánto ha salido ya
         self.caido = False  # contesta mal a todo, como un hub que se está actualizando
 
     def grabar(self, id_: str, titulo: str | None = "Revisión del cierre", estado: str = "hecho",
@@ -80,7 +84,7 @@ class HubFalso:
 
     def app(self):
         from fastapi import FastAPI
-        from fastapi.responses import JSONResponse, Response
+        from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 
         app = FastAPI()
 
@@ -103,6 +107,51 @@ class HubFalso:
 
         def existe(id_: str) -> bool:
             return bool(ID.fullmatch(id_)) and id_ in self.reuniones and (self.raiz / id_).is_dir()
+
+        def de_carpeta(cual: str) -> list[dict]:
+            return [{"nombre": n, "bytes": len(d), "cuando": "2026-12-27T10:00:00+00:00"}
+                    for n, d in self.archivos[cual].items()]
+
+        def por_trozos(datos: bytes):
+            async def trozos():
+                for i in range(0, len(datos), 65536):
+                    yield datos[i:i + 65536]
+                    self.enviado += len(datos[i:i + 65536])
+            return StreamingResponse(trozos(), headers={"Content-Length": str(len(datos))})
+
+        @app.get("/api/intercambio/puente")
+        async def archivos():
+            return {"archivos": de_carpeta("para-claude")} | (
+                {} if self.archivos_de_antes else {"de_claude": de_carpeta("de-claude")})
+
+        if not self.archivos_de_antes:
+            @app.get("/api/intercambio/puente/{cual}/{nombre}")
+            async def bajar(cual: str, nombre: str):
+                if nombre not in self.archivos.get(cual, {}):
+                    return JSONResponse({"error": "no hay ningún archivo con ese nombre"}, status_code=404)
+                datos = self.archivos[cual][nombre]
+                if len(datos) > 1_000_000:
+                    return por_trozos(datos)
+                ruta = self.raiz.parent / "intercambio" / cual / nombre  # como el hub: con `Range`
+                ruta.parent.mkdir(parents=True, exist_ok=True)
+                if not ruta.is_file() or ruta.read_bytes() != datos:  # su huella es de cuándo se escribió
+                    ruta.write_bytes(datos)
+                return FileResponse(ruta, media_type="application/octet-stream")
+
+            @app.post("/api/intercambio/puente/para-claude")
+            async def subir(archivo: UploadFile):
+                datos = await archivo.read()
+                if not datos:
+                    return JSONResponse({"error": "el archivo está vacío"}, status_code=400)
+                nombre = re.sub(r"[^A-Za-z0-9._-]+", "-", archivo.filename)
+                self.archivos["para-claude"][nombre] = datos
+                return {"nombre": nombre, "bytes": len(datos)}
+
+        @app.get("/api/intercambio/puente/{nombre}")
+        async def bajar_de_antes(nombre: str):
+            if nombre not in self.archivos["para-claude"]:
+                return JSONResponse({"error": "no hay ningún archivo con ese nombre para Claude"}, status_code=404)
+            return Response(self.archivos["para-claude"][nombre])
 
         @app.get("/api/reuniones/puente")
         async def lista():
