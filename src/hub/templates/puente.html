@@ -164,7 +164,7 @@
   </section>
   {% endif %}
 
-  {# Los avisos al teléfono que salen del puente (decisión 471): dos
+  {# Los avisos al teléfono que salen del puente (decisiones 471, 473 y 543):
      disparadores del secretario, que es quien los manda por Web Push. Lo
      que mira el puente se marca en su web (Ajustes); aquí sólo se elige
      si llega al teléfono. Formulario normal, sin JavaScript. #}
@@ -207,6 +207,17 @@
       </div>
       <div class="fila">{% if a.reuniones %}<button class="boton sutil" name="encendido" value="si">Guardar</button>
         <button class="boton" name="encendido" value="no">Apagar</button>{% else %}<button class="boton" name="encendido" value="si">Encender</button>{% endif %}</div>
+    </form>
+    <form method="post" action="/puente/avisos" class="puente-aviso">
+      <input type="hidden" name="clase" value="archivo">
+      <div class="pila">
+        <strong>Claude te dejó un archivo: {{ 'encendido' if a.archivo is defined else 'apagado' }}</strong>
+        <span class="tenue">Cuando le pides un archivo y te lo deja en el <a href="/intercambio">Intercambio</a>, para
+          que lo bajes. No dice cómo se llama ni lo que lleva. Para pasarle uno a él, súbelo ahí eligiendo
+          «Puente KVM · para Claude».</span>
+      </div>
+      <div class="fila">{% if a.archivo is defined %}<button class="boton" name="encendido" value="no">Apagar</button>
+        {%- else %}<button class="boton" name="encendido" value="si">Encender</button>{% endif %}</div>
     </form>
   </section>
 

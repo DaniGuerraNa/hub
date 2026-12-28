@@ -392,6 +392,8 @@ def una_vuelta(con: sqlite3.Connection, parar: threading.Event | None = None) ->
     # Lo nuevo en Teams que vio el Puente KVM (471): un GET a loopback de
     # 0,8 s como mucho, y sólo con un aviso del puente encendido.
     paso("puente", disparadores.por_puente)
+    # Lo que su Claude dejó en el Intercambio (543): mirar una carpeta del hub.
+    paso("archivo del puente", disparadores.por_archivo_del_puente)
     paso("consultas", consultas.atender)
     # Lo que dejaron sus proyectos en su cola (387): antes de la cuenta, para
     # que una pregunta suya salga en el globo en esta misma vuelta.

@@ -218,6 +218,10 @@ Es una carpeta **de paso**: lo que quieras conservar, guárdalo en tu proyecto.
   cae aquí solo, en la carpeta del proyecto y el slot de esa ventana.
 - **De una sesión a ti:** pídele a la sesión que lo copie en la carpeta de su
   proyecto (`intercambio/<proyecto>/`) y bájalo desde aquí.
+- **Con el Claude del Puente KVM**, si lo tienes encendido: lo que él te deja
+  sale en el grupo *Puente KVM · De Claude*, y te avisa al teléfono; para darle
+  algo, súbelo eligiendo «Puente KVM · para Claude» y dile que lo recoja. Es lo
+  único de aquí que él ve ([puente](15-puente-kvm.md)).
 
 Se agrupa como el resto del hub: **por proyecto y, dentro, por slot**, lo más
 nuevo primero. También se puede ver por **fecha**, **tipo**, **tema** (el

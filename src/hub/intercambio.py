@@ -80,6 +80,14 @@ REGISTRO_DE_PASO = ".de-paso.json"
 # Lo que no es de ningún proyecto: lo subido sin elegir, o lo de antes.
 SIN_PROYECTO = ""
 
+# Los archivos que pasan entre la persona y el Claude del Puente KVM (decisión
+# 543): lo que él le deja y lo que ella le sube. El puente es una herramienta
+# opcional, no un proyecto del registro, así que tiene su carpeta. De todo el
+# intercambio, su Claude sólo ve la segunda.
+PUENTE = "_puente"
+PUENTE_DE_CLAUDE = f"{PUENTE}/de-claude"
+PUENTE_PARA_CLAUDE = f"{PUENTE}/para-claude"
+
 
 def carpeta() -> Path:
     ruta = config.HUB_HOME / CARPETA
@@ -133,14 +141,17 @@ def destino(con: sqlite3.Connection, elegido: str = "", *, session: str = "",
             ventana: int | None = None, slot_id: int | None = None) -> str:
     """La subcarpeta `proyecto/slot` para lo que llega, o la raíz si no se sabe.
 
-    `elegido` es lo del formulario (`proyecto` o `proyecto:slot`). Desde la
+    `elegido` es lo del formulario (`proyecto`, `proyecto:slot` o `PUENTE`, lo
+    que se sube para el Claude del Puente KVM). Desde la
     terminal llega la ventana que se está mirando —según el último muestreo—,
     y si no consta, el slot con el que se abrió la página. Vive aquí y no en
     `api` (C-0102): decide dónde se escribe, y `api` es la costura de lectura;
     lo que lee de la base, lo lee por ella.
     """
-    from . import api
+    from . import api, opcionales
 
+    if elegido == PUENTE and opcionales.encendida("puente-kvm"):
+        return PUENTE_PARA_CLAUDE
     proyecto_id, _, slot_txt = (elegido or "").partition(":")
     if not proyecto_id and session:
         panel = next((p for p in api.paneles_abiertos(con)

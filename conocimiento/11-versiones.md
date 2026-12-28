@@ -118,7 +118,13 @@ git checkout <commit de antes>
 bash scripts/actualizar.sh --sin-bajar
 ```
 
-🔴 **El hub no vuelve atrás solo**, ni pone las copias en su sitio: hacerlo
+**Si el hub nuevo no arranca, vuelve solo al de antes**, y la pantalla
+Actualizaciones lo dice: puedes seguir usándolo, también desde el teléfono, sin
+hacer nada. No la vuelvas a intentar hasta que salga una versión arreglada. (Si
+la versión ya había cambiado algo tuyo con un paso propio, no vuelve solo: te
+dice cómo.)
+
+🔴 **Las copias de tus bases no las pone en su sitio nunca**: hacerlo
 pisaría lo que hayas escrito desde entonces. Casi nunca hacen falta; si el hub
 de antes no arranca con la base como quedó, cómo usarlas está en `INSTALAR.md`,
 «Volver a la versión anterior».

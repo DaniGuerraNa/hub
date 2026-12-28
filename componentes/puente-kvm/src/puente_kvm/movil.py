@@ -152,15 +152,17 @@ class SinHub(Exception):
 
 
 async def al_hub(ruta: str, params: dict | None = None, cabeceras: dict | None = None,
-                 espera: float = ESPERA_HUB_S) -> httpx.Response:
-    """El único cliente del puente hacia el hub: sus puertas de lectura, que sólo
-    contestan desde esta máquina y sin `Origin` (no las pide un navegador). Lo
-    usan la puerta del teléfono (el aparato) y las reuniones para Claude
-    (decisión 494 del hub). Sin proxies del entorno ni redirecciones: va a
+                 espera: float = ESPERA_HUB_S, metodo: str = "GET", archivos: dict | None = None) -> httpx.Response:
+    """El único cliente del puente hacia el hub: sus puertas para programas de
+    esta máquina, que contestan sin `Origin` (no las pide un navegador). Lo
+    usan la puerta del teléfono (el aparato), las reuniones para Claude
+    (decisión 494 del hub) y los archivos del Intercambio (543), lo único que
+    le manda algo: un `POST` con `archivos`. Sin proxies del entorno ni redirecciones: va a
     127.0.0.1 y a nada más. Lanza `SinHub` si no contesta."""
     try:
         async with httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=espera) as c:
-            return await c.get(f"http://127.0.0.1:{PUERTO_HUB}{ruta}", params=params, headers=cabeceras or {})
+            return await c.request(metodo, f"http://127.0.0.1:{PUERTO_HUB}{ruta}", params=params,
+                                   headers=cabeceras or {}, files=archivos)
     except httpx.HTTPError as e:
         raise SinHub(f"el hub no contesta en el puerto {PUERTO_HUB}: {type(e).__name__}") from None
 

@@ -2632,8 +2632,13 @@ def _intercambio_por_proyecto(con: sqlite3.Connection, archivos: list[dict]) -> 
     slots = {f["id"]: f["nombre"] for f in con.execute("SELECT id, nombre FROM slot")}
     arbol: dict[str, dict[str, list[dict]]] = {}
     titulos: dict[str, str] = {}
+    del_puente = {_intercambio.PUENTE_DE_CLAUDE: "De Claude", _intercambio.PUENTE_PARA_CLAUDE: "Para Claude"}
     for a in archivos:   # ya vienen ordenados, lo más nuevo primero
         tramos = a.get("tramos") or []
+        if (carpeta := "/".join(tramos[:2])) in del_puente:
+            titulos[_intercambio.PUENTE] = "Puente KVM"
+            arbol.setdefault(_intercambio.PUENTE, {}).setdefault(del_puente[carpeta], []).append(a)
+            continue
         proyecto = tramos[0] if tramos and tramos[0] in proyectos else ""
         seccion = "Sin slot"
         if proyecto and len(tramos) > 1:
@@ -2659,8 +2664,14 @@ def _intercambio_por_proyecto(con: sqlite3.Connection, archivos: list[dict]) -> 
 
 
 def destinos_intercambio(con: sqlite3.Connection) -> list[dict]:
-    """Dónde se puede dejar lo que se sube: cada proyecto, y cada slot suyo."""
+    """Dónde se puede dejar lo que se sube: cada proyecto, y cada slot suyo. Y,
+    con el Puente KVM encendido, su Claude (543): el primero, que es un encargo
+    y no un sitio donde guardar."""
+    from . import intercambio as _intercambio
+
     destinos = []
+    if _opcionales.encendida("puente-kvm"):
+        destinos.append({"valor": _intercambio.PUENTE, "etiqueta": "Puente KVM · para Claude"})
     for p in con.execute("SELECT id, nombre FROM proyecto WHERE status != 'archivado' "
                          "AND tipo = 'proyecto' ORDER BY nombre"):
         destinos.append({"valor": p["id"], "etiqueta": p["nombre"]})
@@ -3756,6 +3767,53 @@ def _partes_para_el_puente(id_: str) -> frozenset[str]:
     if not partes:
         raise PermissionError("no compartida")
     return partes
+
+
+# ── los archivos del Claude del puente (decisión 543) ──
+
+def _exigir_puente() -> None:
+    if not _opcionales.encendida("puente-kvm"):
+        raise LookupError("el Puente KVM está apagado en el hub")
+
+
+def archivos_para_el_puente() -> dict[str, Any]:
+    """Lo que la persona subió para el Claude del Puente KVM, lo más nuevo
+    primero: nombre, tamaño y cuándo. Sólo de su carpeta, y sin rutas."""
+    from . import intercambio as _intercambio
+    _exigir_puente()
+    return {"archivos": [{"nombre": a["archivo"], "bytes": a["bytes"], "cuando": a["cuando"]}
+                         for a in _intercambio.listar(_intercambio.PUENTE_PARA_CLAUDE)
+                         if a["subcarpeta"] == _intercambio.PUENTE_PARA_CLAUDE]}
+
+
+def archivo_para_el_puente(nombre: str) -> Path:
+    """Uno de esos, por su nombre tal cual. Se busca en la misma lista y no se
+    arma una ruta con lo que llega: lo que no se lista no se baja, y uno que
+    quedó como `…-2` con un nombre largo sí. `LookupError` si no está."""
+    from . import intercambio as _intercambio
+    _exigir_puente()
+    for a in _intercambio.listar(_intercambio.PUENTE_PARA_CLAUDE):
+        if a["nombre"] == f"{_intercambio.PUENTE_PARA_CLAUDE}/{nombre}":
+            return Path(a["ruta"])
+    raise LookupError("no hay ningún archivo con ese nombre para Claude")
+
+
+def aviso_de_archivo() -> str:
+    """Qué será del aviso al teléfono de un archivo recién dejado, para que
+    Claude no prometa uno que no va a salir: `en_camino`, `apagado` (lo apagó
+    ella en /puente), `secretario_parado` (es quien lo manda) o `sin_canal` (el
+    último aviso no salió: ningún aparato los tiene activados)."""
+    from . import avisos as _avisos
+    from .secretario import disparadores as _disp
+    if "archivo" not in _disp.de_puente():
+        return "apagado"
+    if not _avisos.secretario_late():
+        return "secretario_parado"
+    from .secretario import memoria as _memoria
+    try:
+        return "sin_canal" if _memoria.leer_sin_abrir("avisos_error") else "en_camino"
+    except sqlite3.Error:
+        return "secretario_parado"
 
 
 def reuniones_del_puente(n: int = 50) -> dict[str, Any]:

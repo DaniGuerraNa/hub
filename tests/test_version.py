@@ -708,6 +708,126 @@ def test_si_el_muestreo_no_late_tras_reiniciarlo_la_actualizacion_falla_y_dice_c
     assert "Volver a la versión anterior" in r.stderr
 
 
+# ── volver solo si la web nueva no contesta (C-0632, decisión 543) ───────────
+
+@pytest.fixture
+def web_segun_el_codigo(systemd_falso, tmp_path):
+    """La web contesta según lo que haya en el clon: si trae `ROTA`, no. Y un
+    commit publicado por delante que la trae, con otro `actualizar.sh`."""
+    destino, casa, entorno, d = systemd_falso
+    (d / "bin" / "curl").write_text(f"#!/bin/sh\necho \"$*\" >> {d}/curl\n"
+                                    f"[ -e '{destino}/ROTA' ] && {{ printf 000; exit 7; }}\nprintf 200\n")
+    (d / "late").write_text("")
+    (destino / "ROTA").write_text("no arranca\n")
+    _git("add", "ROTA", cwd=destino)
+    antes = _publicada_un_commit_por_delante(destino, tmp_path)
+    assert not (destino / "ROTA").exists()
+    unidades = Path(entorno["XDG_CONFIG_HOME"]) / "systemd" / "user"
+    return destino, casa, {**entorno, "HUB_ESPERA_WEB": "1"}, d, antes, unidades
+
+
+def _reinicios(d: Path) -> list[str]:
+    return [o.removeprefix("--user restart ") for o in _ordenes(d) if o.startswith("--user restart ")]
+
+
+def test_si_la_web_nueva_no_contesta_vuelve_sola_a_la_de_antes_y_no_toca_nada_mas(web_segun_el_codigo):
+    """Quien actualiza puede estar lejos, con un teléfono que entra por esa web."""
+    destino, casa, entorno, d, antes, unidades = web_segun_el_codigo
+    unidad = (unidades / "hub-web.service").read_text()
+
+    r = _correr(destino / "scripts" / "actualizar.sh", entorno, cwd=destino)
+
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "el actualizador también cambió" in r.stdout
+    assert _git("rev-parse", "HEAD", cwd=destino).strip() == antes
+    assert _git("rev-parse", "--abbrev-ref", "HEAD", cwd=destino).strip() == "main", "en su rama: la próxima avanza"
+    assert _git("status", "--porcelain", "--untracked-files=no", cwd=destino).strip() == ""
+    assert (unidades / "hub-web.service").read_text() == unidad
+    assert _reinicios(d) == ["hub-web", "hub-web"], "ni otro servicio ni el puente, y una sola vuelta"
+    assert not (casa / "version.json").exists()
+    assert "ha vuelto solo" in r.stdout and "puedes seguir usándolo" in r.stdout
+    assert "Para volver a como estaba" not in r.stderr, "ya volvió: no hay órdenes que escribir"
+    assert "--max-time" in (d / "curl").read_text()
+    assert "No pulses «Actualizar»" in r.stdout
+    assert (r.stdout + r.stderr).count("Apuntado un informe") <= 1
+
+
+def test_si_otro_git_tiene_el_indice_cogido_insiste_y_vuelve_igual(web_segun_el_codigo):
+    """El muestreo mira los repos con git mientras se actualiza: rendirse a la
+    primera dejaba la web caída."""
+    destino, casa, entorno, d, antes, _ = web_segun_el_codigo
+    # El candado aparece al reiniciar la web y se suelta a los tres segundos.
+    falso = d / "bin" / "systemctl"
+    falso.write_text(falso.read_text().replace("  restart)", f"""  restart)
+    if [ ! -e "$d/una" ]; then : > "$d/una"; : > '{destino}/.git/index.lock'
+      (sleep 3; rm -f '{destino}/.git/index.lock') >/dev/null 2>&1 & fi""", 1))
+    r = _correr(destino / "scripts" / "actualizar.sh", entorno, cwd=destino)
+    assert "ha vuelto solo" in r.stdout, r.stdout + r.stderr
+    assert _git("rev-parse", "HEAD", cwd=destino).strip() == antes
+
+
+def test_despues_de_volver_sola_la_version_arreglada_entra_como_siempre(web_segun_el_codigo, tmp_path):
+    destino, casa, entorno, d, antes, _ = web_segun_el_codigo
+    guion = destino / "scripts" / "actualizar.sh"
+    assert _correr(guion, entorno, cwd=destino).returncode == 1
+    # Quien publica la arregla.
+    taller = tmp_path / "taller"
+    _git("clone", "-q", str(tmp_path / "publicado.git"), str(taller), cwd=tmp_path)
+    _git("rm", "-q", "ROTA", cwd=taller)
+    _git("-c", "user.name=x", "-c", "user.email=x@x", "commit", "-qm", "arreglada", cwd=taller)
+    _git("push", "-q", "origin", "HEAD:main", cwd=taller)
+
+    r = _correr(guion, entorno, cwd=destino)
+
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert _git("rev-parse", "HEAD", cwd=destino) == _git("rev-parse", "HEAD", cwd=taller)
+    assert (casa / "version.json").exists()
+
+
+def test_si_la_de_antes_tampoco_contesta_lo_intenta_una_vez_y_dice_como_volver(web_segun_el_codigo):
+    destino, casa, entorno, d, antes, _ = web_segun_el_codigo
+    (d / "bin" / "curl").write_text("#!/bin/sh\nprintf 000\nexit 7\n")
+    r = _correr(destino / "scripts" / "actualizar.sh", entorno, cwd=destino)
+    assert r.returncode == 1 and _reinicios(d) == ["hub-web", "hub-web"]
+    assert "la de antes tampoco contesta" in r.stderr and "ha vuelto solo" not in r.stdout
+    assert _git("rev-parse", "HEAD", cwd=destino).strip() == antes
+
+
+def test_sin_haber_bajado_nada_no_se_mueve_el_codigo_de_quien_desarrolla(web_segun_el_codigo):
+    """Con `--sin-bajar` puede haber commits que no están en ninguna otra parte."""
+    destino, casa, entorno, d, antes, _ = web_segun_el_codigo
+    _git("merge", "-q", "--ff-only", "origin/main", cwd=destino)
+    mio = _git("rev-parse", "HEAD", cwd=destino)
+    r = _correr(destino / "scripts" / "actualizar.sh", entorno, "--sin-bajar", cwd=destino)
+    assert r.returncode == 1 and _reinicios(d) == ["hub-web"]
+    assert _git("rev-parse", "HEAD", cwd=destino) == mio and "Para volver a como estaba" in r.stderr
+
+
+def test_con_un_paso_de_version_ya_corrido_no_vuelve_sola(web_segun_el_codigo):
+    destino, casa, entorno, d, antes, _ = web_segun_el_codigo
+    _git("merge", "-q", "--ff-only", "origin/main", cwd=destino)
+    (casa / "version.json").write_text(json.dumps({"version": "0.1.0"}))
+    (destino / "scripts" / "migraciones" / "0.2.0.sh").write_text("exit 0\n")
+    r = _correr(destino / "scripts" / "actualizar.sh", {**entorno, "HUB_ACTUALIZA_DESDE": antes},
+                "--sin-bajar", cwd=destino)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "ninguno que aplicar" not in r.stdout, "esta prueba necesita que corra alguno"
+    assert _reinicios(d) == ["hub-web"] and _git("rev-parse", "HEAD", cwd=destino).strip() != antes
+    assert "Para volver a como estaba" in r.stderr
+
+
+def test_si_falla_antes_de_reiniciar_nada_el_codigo_vuelve_y_el_hub_ni_se_entera(web_segun_el_codigo):
+    """Las pantallas se leen del disco: con el código nuevo ahí y el viejo en
+    memoria, el hub que seguía en marcha se quedaba a medias."""
+    destino, casa, entorno, d, antes, _ = web_segun_el_codigo
+    (casa / "hub.db").write_text("esto no es una base")
+    r = _correr(destino / "scripts" / "actualizar.sh", entorno, cwd=destino)
+    assert r.returncode == 1 and "no se pudieron copiar las bases" in r.stderr
+    assert _git("rev-parse", "HEAD", cwd=destino).strip() == antes and _reinicios(d) == []
+    assert "el hub no se ha tocado y sigue funcionando" in r.stderr
+    assert "Para volver a como estaba" not in r.stderr
+
+
 def test_con_el_muestreo_latiendo_se_apunta_la_version_y_cada_servicio_dice_como_quedo(systemd_falso):
     """El secretario que arranca pero aún no late sólo avisa: su primer
     latido puede tardar un minuto."""

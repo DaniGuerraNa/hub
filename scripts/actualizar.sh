@@ -27,11 +27,21 @@
 # (`antes-hub-<fecha>.db`, `antes-secretario-<fecha>.db`, C-0448), además de
 # la copia diaria (decisión 277). Si algo falla, para ahí y lo dice: la
 # versión no se apunta como instalada hasta el final, así que volver a correrlo
-# retoma. Desde el paso 4, además, dice cómo volver a como estaba; no vuelve
-# solo (INSTALAR.md, «Volver a la versión anterior»).
+# retoma. Desde el paso 4, además, dice cómo volver a como estaba
+# (INSTALAR.md, «Volver a la versión anterior»).
+#
+# 🔴 Y hay dos cosas que deshace solo, una vez y sin tocar ninguna base
+# (decisión 543): si falla antes de reiniciar nada, el código recién bajado
+# vuelve a donde estaba, y el hub sigue como si nada; y si la web nueva no
+# contesta, vuelven el código, el entorno y la web de antes. Quien actualiza
+# puede estar lejos de esta máquina, con sólo un teléfono que entra por esa web.
+# Con un paso de versión ya corrido no: el código de antes podría no entender
+# lo que dejó, y entonces sólo dice cómo volver.
 #
 #   HUB_ESPERA_SENAL    segundos que se espera a que el muestreo y el
 #                       secretario den señales tras reiniciarlos (60)
+#   HUB_ESPERA_WEB      segundos que se espera a que la web conteste tras
+#                       reiniciarla, antes de volver a la de antes (90)
 set -euo pipefail
 # `--frozen` en cada `uv` (decisión 497): el lock tal cual, nunca reescrito.
 # Como opción y no como `UV_FROZEN` exportado, que heredarían el hub, su tmux
@@ -53,6 +63,7 @@ ojo()  { printf '  ⚠ %s\n' "$*"; }
 mal()  { printf '  ✗ %s\n' "$*" >&2; }
 version() { (cd "$RAIZ" && HUB_HOME="$HUB_HOME" uv run --frozen --quiet python -m hub.version "$@"); }
 ESPERA_SENAL=${HUB_ESPERA_SENAL:-60}
+ESPERA_WEB=${HUB_ESPERA_WEB:-90}
 
 # Lo que hace falta para decir cómo volver si algo falla desde el paso 4
 # (C-0448): el commit en el que estaba el clon antes de bajar y dónde quedaron
@@ -60,6 +71,11 @@ ESPERA_SENAL=${HUB_ESPERA_SENAL:-60}
 DESDE=""
 COPIAS=""
 VOLVER=0
+# Para volver solo (decisión 543): si ya corrió algún paso de versión, si se
+# regeneraron los servicios y si ya se le pidió a la web que se reinicie.
+MIGRADO=0
+UNIDADES_TOCADAS=0
+WEB_TOCADA=0
 
 # La versión que declara el código de un commit (la de `[project]`).
 version_de() {
@@ -112,6 +128,83 @@ como_volver() {
   } >&2
 }
 
+# ── volver solo (decisión 543) ──────────────────────────────────────────────
+
+# Si se puede devolver el código a donde estaba: sólo al commit del que esta
+# misma vuelta bajó (con `--sin-bajar` a secas no hay ninguno: ahí puede haber
+# commits de quien desarrolla), que tiene que ser anterior al de ahora.
+puede_volver() {
+  [ -n "$DESDE" ] && [ "$MIGRADO" -eq 0 ] \
+    && [ "$DESDE" != "$(git -C "$RAIZ" rev-parse HEAD 2>/dev/null || true)" ] \
+    && git -C "$RAIZ" merge-base --is-ancestor "$DESDE" HEAD 2>/dev/null
+}
+
+# El código y el entorno de antes. `--keep` se niega si pisara algo sin guardar,
+# y deja la rama puesta: la actualización siguiente avanza como siempre.
+# Varios intentos: si justo ahora otro git tiene el índice cogido (el muestreo
+# mira el estado de los repos), rendirse a la primera dejaba la web caída.
+codigo_de_antes() {
+  local n=0
+  until git -C "$RAIZ" reset -q --keep "$DESDE"; do
+    n=$((n + 1))
+    [ "$n" -lt 20 ] || return 1
+    sleep 1
+  done
+  (cd "$RAIZ" && if command -v timeout >/dev/null 2>&1; then timeout 180 uv sync --frozen --quiet; else uv sync --frozen --quiet; fi) \
+    || ojo "no se pudo rehacer el entorno de antes: sigo con el que hay"
+}
+
+# Si la web contesta antes de <segundos>. Con tope por intento: una que acepta
+# la conexión y no dice nada también es una que no contesta.
+contesta_web() {
+  local fin=$((SECONDS + $1)) codigo
+  while :; do
+    codigo=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "http://$HUB_HOST:$HUB_PORT/guia" 2>/dev/null || true)
+    [ "$codigo" = "200" ] && return 0
+    [ "$SECONDS" -ge "$fin" ] && return 1
+    sleep 1
+  done
+}
+
+servicios_de_antes() {
+  [ "$UNIDADES_TOCADAS" -eq 1 ] || return 0
+  cp -p "$UNIDADES_ANTES"/*.service "$UNIDADES"/ || ojo "no se pudieron devolver los servicios de antes"
+  systemctl --user daemon-reload || true
+}
+
+# La web nueva no arranca: vuelve la de antes. Una sola vez, y sólo la web: es
+# la primera que se reinicia, así que lo demás sigue en marcha con lo suyo.
+volver_sola() {
+  local de=$nueva a
+  puede_volver || return 1
+  a=$(version_de "$DESDE")
+  # El informe, antes de devolver el código: lee del disco de qué versión es.
+  informar "$CLASE_FALLO" "$PASO_FALLO" "$CAUSA_FALLO" "$DE_FALLO" "$ORDEN_FALLO" 1
+  PASO_FALLO=""
+  ojo "vuelvo solo a la versión de antes${a:+ (la $a)}"
+  codigo_de_antes || { mal "no se pudo devolver el código"; return 1; }
+  servicios_de_antes
+  systemctl --user reset-failed hub-web 2>/dev/null || true
+  systemctl --user restart hub-web || true
+  if ! contesta_web "$ESPERA_WEB"; then
+    mal "la de antes tampoco contesta"
+    return 1
+  fi
+  VOLVER=0
+  printf '\n\033[1mLa %s no arrancó. El hub ha vuelto solo a la %s y contesta: puedes seguir usándolo.\033[0m\n' "$de" "${a:-de antes}"
+  printf 'No hace falta que hagas nada. No pulses «Actualizar» ni «Resolver con Claude» hasta que salga otra versión.\n'
+}
+
+# Falló antes de reiniciar nada: el hub sigue en marcha con el código de antes en
+# memoria, pero sus pantallas se leen del disco, donde ya está el nuevo.
+deshacer_bajada() {
+  [ "$WEB_TOCADA" -eq 0 ] && puede_volver && codigo_de_antes >&2 || return 0
+  servicios_de_antes >&2
+  VOLVER=0
+  printf '\n  · El código ha vuelto a la versión de antes: el hub no se ha tocado y sigue funcionando.\n' >&2
+  printf '    Arregla lo que diga arriba y vuelve a actualizar.\n' >&2
+}
+
 # 🔴 Un informe de cada fallo (C-0510, decisión 475): en qué paso iba, qué
 # orden falló —sólo su nombre y opciones conocidas— y, si se sabe, por qué. Lo
 # arma `scripts/informe.sh` desde una lista blanca: sin rutas, sin nombres, sin
@@ -131,7 +224,7 @@ informar() {
 }
 trap '[ -n "$ORDEN_FALLO" ] || ORDEN_FALLO=$BASH_COMMAND' ERR
 # 130 y 143 son Ctrl+C y una parada pedida: lo paró alguien, no es un fallo.
-trap 'rc=$?; if [ "$rc" -ne 0 ] && [ "$rc" -ne 130 ] && [ "$rc" -ne 143 ] && [ -n "$PASO_FALLO" ]; then informar "$CLASE_FALLO" "$PASO_FALLO" "$CAUSA_FALLO" "$DE_FALLO" "$ORDEN_FALLO" "$rc"; fi; if [ "$rc" -ne 0 ] && [ "$VOLVER" -eq 1 ]; then como_volver; fi; exit $rc' EXIT
+trap 'rc=$?; if [ "$rc" -ne 0 ] && [ "$rc" -ne 130 ] && [ "$rc" -ne 143 ] && [ -n "$PASO_FALLO" ]; then informar "$CLASE_FALLO" "$PASO_FALLO" "$CAUSA_FALLO" "$DE_FALLO" "$ORDEN_FALLO" "$rc"; fi; if [ "$rc" -ne 0 ]; then deshacer_bajada; fi; if [ "$rc" -ne 0 ] && [ "$VOLVER" -eq 1 ]; then como_volver; fi; exit $rc' EXIT
 
 # shellcheck source=lib/unidades.sh
 . "$RAIZ/scripts/lib/unidades.sh"
@@ -153,6 +246,7 @@ export HUB_HOME
 # shellcheck source=lib/loopback.sh
 . "$RAIZ/scripts/lib/loopback.sh"
 exigir_loopback "$HUB_HOST"
+UNIDADES_ANTES=$HUB_HOME/actualizacion/unidades-antes
 
 paso "1/7 · El clon"
 fase clon
@@ -279,6 +373,7 @@ pasos=$(version migraciones "$antes" "$nueva" "$RAIZ/scripts/migraciones")
 if [ -z "$pasos" ]; then
   bien "ninguno que aplicar"
 else
+  MIGRADO=1
   while IFS= read -r guion; do
     printf '  → %s\n' "$(basename "$guion" .sh)"
     if ! RAIZ="$RAIZ" HUB_HOME="$HUB_HOME" bash "$guion"; then
@@ -294,6 +389,12 @@ fi
 paso "5/7 · Servicios"
 fase servicios
 if [ "$CON_SERVICIOS" -eq 1 ]; then
+  # Los servicios de antes, aparte y enteros, por si la web nueva no contesta.
+  # No vale el `.antes` de al lado: guarda lo que alguien retocó a mano.
+  rm -rf "$UNIDADES_ANTES"
+  mkdir -p "$UNIDADES_ANTES"
+  cp -p "$UNIDADES"/hub-*.service "$UNIDADES_ANTES"/
+  UNIDADES_TOCADAS=1
   generar_unidades
   systemctl --user daemon-reload
   # Sólo los que estaban en marcha: actualizar no enciende el canal ni los
@@ -301,6 +402,7 @@ if [ "$CON_SERVICIOS" -eq 1 ]; then
   reiniciados=""
   for servicio in $SERVICIOS_HUB; do
     if systemctl --user is-active --quiet "$servicio"; then
+      [ "$servicio" != "hub-web" ] || WEB_TOCADA=1
       if ! systemctl --user restart "$servicio"; then
         # 🔴 Sólo la web y el muestreo impiden la versión (C-0509, decisión
         # 479; enmienda la C-0448): sin ellos no hay hub, ni vuelve nada tras
@@ -310,11 +412,21 @@ if [ "$CON_SERVICIOS" -eq 1 ]; then
           CAUSA_FALLO=servicio_no_arranca; ORDEN_FALLO="systemctl --user restart"
           mal "$servicio no se pudo reiniciar; la versión NO se apunta"
           printf '    journalctl --user -u %s -n 40 --no-pager\n' "$servicio" >&2
+          [ "$servicio" != "hub-web" ] || volver_sola || true
           exit 1
         fi
         ojo "$servicio no se pudo reiniciar: la actualización sigue, y en el hub (Máquina) tienes un botón para arrancarlo"
         informar servicio no_arranca servicio_no_arranca "$servicio" "systemctl --user restart" 1
         continue
+      fi
+      # 🔴 La web, antes de tocar nada más (decisión 543): `restart` sale bien
+      # aunque el proceso muera después, y es por donde entra quien está lejos.
+      if [ "$servicio" = "hub-web" ] && ! contesta_web "$ESPERA_WEB"; then
+        CAUSA_FALLO=no_contesta; ORDEN_FALLO="systemctl --user restart"
+        mal "hub-web se reinició y no contesta en $ESPERA_WEB s; la versión NO se apunta"
+        printf '    journalctl --user -u hub-web -n 40 --no-pager\n' >&2
+        volver_sola || true
+        exit 1
       fi
       reiniciados="$reiniciados $servicio"
       bien "$servicio reiniciado"
@@ -365,7 +477,7 @@ if [ "$CON_SERVICIOS" -eq 1 ]; then
   url="http://$HUB_HOST:$HUB_PORT"
   codigo=""
   for _ in $(seq 1 40); do
-    codigo=$(curl -s -o /dev/null -w '%{http_code}' "$url/guia" || true)
+    codigo=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$url/guia" || true)
     [ "$codigo" = "200" ] && break
     sleep 0.5
   done
@@ -435,6 +547,7 @@ version registrar "$nueva"
 # Instalada: lo que falle de aquí en adelante (enseñar las novedades) no es
 # motivo para volver a ninguna parte.
 VOLVER=0
+DESDE=""
 PASO_FALLO=""
 bien "instalada la $nueva"
 

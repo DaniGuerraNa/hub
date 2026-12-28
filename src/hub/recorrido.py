@@ -86,6 +86,8 @@ NO_SE_VISITAN = {
     "/api/reuniones/puente": "la pide el Puente KVM, no una pantalla: un navegador recibe 403 a propósito (494)",
     "/api/reuniones/puente/{id_}": "la pide el Puente KVM, no una pantalla: un navegador recibe 403 a propósito (494)",
     "/api/reuniones/puente/{id_}/foto/{segundo}": "la pide el Puente KVM, no una pantalla (494)",
+    "/api/intercambio/puente": "la pide el Puente KVM, no una pantalla (543)",
+    "/api/intercambio/puente/{nombre}": "la pide el Puente KVM, no una pantalla (543)",
     # Lo que sirve es de quien las dibuja, no del hub: una antigua que pida algo
     # a un CDN lo tiene cortado por su CSP a propósito, y el recorrido lo
     # contaría como un fallo del hub. En el producto, además, no hay carpeta.

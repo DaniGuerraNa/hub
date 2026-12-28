@@ -156,11 +156,12 @@ def test_encender_y_apagar_desde_la_pantalla_no_toca_los_demas_disparadores(ence
     r = c.post("/puente/avisos", data={"clase": "teams", "encendido": "si", "pausa": "7"}, headers=ORIGEN,
                follow_redirects=False)
     assert r.status_code == 303 and "fugaz=1" in r.headers["location"]
-    assert disparadores.de_puente() == {"teams": {"pausa": 7}}
+    # «archivo» viene encendido de fábrica (543).
+    assert disparadores.de_puente() == {"teams": {"pausa": 7}, "archivo": {}}
     pagina = c.get("/puente").text
     assert "Algo nuevo en Teams: encendido" in pagina and "No puedo ver tu Mac: apagado" in pagina
     c.post("/puente/avisos", data={"clase": "teams", "encendido": "no"}, headers=ORIGEN)
-    assert disparadores.de_puente() == {}
+    assert disparadores.de_puente() == {"archivo": {}}
     assert [d["nombre"] for d in disparadores.leer()] == ["resumen"]
     # Un aviso que no es de la lista no se guarda.
     r = c.post("/puente/avisos", data={"clase": "otra", "encendido": "si"}, headers=ORIGEN, follow_redirects=False)

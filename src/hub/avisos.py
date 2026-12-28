@@ -356,6 +356,12 @@ def latido_secretario() -> tuple[bool, str | None]:
         return True, None
 
 
+def secretario_late(limite: int = UMBRALES["secretario-caido"]) -> bool:
+    """Si hay quien mande por la app: sin él, lo que espera no saldría."""
+    activo, ultimo = latido_secretario()
+    return bool(activo and ultimo and _minutos(ultimo, ahora()) < limite)
+
+
 def _del_secretario(
     con: sqlite3.Connection, momento: str, limite: int, arranque: str,
     latido: Callable[[], tuple[bool, str | None]],

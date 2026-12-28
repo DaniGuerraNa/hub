@@ -36,7 +36,9 @@ de la pantalla **Actualizaciones** (`/actualizaciones`), que hace lo mismo que
   proyecto del usuario. Correr los pasos a mano para saltarse alguno deja la
   instalación a medias.
 - **Si `actualizar.sh` falla, no vuelvas atrás ni restaures nada por tu
-  cuenta.** Al final dice «Para volver a como estaba»: el commit de antes y
+  cuenta.** Mira primero cómo acabó: si la web nueva no contestaba, ya volvió
+  solo a la de antes y lo dice; no hay nada que deshacer, y no se reintenta
+  hasta que salga otra versión. Si no, al final dice «Para volver a como estaba»: el commit de antes y
   dónde quedaron las copias de las bases (`antes-hub-<fecha>.db`,
   `antes-secretario-<fecha>.db`). Explícale qué falló y qué haría cada
   opción —arreglar y reintentar, o volver con esos comandos—, y lo decide.

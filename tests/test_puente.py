@@ -219,6 +219,10 @@ def hub_sembrado(tmp_path, monkeypatch, request):
     yield tmp_path
 
 
+#: Lo otro que añade encendida: dónde subir un archivo para su Claude (543).
+PARA_CLAUDE = '<option value="_puente">Puente KVM · para Claude</option>'
+
+
 def test_apagada_ninguna_pantalla_lo_nombra_y_encendida_solo_suma_su_entrada_del_rail(hub_sembrado):
     """La promesa de «apagada no se nota», medida pantalla a pantalla: apagada,
     ni un enlace ni su nombre fuera de la Guía y de su propia dirección; y
@@ -241,13 +245,13 @@ def test_apagada_ninguna_pantalla_lo_nombra_y_encendida_solo_suma_su_entrada_del
             continue
         vistas += 1
         assert len(_ENTRADA.findall(encendida)) == 1, f"{ruta}: la entrada del raíl no sale una vez"
-        sin_ella = _sin_su_entrada(encendida, ruta)
+        sin_ella = _sin_su_entrada(encendida, ruta).replace(PARA_CLAUDE, "")
         if sin_ella != _sin_su_entrada(apagadas[ruta], ruta):
             # Lo que cuenta segundos («hace 4 s») cambia entre peticiones.
             opcionales.poner("puente-kvm", False)
             apagadas[ruta] = _pintar(ruta)
             opcionales.poner("puente-kvm", True)
-            sin_ella = _sin_su_entrada(_pintar(ruta), ruta)
+            sin_ella = _sin_su_entrada(_pintar(ruta), ruta).replace(PARA_CLAUDE, "")
         assert sin_ella == _sin_su_entrada(apagadas[ruta], ruta), f"{ruta} cambia más que su entrada del raíl"
     assert vistas >= 25, f"sólo {vistas} páginas: esto no ha recorrido el hub"
 

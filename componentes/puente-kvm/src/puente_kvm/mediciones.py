@@ -67,7 +67,7 @@ HERRAMIENTAS = frozenset({
     "despertar_mac", "jiggler", "sondear_teclado", "medir_teclado", "probar_teclado", "comprobar_teclado",
     "leer_documento", "ver_pagina", "transcribir_pagina", "estado_lectura", "resolver_linea", "comprobar_huella",
     "proponer_cambio", "estado_cambio", "escribir_cambio", "ver_tramo", "apuntar_agenda",
-    "pedir_reunion", "leer_reunion",
+    "pedir_reunion", "leer_reunion", "dejar_archivo", "recoger_archivo",
 })
 
 #: Por qué falló una herramienta, por la respuesta del servicio (`mcp_servidor.clase_de_error`).

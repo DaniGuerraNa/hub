@@ -2679,6 +2679,47 @@ def api_foto_del_puente(request: Request, id_: str, segundo: int):
         lambda: FileResponse(api.foto_del_puente(id_, segundo), media_type="image/jpeg"))
 
 
+# ── Los archivos del Claude del puente (decisión 543) ──
+#
+# Las llama sólo el servicio del Puente KVM, con la misma puerta que las
+# reuniones. Deja en una carpeta y lee de la otra: el resto del intercambio no
+# existe para él. Bajar y subir desde el teléfono, por /intercambio, como todo.
+
+
+@app.get("/api/intercambio/puente")
+def api_archivos_para_el_puente(request: Request):
+    if (rechazo := _solo_esta_maquina(request)) is not None:
+        return rechazo
+    return _respuesta_del_puente(api.archivos_para_el_puente)
+
+
+@app.get("/api/intercambio/puente/{nombre}")
+def api_archivo_para_el_puente(request: Request, nombre: str):
+    if (rechazo := _solo_esta_maquina(request)) is not None:
+        return rechazo
+    return _respuesta_del_puente(
+        lambda: FileResponse(api.archivo_para_el_puente(nombre), media_type="application/octet-stream"))
+
+
+@app.post("/api/intercambio/puente")
+def api_archivo_del_puente(request: Request, archivo: UploadFile = File(...)):
+    """Lo que Claude le deja a la persona. El aviso lo manda el secretario, que
+    ve la carpeta (`disparadores.por_archivo_del_puente`): aquí sólo se dice si
+    saldrá. `def`: leer y escribir hasta 64 MB es disco (C-0385)."""
+    from . import opcionales
+    if (rechazo := _solo_esta_maquina(request)) is not None:
+        return rechazo
+    if not opcionales.encendida("puente-kvm"):
+        return JSONResponse({"error": "el Puente KVM está apagado en el hub"}, status_code=404)
+    if (archivo.size or 0) > intercambio.LIMITE:
+        return JSONResponse({"error": f"pasa del límite de {intercambio.tamano(intercambio.LIMITE)}"}, status_code=413)
+    try:
+        quedo = intercambio.guardar(archivo.filename or "archivo", archivo.file.read(), intercambio.PUENTE_DE_CLAUDE)
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    return {"nombre": quedo.name, "bytes": quedo.stat().st_size, "enlace": "/intercambio", "aviso": api.aviso_de_archivo()}
+
+
 @app.post("/api/reuniones/miniatura/{n}")
 async def reuniones_subir_miniatura(request: Request, n: int):
     from . import reuniones

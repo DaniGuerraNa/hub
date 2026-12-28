@@ -243,7 +243,7 @@ def describir(d: dict) -> str:
     elif "antes_de_evento" in c:
         cuando = f"{c['antes_de_evento']} min antes de cada evento"
     elif c.get("puente") in PUENTE:
-        return PUENTE[c["puente"]]["frase"]
+        return PUENTE[c["puente"]]["frase"] + (" (apagado)" if c.get("apagado") is True else "")
     else:
         partes = [f"de {c['fuente']}" if c.get("fuente") else "",
                   f"en «{c['conversacion']}»" if c.get("conversacion") else ""]
@@ -725,7 +725,19 @@ PUENTE = {
     # hora de la mañana que eligió en el puente.
     "reuniones": {"frase": "Antes de cada reunión de tu calendario de Teams, leído por el Puente KVM: te avisa",
                   "nombre": "Antes de cada reunión de Teams", "antes": 10},
+    # Lo que su Claude le deja en el Intercambio (decisión 543). La única que
+    # viene encendida: la provoca un encargo suyo, y sin el aviso no sabría
+    # que ya está. Lo que se guarda en el archivo es haberla apagado.
+    "archivo": {"frase": "Cuando el Claude del Puente KVM te deja un archivo en el Intercambio: te avisa",
+                "nombre": "Claude te dejó un archivo"},
 }
+#: Las que valen aunque nadie las haya encendido, salvo `apagado: true`.
+DE_FABRICA = ("archivo",)
+#: Un archivo que lleva más que esto sin avisarse ya no es noticia (el
+#: secretario estuvo parado, o sin ningún canal listo).
+ARCHIVO_VIEJO_S = 24 * 3600
+#: Y uno tocado hace menos que esto puede estar a medio escribir.
+RECIEN_S = 2
 _TEXTOS_PUENTE = ("frase", "nombre")
 #: Lo que lleva un título de reunión o el nombre de un compañero sale sólo por
 #: Web Push, cifrado hasta su teléfono; nunca por el respaldo de Telegram (473).
@@ -736,9 +748,11 @@ _HORAS = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)-([01]?\d|2[0-3]):([0-5]\d)$")
 def de_puente() -> dict[str, dict]:
     """Los avisos del puente que están encendidos, por clase, con sus opciones."""
     salida: dict[str, dict] = {}
+    apagados = {d["cuando"].get("puente") for d in leer() if d["cuando"].get("apagado") is True}
+    salida.update({clase: {} for clase in DE_FABRICA if clase not in apagados})
     for d in leer():
         clase = d["cuando"].get("puente")
-        if clase in PUENTE and clase not in salida:
+        if clase in PUENTE and clase not in salida and clase not in apagados:
             salida[clase] = {k: d["cuando"].get(k, v) for k, v in PUENTE[clase].items() if k not in _TEXTOS_PUENTE}
     return salida
 
@@ -764,7 +778,10 @@ def poner_de_puente(clase: str, encendido: bool, **opciones) -> None:
                 raise ValueError("las horas van como 08:00-19:00")
         cuando[k] = valor
     _quitar_de_puente(clase)
-    if encendido:
+    if clase in DE_FABRICA:
+        if not encendido:
+            anadir({"nombre": f"{PUENTE[clase]['nombre']} (apagado)", "cuando": {**cuando, "apagado": True}})
+    elif encendido:
         anadir({"nombre": PUENTE[clase]["nombre"], "cuando": cuando})
 
 
@@ -804,7 +821,9 @@ def por_puente(con: sqlite3.Connection, ahora: float | None = None, local: datet
     import time
 
     from .. import opcionales
-    ds = de_puente()
+    # El del archivo no sale de las novedades del puente (`por_archivo_del_puente`):
+    # con sólo ése encendido, al puente no se le pregunta nada.
+    ds = {k: v for k, v in de_puente().items() if k != "archivo"}
     if not ds or not opcionales.encendida("puente-kvm"):
         return 0
     if preguntar is None:
@@ -837,6 +856,41 @@ def por_puente(con: sqlite3.Connection, ahora: float | None = None, local: datet
             memoria.poner(con, "puente:agenda", r["agenda"])
         n += _avisar_reuniones(con, ds["reuniones"], local)
     return n
+
+
+def por_archivo_del_puente(con: sqlite3.Connection, ahora: float | None = None) -> int:
+    """«Claude te dejó un archivo en el Intercambio» (decisión 543).
+
+    Mira la carpeta del hub donde él los deja, sin preguntarle al puente: sale
+    aunque el puente se haya caído después. Los avisados se recuerdan por
+    nombre y hora, y se apuntan DESPUÉS de que salga (C-0063): sin canal, la
+    vuelta siguiente lo reintenta. Ni el nombre ni lo que lleva dentro salen de
+    aquí, así que vale cualquier canal."""
+    import time
+
+    from .. import intercambio, opcionales
+    if not opcionales.encendida("puente-kvm"):
+        return 0
+    ahora = time.time() if ahora is None else ahora
+    # Uno que aún se está escribiendo se deja para la vuelta siguiente: su hora
+    # cambiaría al acabar, y avisaría dos veces.
+    hay = [[a["nombre"], a["mtime"]] for a in intercambio.listar(intercambio.PUENTE_DE_CLAUDE)
+           if not 0 <= ahora - a["mtime"] < RECIEN_S]
+    vistos = memoria.leer(con, "puente:archivos") or []
+    nuevos = [a for a in hay if a not in vistos and ahora - a[1] < ARCHIVO_VIEJO_S]
+    canal = None
+    if nuevos and "archivo" in de_puente():
+        texto = ("Claude te dejó un archivo en el Intercambio." if len(nuevos) == 1
+                 else f"Claude te dejó {len(nuevos)} archivos en el Intercambio.")
+        canal = avisos.intentar(con, texto, "disparador", reintenta=True, titulo="Puente KVM", enlace="/intercambio")
+        if not canal:
+            return 0
+        memoria.apuntar(con, "disparador", nivel="auto", params={"nombre": PUENTE["archivo"]["nombre"]},
+                        resultado=f"aviso del puente por {canal}: {len(nuevos)} en el Intercambio")
+    # Sólo los que siguen ahí: la lista no crece sin fin.
+    if hay != vistos:
+        memoria.poner(con, "puente:archivos", hay)
+    return 1 if canal else 0
 
 
 def _avisar_reuniones(con: sqlite3.Connection, c: dict, local: datetime) -> int:

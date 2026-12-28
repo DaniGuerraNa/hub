@@ -100,6 +100,7 @@ SOLO_DE_CASA = frozenset({
     "GET /api/claude/reuniones", "GET /api/claude/reuniones/{id_}",
     "GET /api/claude/reuniones/{id_}/foto/{segundo}.jpg",
     "POST /api/reuniones/pedido", "GET /api/reuniones/pedido/{id_}",
+    "GET /api/claude/archivos", "POST /api/claude/archivos", "POST /api/claude/archivos/recoger",
 })
 #: Las que siguen abiertas mucho después de pasar la puerta.
 LARGAS = frozenset({"WS /ws/terminal", "WS /ws/mando", "WS /ws/pantalla", "GET /api/pantalla.mjpg"})

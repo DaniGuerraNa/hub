@@ -265,8 +265,16 @@ reinicia. Como al fallar la versión nueva no se apuntó, no repite ningún paso
 de versión. Para intentarlo otra vez más adelante, vuelve a tu rama y actualiza
 como siempre: `git switch main && bash scripts/actualizar.sh`.
 
-🔴 **Nada se deshace solo.** El hub no vuelve atrás por su cuenta, y lo que la
-versión nueva ya hizo se queda: los pasos de versión que ya corrieron no se
+**Si el hub nuevo no arranca, vuelve solo al de antes.** Es lo primero que se
+reinicia, y si en minuto y medio no contesta, `actualizar.sh` devuelve el código,
+el entorno y el servicio de la web a como estaban, una sola vez, y lo dice. Y si
+falla antes de reiniciar nada, devuelve el código, y el hub sigue como estaba. En
+los dos casos no hay que hacer nada: la siguiente versión entra como siempre.
+No lo hace si ya corrió algún paso de versión, si usaste `--sin-bajar` ni si lo que
+falla es otro servicio: entonces te dice cómo volver, y son los dos comandos de arriba.
+
+🔴 **Las bases no se deshacen nunca solas.** Lo que la versión nueva ya hizo en
+ellas se queda: los pasos de versión que ya corrieron no se
 deshacen (nunca borran nada: lo que reemplazan queda al lado), y si los
 servicios nuevos llegaron a arrancar, la base pudo recibir tablas o columnas
 nuevas. El código de antes no las usa y no le estorban, así que casi siempre

@@ -45,7 +45,7 @@ from starlette.exceptions import HTTPException as ErrorHTTP
 from starlette.requests import HTTPConnection
 import uvicorn
 
-from . import (cambios, colores, compartir, comprobar, config, conversaciones, foco, fuera, hid, huellas, jiggler,
+from . import (archivos, cambios, colores, compartir, comprobar, config, conversaciones, foco, fuera, hid, huellas, jiggler,
                lecturas, mediciones, movil, navegar, ocr, pedidos, reinicio, repertorio, reunion, teclados, terminal, vigilancia)
 from .control import PERMISOS, TOPE_CARACTERES, TOPE_LINEAS, Bitacora, Control, Permiso, SinControl
 from .dispositivo import AparatoNoDisponible, Dispositivo
@@ -2123,6 +2123,69 @@ def crear_app(dispositivo: Dispositivo | None = None, hosts: set[str] | None = N
         p.bitacora.apuntar("reuniones", "guardó lo que comparte con Claude" if pedido.estado == "guardado"
                            else "no le compartió ninguna reunión a Claude ahora", quien="persona")
         return pedido.publico()
+
+    # ── los archivos del Intercambio (C-0632, decisión 543 del hub) ──────────
+    # Los guarda y los da el hub; qué puede salir, lo decide `archivos.py`. La
+    # bitácora dice que pasó un archivo y su nombre, que ella ve en su pantalla.
+    async def intercambio(ruta: str = "", **kw):
+        """Lo que contesta el hub, o el motivo dicho para Claude."""
+        try:
+            r = await movil.al_hub(archivos.RUTA_HUB + ruta, espera=archivos.ESPERA_S, **kw)
+        except movil.SinHub as e:
+            raise HTTPException(503, "El hub no contesta en esta máquina, y los archivos pasan por él.") from e
+        if r.status_code == 200:
+            return r
+        detalle = texto_del_hub(r)
+        if r.status_code in (404, 405) and (not detalle or detalle in ("Not Found", "Method Not Allowed")):
+            raise HTTPException(503, "El hub de esta máquina aún no sabe pasar archivos: hay que actualizarlo.")
+        raise HTTPException(r.status_code if r.status_code in (400, 404, 413) else 503,
+                            f"El hub no lo hizo: {detalle or f'HTTP {r.status_code}'}.")
+
+    def en_json(r) -> dict:
+        try:
+            datos = r.json()
+        except ValueError:
+            datos = None
+        if not isinstance(datos, dict):
+            raise HTTPException(503, "El hub contestó algo que no se entiende.")
+        return datos
+
+    @app.get("/api/claude/archivos")
+    async def api_archivos(req: Request):
+        """Lo que ella subió para Claude, y nada más del Intercambio."""
+        solo_de_claude(req)
+        return {"archivos": archivos.lista(en_json(await intercambio()))}
+
+    @app.post("/api/claude/archivos")
+    async def api_dejar_archivo(req: Request):
+        """`dejar_archivo`: un archivo de `trabajo/`, al Intercambio."""
+        solo_de_claude(req)
+        try:
+            ruta = archivos.para_dejar((await cuerpo(req)).get("ruta"))
+            datos = await asyncio.to_thread(ruta.read_bytes)
+        except archivos.NoSePuede as e:
+            raise HTTPException(400, str(e)) from e
+        except OSError as e:
+            raise HTTPException(400, f"no puedo leer ese archivo: {e.strerror}") from e
+        d = en_json(await intercambio(metodo="POST", archivos={"archivo": (ruta.name, datos)}))
+        nombre = str(d.get("nombre") or ruta.name)
+        puente(req).bitacora.apuntar("archivos", f"Claude te dejó «{nombre}» en el Intercambio del hub")
+        return {"nombre": nombre, "bytes": len(datos), "aviso": d.get("aviso")}
+
+    @app.post("/api/claude/archivos/recoger")
+    async def api_recoger_archivo(req: Request):
+        """`recoger_archivo`: uno de los que ella subió, a `trabajo/archivos/`."""
+        solo_de_claude(req)
+        nombre = (await cuerpo(req)).get("nombre")
+        if not archivos.nombre_valido(nombre):
+            raise HTTPException(404, "No hay ningún archivo con ese nombre para ti: mira recoger_archivo() sin nombre.")
+        r = await intercambio(f"/{nombre}")
+        try:
+            destino = await asyncio.to_thread(archivos.guardar, nombre, r.content)
+        except (archivos.NoSePuede, OSError) as e:
+            raise HTTPException(400, f"no pude guardarlo: {e}") from e
+        puente(req).bitacora.apuntar("archivos", f"Claude recogió «{nombre}», que subiste al Intercambio")
+        return {"ruta": str(destino), "bytes": len(r.content)}
 
     @app.post("/api/simulador/guardar")
     async def api_sim_guardar(req: Request):

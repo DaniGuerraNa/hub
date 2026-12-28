@@ -13,6 +13,48 @@ bash scripts/actualizar.sh
 Al terminar te enseña esta misma lista, sólo con las versiones que acabas de
 cruzar.
 
+## 0.30.0 — 2026-12-27
+
+### Qué tienes que hacer
+
+Nada, si no usas el Puente KVM.
+
+**Si lo usas, y más si estás lejos de la PC**, esto es lo normal al actualizar
+desde el teléfono, en este orden:
+
+1. **Antes de pulsar «Actualizar»**, termina lo que estés haciendo en el puente,
+   quítale el control del Mac a Claude si lo tiene («Parar») y cierra la página:
+   si el puente está ocupado no se reinicia, y habría que hacerlo después.
+2. El hub deja de contestar un momento, casi siempre menos de un minuto. La
+   página vuelve sola: no hace falta pulsar otra vez.
+3. La terminal desde fuera queda cerrada, como en cada reinicio. En Puente KVM
+   pulsa «Abrir la terminal desde fuera», y después «Abrir el puente».
+4. En el puente, pulsa «Reabrir la conversación de Claude» en el aviso de
+   arriba (y antes «Reiniciar el puente», si te lo ofrece). Sin eso, Claude
+   sigue sin las herramientas nuevas.
+
+Si el hub nuevo no arrancara, vuelve solo al que tenías y Actualizaciones te lo
+dice: puedes seguir trabajando con él.
+
+### Nuevo
+
+- **Pasar archivos entre tú y el Claude del Puente KVM, aunque sólo tengas el
+  teléfono.** Pídele un PDF y que te lo deje: lo pone en el Intercambio y te
+  avisa al teléfono; lo bajas y lo llevas al Mac por donde ya lo haces. Al revés,
+  sube el archivo al Intercambio eligiendo «Puente KVM · para Claude» y dile que
+  lo recoja. De todo tu Intercambio, él sólo ve lo que subes ahí.
+- **Un aviso cuando Claude te deja un archivo.** Viene encendido, porque sólo
+  salta con algo que le pediste. No dice cómo se llama ni lo que lleva. Se apaga
+  en Puente KVM → «Avisos al teléfono».
+
+### Qué cambia en lo que ya usabas
+
+- **Si el hub nuevo no arranca al actualizar, vuelve solo al que tenías.** Espera
+  minuto y medio a que conteste; si no, regresa a la versión de antes. Y si algo
+  falla antes de reiniciar nada, el código vuelve a como estaba. Lo intenta una vez
+  y no toca tus datos. No lo hace si la versión trae un paso propio que ya corrió, ni
+  si lo actualizas a mano con `--sin-bajar`: ahí te dice cómo volver, como siempre.
+
 ## 0.29.0 — 2026-12-22
 
 ### Qué tienes que hacer

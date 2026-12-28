@@ -107,8 +107,15 @@ permisos y lo que haces en la pestaña **Claude** del puente.
 
 - `trabajo/` — **todo lo que viene del Mac** y lo que haces con ello: copias
   (`<objeto>.sql`), `entorno.md`, `notas/`, `propuestas/`. Es del trabajo:
-  no entra al repositorio y no sale de esta máquina. `proponer_cambio(ruta=…)`
+  no entra al repositorio y no sale de esta máquina (salvo lo de abajo). `proponer_cambio(ruta=…)`
   sólo lee de aquí o de los datos del puente.
+- **Pasarle un archivo a la persona, o que ella te pase uno** (puede estar lejos,
+  con sólo el teléfono): `dejar_archivo("trabajo/informe.pdf")` lo pone en el
+  Intercambio del hub y le avisa; ella lo baja y lo lleva al Mac por donde ya lo
+  hace (Teams). Al revés, lo sube ella al Intercambio eligiendo «Puente KVM · para
+  Claude» y tú lo traes con `recoger_archivo`. Es lo único de `trabajo/` que
+  sale, y **sólo el archivo que te pidió**: nunca otro por tu cuenta, ni nada de
+  una reunión. Díselo siempre en el chat, que el aviso puede no llegar.
 - Las lecturas y los cambios viven en el puente (`estado_lectura` dice la ruta).
 - Puede que esta carpeta no sea la del código (`PUENTE_TRABAJO`): entonces
   `CLAUDE.md`, `docs/`, las skills y los permisos son enlaces al código, que
