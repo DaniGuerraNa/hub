@@ -175,7 +175,7 @@ funciona. Están aquí porque la que no se documenta no existe.
 | `PUENTE_KVM` | `componentes/puente-kvm` | El Puente KVM, si lo tienes en otro sitio (`conocimiento/15-puente-kvm.md`) |
 | `PUENTE_PUERTO` | `8794` | El puerto del Puente KVM: el mismo para el puente y para el hub |
 | `REUNIONES_AGENTE` | la carpeta que eliges en Reuniones | Dónde está el agente de Windows, visto desde WSL (`/mnt/c/…`) |
-| `REUNIONES_RAIZ` | junto al agente | Dónde están las grabaciones, vistas desde WSL |
+| `REUNIONES_RAIZ` | junto al agente | Dónde están las grabaciones, vistas desde WSL. También adonde llegan las que suben otros Windows; sin ella, ésas van a `$HUB_HOME/reuniones/grabaciones` |
 | `HUB_BUSCAR_VERSIONES` | `1` | Con `0`, el hub no mira si hay versión nueva publicada (un `git ls-remote` a la hora como mucho) |
 | `HUB_ESPERA_SENAL` | `60` | Cuántos segundos espera `actualizar.sh` a que el muestreo y el secretario den señales de vida tras reiniciarlos. Súbelo si tu máquina tarda más en arrancarlos |
 | `HUB_BIN` | `~/.local/bin` | Dónde enlaza `sembrar-asistente.sh` el comando `hub` |
@@ -264,6 +264,20 @@ Eso vuelve a poner el código de antes, sus dependencias y sus servicios, y los
 reinicia. Como al fallar la versión nueva no se apuntó, no repite ningún paso
 de versión. Para intentarlo otra vez más adelante, vuelve a tu rama y actualiza
 como siempre: `git switch main && bash scripts/actualizar.sh`.
+
+🔴 **Si vuelves a mano a la 0.31.0 o a una anterior, quita antes el tope de tus
+sesiones y lo que el hub añadió a tu Claude Code**, todavía con la versión nueva puesta:
+
+```bash
+uv run python -m hub.reparto soltar
+uv run python -m hub.ajustes_claude quitar
+```
+
+Esas versiones no lo conocen. El tope seguiría frenando a tus sesiones hasta reiniciar
+la máquina, sin pantalla que lo enseñe; y con Equipos en «Aplicar» tus sesiones no
+podrían mandarse mensajes, ni a sus propios subagentes. Si ya volviste sin hacerlo, pon otra
+vez la versión nueva (`git switch main`), corre los dos y vuelve. Cuando actualices de
+nuevo no se ponen solos: están en Equipos → Coordinación. `desinstalar.sh` ya hace los dos.
 
 **Si el hub nuevo no arranca, vuelve solo al de antes.** Es lo primero que se
 reinicia, y si en minuto y medio no contesta, `actualizar.sh` devuelve el código,

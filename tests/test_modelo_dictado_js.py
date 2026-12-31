@@ -177,6 +177,7 @@ def test_un_fallo_de_la_descarga_se_dice_en_claro(tmp_path):
 
 
 # ── Las palabras por revisar (C-0594, decisión 518) ─────────────────────────
+# Pulsar en ellas se prueba en un navegador: `test_vocabulario_navegador.py`.
 
 VOCABULARIO = {"candidatos": [{"palabra": "Cloude", "propuesta": "Claude", "veces": 5, "dictados": 4},
                               {"palabra": "Grafana", "propuesta": "", "veces": 3, "dictados": 3}], "hay_mas": True}
@@ -191,7 +192,8 @@ CAJA = """
   caja.appendChild = (h) => caja.hijos.push(h);
   globalThis.ver = () => {
     registro.oculta = caja.hidden;
-    registro.filas = caja.hijos.filter(h => h.className === 'md-palabra').map(f => f.hijos.map(x => x.textContent));
+    const sueltos = caja.hijos.flatMap(h => (h.dataset && 'mdPorRevisar' in h.dataset) ? h.hijos : [h]);
+    registro.filas = sueltos.filter(h => h.className === 'md-palabra').map(f => f.hijos.map(x => x.textContent));
     const p = caja.hijos.find(h => h.className === 'plegable-menu');
     registro.plegado = p ? p.hijos.map(h => h.hijos.length ? h.hijos.map(x => x.textContent) : [h.textContent]) : [];
     registro.pie = caja.hijos.length ? caja.hijos[caja.hijos.length - 1].textContent : '';
@@ -202,14 +204,6 @@ ABRE = """
   m.open = true; m.disparar('toggle');
   setTimeout(ver, 10);
 """
-DECIDE = """
-  const m = document.querySelectorAll('[data-modelo-dictado]')[0];
-  const b = { dataset: { mdDecide: 'aceptada', mdPalabra: 'Cloude', mdPropuesta: 'Claude' }, disabled: false };
-  const pulsar = () => m.disparar('click', { target: { closest: (s) => s === '[data-md-decide]' ? b : null } });
-  pulsar(); pulsar();
-  setTimeout(ver, 10);
-"""
-
 
 def test_al_abrirse_ensena_las_palabras_por_revisar_con_sus_dos_botones(tmp_path):
     r = ejecutar(GUION, tmp_path, previo=CAJA, accion=ABRE, respuestas={
@@ -225,36 +219,6 @@ def test_sin_palabras_por_revisar_no_se_ve_nada_y_cerrado_no_se_pregunta(tmp_pat
     assert r["errores"] == [] and r["oculta"] is True and r["filas"] == []
     cerrado = ejecutar(GUION, tmp_path, respuestas={"GET /api/voz/estado?solo": {"eleccion": "small", "selector": True}})
     assert not [p for p in cerrado["peticiones"] if "vocabulario" in str(p)]
-
-
-def test_aceptar_manda_la_que_se_ve_una_sola_vez_y_repinta_sin_ella(tmp_path):
-    r = ejecutar(GUION, tmp_path, previo=CAJA, accion=DECIDE, respuestas={"POST /api/voz/vocabulario": {
-        "ok": True, "aviso": "", "candidatos": VOCABULARIO["candidatos"][1:], "hay_mas": False}})
-    assert r["errores"] == []
-    assert r["enviados"] == [{"url": "/api/voz/vocabulario", "metodo": "POST",
-                              "cuerpo": "palabra=Cloude&propuesta=Claude&que=aceptada"}]
-    assert r["filas"] == [["Grafana", "Aceptar", "Descartar"]] and r["pie"].startswith("Aceptada: Cloude → Claude.")
-
-
-def test_un_doble_toque_no_decide_la_palabra_que_queda_debajo(tmp_path):
-    """Al repintar, la siguiente sube a donde estaba la decidida."""
-    r = ejecutar(GUION, tmp_path, previo=CAJA, respuestas={"POST /api/voz/vocabulario": {
-        "ok": True, "candidatos": VOCABULARIO["candidatos"][1:], "hay_mas": False}}, accion="""
-      const m = document.querySelectorAll('[data-modelo-dictado]')[0];
-      const pulsar = (p) => m.disparar('click', { target: { closest: (s) => s === '[data-md-decide]'
-        ? { dataset: { mdDecide: 'aceptada', mdPalabra: p, mdPropuesta: '' }, disabled: false } : null } });
-      pulsar('Cloude');
-      setTimeout(() => pulsar('Grafana'), 100);
-      setTimeout(ver, 150);
-    """)
-    assert r["errores"] == [] and len(r["enviados"]) == 1
-
-
-def test_si_no_se_pudo_guardar_dice_por_que_y_deja_la_fila(tmp_path):
-    r = ejecutar(GUION, tmp_path, previo=CAJA, accion=DECIDE, respuestas={"POST /api/voz/vocabulario": {
-        "ok": False, "error": "la lista está llena", **VOCABULARIO}})
-    assert r["errores"] == [] and len(r["filas"]) == 2
-    assert r["pie"] == "No se guardó: la lista está llena."
 
 
 JUEZ = {"candidatos": [], "hay_mas": False, "aprendido": False,
@@ -280,17 +244,3 @@ def test_apagado_dice_que_le_llegaria_a_claude_antes_de_encenderlo(tmp_path):
             **JUEZ, "aprendido": True, "juez": {"encendido": False, "puede": True, "hizo": []}}})
     assert r["filas"] == [["Que Claude revise esta lista", "Encender"]]
     assert "nunca frases" in r["pie"]
-
-
-def test_deshacer_manda_la_fila_una_sola_vez_y_dice_lo_que_paso(tmp_path):
-    r = ejecutar(GUION, tmp_path, previo=CAJA, respuestas={"POST /api/voz/vocabulario/deshacer": {
-        "ok": True, "dicho": "«nzxt» ya no está en el dictado.", "candidatos": [], "hay_mas": False}}, accion="""
-      const m = document.querySelectorAll('[data-modelo-dictado]')[0];
-      const b = { dataset: { mdHace: 'deshacer', mdValor: '7' }, disabled: false };
-      const pulsar = () => m.disparar('click', { target: { closest: (s) => s === '[data-md-hace]' ? b : null } });
-      pulsar(); pulsar();
-      setTimeout(ver, 10);
-    """)
-    assert r["errores"] == []
-    assert r["enviados"] == [{"url": "/api/voz/vocabulario/deshacer", "metodo": "POST", "cuerpo": "id=7"}]
-    assert r["pie"] == "«nzxt» ya no está en el dictado."

@@ -183,6 +183,13 @@ def ultimo(clave: Hashable, por_defecto: Any = None) -> Any:
         return previa[1]
 
 
+def soltar(clave: Hashable) -> None:
+    """Fuera lo que `por_tiempo` recuerda bajo `clave`: para quien acaba de
+    cambiar lo que esa clave cuenta y no puede enseñar lo de antes."""
+    with _cerrojo:
+        _por_tiempo.pop(clave, None)
+
+
 def olvidar() -> None:
     """Todo fuera. Para las pruebas, que no pueden heredar lo de otra."""
     with _cerrojo:

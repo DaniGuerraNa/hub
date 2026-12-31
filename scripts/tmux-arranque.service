@@ -6,7 +6,7 @@
 # las 24 ventanas a sus rutas. Faltaba sólo quién lo arrancara estando fuera.
 #
 # - `systemd-run --scope`: el servidor queda en un cgroup propio, como lo arranca
-#   el hub (tmux._PREFIJO_DESASIR). Parar o reiniciar esta unidad NO mata tmux.
+#   el hub (procesos.prefijo_scope). Parar o reiniciar esta unidad NO mata tmux.
 # - La sesión `arranque` existe sólo para que el servidor nazca; se quita cuando
 #   ya hay otras (la restauración tarda unos segundos). Si la restauración no
 #   trajo nada, se queda: quitarla apagaría el servidor.

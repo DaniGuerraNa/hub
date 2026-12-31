@@ -18,8 +18,8 @@ from collections.abc import Callable
 from datetime import datetime, timezone
 
 from . import version as _version
-from . import (busqueda, conexiones, config, consumo, copia_base, db, informes, intercambio, maquina, modelos, orquestador,
-               programados, registry, repos, reuniones, salud, servicios, terminal, tmux, transcribir, tui)
+from . import (busqueda, conexiones, config, consumo, copia_base, cupo, db, declarado, diagnostico, informes, intercambio, juego, maquina, mensajeria, modelos, nombre_sesion, orquestador,
+               programados, recursos_lentos, registry, reparto, repos, reuniones, salud, semana, servicios, terminal, tmux, transcribir, tui, vigilancia)
 from .registry import Atribuidor
 from .reloj import ahora, instante
 
@@ -150,7 +150,7 @@ def claude_por_panel() -> dict[str, str]:
     """
     salida: dict[str, str] = {}
     try:
-        archivos = list(orquestador._sesiones_de_claude().glob("*.json"))
+        archivos = list(orquestador.sesiones_de_claude().glob("*.json"))
     except OSError:
         return salida
     aparcados: dict[str, str] = {}
@@ -330,7 +330,7 @@ def _etiqueta(panel: dict, dados: set) -> str:
     nombre de ventana sale con su título, como antes."""
     return tmux.etiqueta_de_ventana(
         panel.get("nombre_ventana") or "", bool(panel.get("a_mano")),
-        panel["titulo"], panel["cwd"], panel["comando"], dados)
+        panel["titulo"], panel["cwd"], panel["comando"], dados, bool(panel.get("marca")))
 
 
 def _ocupado(panel: dict) -> int:
@@ -479,6 +479,13 @@ def ciclo_lento(con: sqlite3.Connection, al_paso: Callable | None = None,
         # el latido de 20 s y barato aquí. Importa sobre todo cuando no hay
         # nadie delante, que es cuando nadie oye el ventilador.
         ("maquina", lambda: maquina.escanear(con, sai=sai)),
+        # Tareas programadas y puertos de Windows (C-0604): otro `powershell`
+        # de menos de un segundo, para la hoja «Agentes» (decisión 527).
+        ("encendido", lambda: recursos_lentos.escanear(con)),
+        # Para qué es lo encendido: del buzón del hook a la base (528).
+        ("declarado", lambda: declarado.recoger(con)),
+        # El registro de mensajes entre sesiones, que no crezca sin fin (532).
+        ("recados", lambda: mensajeria.podar()),
         # La copia diaria de la base (decisión 277): una por día, así que
         # aquí casi siempre es mirar que la de hoy existe y seguir.
         ("copia_base", lambda: copia_base.hacer(con)),
@@ -511,7 +518,8 @@ def ciclo_lento(con: sqlite3.Connection, al_paso: Callable | None = None,
         try:
             resultado[clave] = funcion()
         except (servicios.NoRespondio, repos.RespaldoNoMedido,
-                consumo.ConsumoNoMedido, maquina.MaquinaNoMedida, modelos.NoContesta) as exc:
+                consumo.ConsumoNoMedido, maquina.MaquinaNoMedida, modelos.NoContesta,
+                diagnostico.NoContesto) as exc:
             # Docker apagado es lo normal, no una avería: se conserva la última
             # lectura buena y no se ensucia el log con un error cada 10 minutos.
             # Con git ausente vale lo mismo, y aún más: un cero de respaldo que
@@ -771,6 +779,50 @@ def vuelta(con: sqlite3.Connection, ciclos: int, lento: CicloLento | None = None
             print(f"[snapshotter] orquestador: {hecho}", flush=True)
     except Exception as exc:
         print(f"[snapshotter] orquestador falló: {exc}", flush=True)
+    try:
+        # Antes de `cumplir`: si esto crea el grupo, el tope le llega ya (540).
+        entraron = reparto.recoger(con)
+        if entraron:
+            print(f"[snapshotter] {entraron} sesión(es) de Claude metida(s) en el grupo con límites", flush=True)
+    except Exception as exc:
+        print(f"[snapshotter] grupo de Claude: {exc}", flush=True)
+    try:
+        # El lanzador de Claude pisa el tope cada vez que abre una sesión: si
+        # el dueño decidió uno, aquí se repone (decisión 530).
+        if reparto.cumplir(con):
+            print("[snapshotter] tope de Claude repuesto", flush=True)
+        reparto.pesar(con)
+    except Exception as exc:
+        print(f"[snapshotter] tope de Claude: {exc}", flush=True)
+    try:
+        # Lo que leen los hooks de cada Claude: nombres al día y quién sigue a
+        # quién tras `/clear` (decisión 532). Sin organigrama no hace nada.
+        mensajeria.publicar(con)
+    except Exception as exc:
+        print(f"[snapshotter] organigrama: {exc}", flush=True)
+    try:
+        # Una sesión que él nombró y volvió en otra ventana recupera su nombre (534).
+        nombre_sesion.proyectar(con)
+    except Exception as exc:
+        print(f"[snapshotter] nombres de sesión: {exc}", flush=True)
+    try:
+        # Lo que Windows tiene libre, para el freno de los subagentes (537, 539).
+        cupo.publicar(con)
+    except Exception as exc:
+        print(f"[snapshotter] freno de los subagentes: {exc}", flush=True)
+    try:
+        # Quién se pasa de su RAM. Lo único que cierra algo solo, y sólo si el
+        # dueño lo encendió (536).
+        cerro = vigilancia.vuelta(con)
+        if cerro:
+            print(f"[snapshotter] memoria: cerrado {cerro}", flush=True)
+    except Exception as exc:
+        print(f"[snapshotter] vigilancia de memoria: {exc}", flush=True)
+    try:
+        # Se queda con la mayor cifra vista de la semana, que entre sesiones baila (533).
+        semana.publicar(con)
+    except Exception as exc:
+        print(f"[snapshotter] semana de Claude: {exc}", flush=True)
     sai_medido = False
     try:
         # Al arrancar se mide una vez: tras un reinicio de WSL, el panorama
@@ -792,9 +844,16 @@ def vuelta(con: sqlite3.Connection, ciclos: int, lento: CicloLento | None = None
         # después, pisaba la más fresca de aquí. Sólo se salta sin hilo
         # (`lento=None`), donde el ciclo lento acaba de medirlo aquí mismo.
         if not sai_medido and ciclos % CADA_CUANTOS_CICLOS_EL_SAI == 0:
-            maquina.escanear_ups(con)
+            maquina.escanear_ups(con, juego.que_mirar(con))
     except Exception as exc:
         print(f"[snapshotter] sai: {exc}", flush=True)
+    try:
+        # Aparte: si Windows deja de contestar, las dos horas corren igual (538).
+        acabo = juego.repasar(con)
+        if acabo:
+            print(f"[snapshotter] «Voy a jugar» se quitó: {acabo}", flush=True)
+    except Exception as exc:
+        print(f"[snapshotter] «Voy a jugar»: {exc}", flush=True)
 
 
 def espera_hasta_la_siguiente(transcurrido: float) -> float:

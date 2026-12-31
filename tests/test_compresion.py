@@ -75,5 +75,6 @@ def test_una_respuesta_pequena_no_se_comprime(cliente):
 def test_la_compresion_va_por_dentro_y_la_terminal_no_pasa_por_ella():
     """Por dentro de `_la_puerta`: por fuera, sus trozos le escondían el tamaño
     de todo. Y sólo para HTTP: el WebSocket de la terminal no se toca (lo
-    prueban `test_mismo_origen` y `test_terminal`)."""
-    assert web.app.user_middleware[-1].cls is GZipMiddleware
+    prueban `test_mismo_origen` y `test_terminal`). Más adentro sólo está el tope
+    de las subidas, que mira lo que llega y no lo que sale (C-0637)."""
+    assert [m.cls for m in web.app.user_middleware[-2:]] == [GZipMiddleware, web._TopeDeSubida]

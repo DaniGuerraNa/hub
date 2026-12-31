@@ -462,3 +462,50 @@ def test_lo_que_vuelve_a_su_sitio_puede_volver_a_avisar(escena):
 
     medida(escena, "gpu.temperatura", 92, en(4))
     assert [a["clase"] for a in revisar(escena, 5)] == ["temperatura"]
+
+
+# ── sólo cuando le preguntan algo (C-0629, decisión 542) ──────────────────────
+
+SOLO = {"avisos": {"solo_preguntas": True}}
+
+
+def _parada(con, pregunta: bool, ajustes=None, minuto: int = 12):
+    revisar(con, 0, ajustes=ajustes)
+    titulo(con, DETENIDO)
+    revisar(con, 1, ajustes=ajustes)
+    latido(con, en(minuto))
+    return avisos.revisar(con, momento=en(minuto), ajustes=ajustes, esperando=nunca, arranque=en(-60),
+                          secretario=lambda: (False, None), pregunta=lambda p: pregunta)
+
+
+def test_una_sesion_que_acaba_preguntando_se_dice_como_pregunta_y_sin_su_texto(escena):
+    (a,) = _parada(escena, True)
+    assert a["clase"] == "preguntando" and "te hizo una pregunta" in a["texto"] and "Informe listo" not in a["texto"]
+
+
+def test_con_solo_preguntas_una_que_acabo_no_avisa_y_una_que_pregunta_si(escena):
+    assert _parada(escena, False, SOLO) == []
+    latido(escena, en(13))
+    assert avisos.revisar(escena, momento=en(13), ajustes=SOLO, esperando=nunca, arranque=en(-60),
+                          secretario=lambda: (False, None), pregunta=lambda p: True), "si luego pregunta, sale"
+
+
+def test_sin_pedirlo_una_sesion_quieta_sigue_avisando(escena):
+    (a,) = _parada(escena, False)
+    assert a["clase"] == "quieta"
+
+
+def test_a_la_app_va_una_vez_por_episodio_y_el_siguiente_vuelve_a_salir(escena):
+    _parada(escena, True, SOLO)
+    avisos.encolar_app(escena, "%1", "uno")
+    (a,) = avisos.cola_app(escena)
+    assert a["texto"] == "uno" and a["de_sesion"]
+    avisos.salio_app(escena, "%1", "otro episodio")
+    assert avisos.cola_app(escena), "lo de otro episodio no la vacía"
+    avisos.salio_app(escena, "%1", a["desde"])
+    avisos.encolar_app(escena, "%1", "uno")
+    assert avisos.cola_app(escena) == [], "Telegram falló y el relé repite: a la app no"
+    titulo(escena, TRABAJANDO)
+    revisar(escena, 20, ajustes=SOLO)
+    avisos.encolar_app(escena, "%1", "dos")
+    assert [x["texto"] for x in avisos.cola_app(escena)] == ["dos"]

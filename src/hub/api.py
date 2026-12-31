@@ -17,7 +17,7 @@ import re
 import sqlite3
 import sys
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -154,10 +154,11 @@ def paneles_de(con: sqlite3.Connection, snapshot_id: int) -> list[dict]:
     return [
         _fila_a_dict(f)
         for f in con.execute(
-            """SELECT p.*, s.nombre AS slot_nombre, pr.nombre AS proyecto_nombre
+            """SELECT p.*, s.nombre AS slot_nombre, pr.nombre AS proyecto_nombre, NULLIF(es.apodo, '') AS apodo
                FROM panel p
                LEFT JOIN slot s ON s.id = p.slot_id
                LEFT JOIN proyecto pr ON pr.id = p.proyecto_id
+               LEFT JOIN equipo_sesion es ON es.sesion = p.claude_sesion
                WHERE p.snapshot_id = ?
                ORDER BY p.session, p.window_idx, p.pane_idx""",
             (snapshot_id,),
@@ -2760,7 +2761,7 @@ def maquina(con: sqlite3.Connection) -> dict[str, Any]:
         "medidas": medidas,
         "tarjetas": _tarjetas_de_maquina(medidas, limites),
         "arranque": _ultimo_arranque(medidas),
-        "medido_en": max((m["medido_en"] for m in medidas.values()), default=""),
+        "medido_en": max((m["medido_en"] for k, m in medidas.items() if not k.startswith("win.")), default=""),
         "limites": limites,
         "armadas": bool(dueno) and avisos.activos(ajustes),
         "dueno_nombre": canal.nombre_visible(dueno) if dueno else "",
@@ -3624,19 +3625,55 @@ def navegante_corrida(flujo: str, cuando: str) -> dict[str, Any]:
 # ───────────────────────────────── reuniones ─────────────────────────────────
 
 
-def reuniones() -> dict[str, Any]:
+def _agente_para_grabar(otros: list[dict]) -> str:
+    """Qué Windows enseña la pantalla para grabar: el que está grabando y, si
+    no, donde se grabaría (`reuniones.donde_grabar`, 548)."""
     from . import reuniones as r
-    a = r.agente()
-    o = r.orden()
+    vivos = [x["id"] for x in otros if x["vivo"]]
+    # Uno que dejó de llamar no tapa a los que sí: desde ellos se puede grabar.
+    if (de := r.en_curso()) and not (r.abandonada(de) and (vivos or r.agente()["vivo"])):
+        return de
+    return r.donde_grabar()
+
+
+def _varios_windows(otros: list[dict]) -> dict[str, Any]:
+    """Lo que la pantalla ofrece elegir cuando hay más de un Windows (548)."""
+    from . import reuniones as r
+    if not otros:
+        return {"windows": [], "elegido": None, "abre": r.ESTE, "disparador": True}
+    from .secretario import disparadores
+    try:
+        hay = any(d["cuando"].get("estado") == "en_reunion" and d.get("haz") == "grabar_reunion"
+                  for d in disparadores.leer())
+    except (OSError, ValueError):
+        hay = False
+    # El de este equipo, sólo si lo hay: en un servidor no es una opción.
+    este = [{"id": r.ESTE, "nombre": "Este equipo", "vivo": r.agente()["vivo"]}] if r.hay_llave() else []
+    return {"windows": [*este, *({k: x[k] for k in ("id", "nombre", "vivo")} for x in otros)],
+            "elegido": r.elegido("graba"), "abre": r.quien_abre(), "disparador": hay}
+
+
+def reuniones() -> dict[str, Any]:
+    from . import componentes as _componentes
+    from . import reuniones as r
+    from . import reuniones_proceso as _reuniones_proceso
+    otros = r.otros_agentes()
+    de = _agente_para_grabar(otros)
+    a = r.agente(de)
+    o = r.orden(de)
     lista = r.lista()
     pendientes = [x for x in lista if x["terminada"] and not x["comprimida"] and x["estado"] != "procesando"]
     return {"agente": a, "orden": o, "lista": lista, "raices": [str(x) for x in r.raices()],
+            "de": de, "de_fuera": next((x for x in otros if x["id"] == de), None), "otros": otros,
+            **_varios_windows(otros),
+            "proceso": _reuniones_proceso.para_la_pantalla(lista),
+            "ffmpeg": {"hay": _componentes.hay_ffmpeg(), "orden": _componentes.instalar_ffmpeg()},
             "sin_comprimir": {"n": len(pendientes), "bytes": sum(x["tamano"] for x in pendientes),
                               "comprimiendo": any(x["comprimiendo"] for x in lista)},
-            "miniaturas": [m["n"] for m in a.get("monitores") or [] if r.miniatura(m["n"])],
+            "miniaturas": [m["n"] for m in a.get("monitores") or [] if r.miniatura(m["n"], de)],
             "grabando": a.get("grabando") if o.get("grabar") else None,
             "preparacion": r.preparacion(),
-            "version_agente": r.version_agente(a),
+            "version_agente": r.version_agente(a, de),
             "sigue_ventana": r.sigue_ventana(a),
             "conexion": {"hay_llave": r.hay_llave(), "rechazo": r.rechazo_reciente(),
                          "carpeta_agente": str(r.carpeta_agente()),
@@ -3646,6 +3683,12 @@ def reuniones() -> dict[str, Any]:
 def reunion(id_: str) -> dict[str, Any]:
     d = _reunion_con_nombres(id_)
     d["compromisos"] = compromisos_de_reunion(id_)
+    from . import reuniones_proceso as _reuniones_proceso
+    d["resumen_como"] = _reuniones_proceso.resumen()
+    d["impedimento"] = _reuniones_proceso.impedimento()
+    d["reservada"] = _reuniones_proceso.reservada(d["procesado"])
+    d["permitida"] = _reuniones_proceso.permitida(id_)
+    d["saldria_ahora"] = _reuniones_proceso.saldria_ahora(d["procesado"])
     return d
 
 
@@ -4870,7 +4913,7 @@ def _sesiones_del_encargo(hub: sqlite3.Connection, tarea: dict[str, Any]) -> lis
             continue
         vistos.add(e["pane_id"])
         out.append({"proyecto": e.get("proyecto") or panel.get("proyecto_id") or "",
-                    "nombre": panel.get("slot_nombre") or panel.get("etiqueta") or e.get("proyecto") or "",
+                    "nombre": panel.get("apodo") or panel.get("slot_nombre") or panel.get("etiqueta") or e.get("proyecto") or "",
                     "subagentes": _subagentes_de(panel)})
     return out
 
@@ -4884,6 +4927,13 @@ def _conversacion_de(panel: dict[str, Any]) -> Path | None:
         return None
     return (transcripts.ruta_de_sesion(sesion, [transcripts.directorio_de(panel.get("cwd") or "")])
             or transcripts.ruta_de_sesion(sesion))
+
+
+def sesion_pregunta(panel: dict[str, Any]) -> bool:
+    """Si lo último que dijo la sesión de ese panel es una pregunta. De Codex
+    no se sabe: no se lee su conversación."""
+    ruta = _conversacion_de(panel)
+    return bool(ruta) and transcripts.acaba_preguntando(ruta)
 
 
 def _subagentes_de(panel: dict[str, Any]) -> list[dict[str, Any]]:
@@ -4920,47 +4970,192 @@ def talleres(con: sqlite3.Connection) -> dict[str, Any]:
     ids) y sus subagentes con su estación (`talleres.estacion_de`).
     `tomado_en` es la hora de la muestra: la página no pinta como de ahora
     una muestra vieja. `escena` es la tabla del dibujo (`talleres.escena`)."""
-    from . import avisos as _avisos, talleres as _talleres, tui
+    from . import talleres as _talleres
 
     actual = snapshot_actual(con)
     escena = _talleres.escena()
     if not actual:
         return {"talleres": [], "tomado_en": None, "escena": escena}
+    out = []
+    for p, agente, estado in _paneles_con_agente(con, actual["id"]):
+        subagentes = [{**s, "estacion": _talleres.estacion_de(s["rol"])} for s in _subagentes_de(p)]
+        out.append({
+            "clave": f"{p['pane_id']}:{p.get('claude_sesion') or ''}",
+            "agente": agente,
+            "proyecto": p.get("proyecto_nombre") or p.get("proyecto_id") or "",
+            "nombre": p.get("apodo") or p.get("slot_nombre") or p.get("etiqueta") or f"{p['session']}:{p['window_idx']}",
+            "ventana": f"ventana {p['window_idx']}",
+            "estado": _delega(estado, subagentes),
+            "subagentes": subagentes,
+        })
+    _distinguir(out)
+    out.sort(key=lambda x: (_ORDEN_TALLER[x["estado"]], x["proyecto"], x["nombre"]))
+    return {"talleres": out, "tomado_en": actual["tomado_en"], "escena": escena}
+
+
+def _paneles_con_agente(con: sqlite3.Connection, snapshot_id: int) -> Iterator[tuple[dict, str, str]]:
+    """`(panel, agente, estado)` de cada panel de una muestra donde corre un
+    agente. Lo comparten los talleres y el panel «Agentes» (C-0604)."""
+    from . import avisos as _avisos, tui
+
     try:
         piden = _avisos.preguntando(con)
     except sqlite3.Error:
         piden = set()
-    out = []
-    for p in paneles_de(con, actual["id"]):
+    for p in paneles_de(con, snapshot_id):
         agente = tui.reconocer(p.get("comando") or "", p.get("titulo") or "")
         if agente is None:
             continue
         estado = {"trabajando": "trabajando", "detenido": "quieta"}.get(estado_de_panel(p), "neutro")
         if estado == "quieta" and p["pane_id"] in piden:
             estado = "espera"
-        subagentes = [{**s, "estacion": _talleres.estacion_de(s["rol"])} for s in _subagentes_de(p)]
-        # Quieta en el yunque, pero con subagentes vivos: está delegando, y
-        # eso es trabajar. Con siete en marcha la pantalla decía «0
-        # trabajando» y «quieta» (C-0298). `tui.ocupado` no cambia (393): es
-        # otra señal que se suma; si además pide permiso, manda la espera.
-        if estado in ("quieta", "neutro") and subagentes:
-            estado = "delegando"
-        out.append({
-            "clave": f"{p['pane_id']}:{p.get('claude_sesion') or ''}",
-            "agente": agente.nombre,
+        yield p, agente.nombre, estado
+
+
+def _delega(estado: str, subagentes: list) -> str:
+    """Quieta en el yunque, pero con subagentes vivos: está delegando, y eso
+    es trabajar. Con siete en marcha la pantalla decía «0 trabajando» y
+    «quieta» (C-0298). `tui.ocupado` no cambia (393): es otra señal que se
+    suma; si además pide permiso, manda la espera."""
+    return "delegando" if estado in ("quieta", "neutro") and subagentes else estado
+
+
+def _distinguir(filas: list[dict[str, Any]]) -> None:
+    """Dos que se titulan igual no se distinguen: llevan su ventana."""
+    repetidos = Counter((f["proyecto"], f["nombre"]) for f in filas)
+    for f in filas:
+        if repetidos[(f["proyecto"], f["nombre"])] > 1:
+            f["nombre"] = f"{f['nombre']} · {f['ventana']}"
+
+
+#: Los estados que se pintan en «Agentes», y su orden. «fondo»: Claude acabó su
+#: turno y algo que dejó corriendo sigue vivo; ni trabaja ni está libre (270).
+_ORDEN_AGENTE = {"espera": 0, "trabaja": 1, "fondo": 2, "libre": 3}
+
+
+def agentes(con: sqlite3.Connection) -> dict[str, Any]:
+    """El panel «Agentes» de Trabajo (C-0604, decisión 525): cada sesión con
+    un agente, sus subagentes y lo que tiene encendido, más el inventario.
+
+    Junta dos lecturas que ya existen: el último muestreo de tmux (qué
+    sesiones hay, como los talleres) y `recursos.leer` (procesos y puertos).
+    No mide nada propio ni toca tmux.
+
+    El estado sale del muestreo, y lo que Claude Code apunta de sí mismo sólo
+    lo mejora, que es más reciente: afirma que trabaja o que espera, y si dice
+    que está libre manda el muestreo (regla dura 15). `desde` es cuándo cambió a ese estado, y sólo se da si los dos dicen
+    lo mismo: sin eso, sería la hora de otra cosa.
+
+    Lo que abrió un subagente sale a nombre de su sesión: un proceso no lleva
+    marca de cuál lo lanzó (524). `carpeta` y `huella` se quitan: la
+    pantalla no las usa, y un aparato de fuera también lee esto."""
+    from . import ajustes_claude, asistente, declarado, equipos, juego, recursos, recursos_lentos, reparto
+
+    datos = recursos.leer()
+    declarado.anadir(con, datos["cosas"])
+    vivas, actual = datos.pop("sesiones"), snapshot_actual(con)
+    filas = []
+    for p, agente, medido in _paneles_con_agente(con, actual["id"]) if actual else ():
+        sid = p.get("claude_sesion") or ""
+        dice = vivas.get(sid) or {}
+        subagentes = _subagentes_recientes_de(p)
+        activos = [s for s in subagentes if s["estado"] == "trabaja"]
+        medido = {"trabajando": "trabaja", "delegando": "trabaja", "espera": "espera"}.get(
+            _delega(medido, activos), "libre")
+        suyo = {"busy": "trabaja", "shell": "fondo", "waiting": "espera"}.get(dice.get("estado") or "")
+        if suyo == "fondo" and medido != "libre":
+            suyo = None         # con un subagente vivo o un permiso abierto, eso dice más
+        estado = suyo or medido
+        filas.append({
+            "clave": p["pane_id"], "sesion": sid, "agente": agente, "estado": estado,
+            "desde": dice.get("estado_desde") if (suyo or "libre") == estado else None,
             "proyecto": p.get("proyecto_nombre") or p.get("proyecto_id") or "",
-            "nombre": p.get("slot_nombre") or p.get("etiqueta") or f"{p['session']}:{p['window_idx']}",
-            "ventana": f"ventana {p['window_idx']}",
-            "estado": estado,
-            "subagentes": subagentes,
+            # Con apodo, la etiqueta de la ventana es el propio apodo: no dice cómo se llamaría sin él.
+            "nombre": p.get("slot_nombre") or dice.get("nombre") or (p.get("etiqueta") if not p.get("apodo") else "") or p["session"],
+            "tema": dice.get("nombre") or "", "tmux": p["session"], "ventana_idx": p["window_idx"],
+            "ventana": f"ventana {p['window_idx']}", "ram_mb": dice.get("ram_mb"), "cpu": dice.get("cpu"),
+            "lee": dice.get("lee"), "escribe": dice.get("escribe"),
+            "subagentes": subagentes, "activos": len(activos),
+            # Los agentes que lanza el hub no entran en equipos (523).
+            "del_hub": p["session"] == asistente.SESION or Path(p["cwd"]).is_relative_to(config.HUB_HOME),
         })
-    # Dos talleres que se titulan igual no se distinguen: llevan su ventana.
-    repetidos = Counter((t["proyecto"], t["nombre"]) for t in out)
-    for t in out:
-        if repetidos[(t["proyecto"], t["nombre"])] > 1:
-            t["nombre"] = f"{t['nombre']} · {t['ventana']}"
-    out.sort(key=lambda x: (_ORDEN_TALLER[x["estado"]], x["proyecto"], x["nombre"]))
-    return {"talleres": out, "tomado_en": actual["tomado_en"], "escena": escena}
+    # Varias en un mismo slot se llaman igual: ahí dice más de qué hablan que
+    # el número de su ventana, que sólo queda para las que ni así se distinguen.
+    slots = Counter((f["proyecto"], f["nombre"]) for f in filas)
+    for f in filas:
+        if f["tema"] and slots[(f["proyecto"], f["nombre"])] > 1:
+            f["nombre"] = f["tema"]
+    _distinguir(filas)
+    # El que le puso él manda sobre todos (C-0608); el otro se guarda para volver.
+    apodos = equipos.apodos(con)
+    for f in filas:
+        f["sin_apodo"], f["nombre"] = f["nombre"], apodos.get(f["sesion"]) or f["nombre"]
+    _distinguir([f for f in filas if f["sesion"] in apodos])
+    filas.sort(key=lambda x: (_ORDEN_AGENTE[x["estado"]], x["proyecto"], x["nombre"]))
+    # Una cosa se dice con el nombre que su sesión tiene en esta misma lista.
+    nombres = {f["sesion"]: f["nombre"] for f in filas if f["sesion"]}
+    quedan = recursos.se_quedan(con)
+    for c in datos["cosas"]:
+        c["de"] = nombres.get(c["sesion"] or "") or apodos.get(c["sesion"] or "") or c["sesion_nombre"] or ""
+        # Nadie responde ya por ello: se abrió y su sesión se cerró, o está
+        # encendido sin que se sepa quién lo lanzó. Lo que corre en una
+        # terminal abierta está a la vista de quien la abrió, y de lo que su
+        # Claude explicó por qué se queda ya se sabe la razón (528).
+        c["se_queda"] = c["clave"] in quedan
+        # Lo que se sabe que no se puede ni se ofrece; lo demás lo comprueba
+        # `recursos.apagar` al pulsar.
+        c["apagable"] = not c["servicio"] and c["tecnologia"] != "Claude Code"
+        c["por_revisar"] = not (c["servicio"] or c["sesion_viva"] or c["en_tmux"] or c["se_queda"] or c["motivo"])
+        c.pop("carpeta", None)
+        c.pop("huella", None)
+    return {**datos, "sesiones": filas, "tomado_en": actual["tomado_en"] if actual else None,
+            # Del ciclo lento, con su hora: hasta diez minutos de viejo (527).
+            "contenedores": _servicios.encendidos(con), "tareas": recursos_lentos.tareas(con),
+            "windows": recursos_lentos.windows(con), "declara": ajustes_claude.estado(),
+            "discos": _discos_de(con), "reparto": reparto.estado(con, vivas), "juego": juego.estado(con)}
+
+
+def organigrama(con: sqlite3.Connection) -> dict[str, Any]:
+    """La pantalla «Equipos» (C-0603, decisión 531): la estructura que decidió
+    el dueño y, aparte, cómo está ahora cada sesión abierta.
+
+    `abiertas` lleva las de Claude Code que pueden entrar en un equipo. Una que
+    esté en la estructura y no ahí está cerrada: conserva su sitio, porque
+    `claude --resume` vuelve con el mismo id."""
+    from . import ajustes_claude, maquina, mensajeria, reparto, semana, tui, vigilancia
+
+    pc = maquina.memoria_pc(con)
+    datos, puesto = agentes(con), ajustes_claude.estado()
+    abiertas = {f["sesion"]: {k: f[k] for k in ("nombre", "sin_apodo", "tema", "proyecto", "estado", "tmux", "ventana_idx", "ram_mb", "activos")}
+                for f in datos["sesiones"] if f["sesion"] and f["agente"] == tui.CLAUDE.nombre and not f["del_hub"]}
+    tocan = vigilancia.tocan()
+    for s, a in abiertas.items():
+        a["toca_mb"] = tocan.get(s)
+    return {**reparto.organigrama(con), "abiertas": abiertas, "reparto": datos["reparto"], "juego": datos["juego"], "semana": datos["maquina"]["semana"],
+            "recados": mensajeria.recientes(), "cumplir": puesto["equipos"], "avisa": puesto["semana"], "limites": semana.limites(con), "se_paran": bool(semana.se_paran(con)),
+            "cupo": {"vale": puesto["cupo"]},
+            "vigila": {"modo": reparto.vigilancia(con), "cierres": vigilancia.cierres(con, 5)},
+            "pc": pc and {**pc, "cabe": reparto.cabe_mb(con, datos["reparto"]["usa_mb"]), "le_dejas": reparto.para_claude_mb(con)}, "vedadas": mensajeria.vedadas(con), "tomado_en": datos["tomado_en"]}
+
+
+def _discos_de(con: sqlite3.Connection) -> list[dict[str, Any]]:
+    """Lo ocupado de cada disco, el más lleno primero, de lo que midió el ciclo
+    lento. Una lectura vieja no se enseña como si fuera de ahora."""
+    from . import maquina as _maquina, recursos_lentos
+
+    medidas, salida = _maquina.ultimas(con), []
+    for nombre, clave in (("Windows (C)", "disco.windows"), ("Linux", "disco.wsl")):
+        uso, libre = medidas.get(f"{clave}.uso"), medidas.get(f"{clave}.libre")
+        if uso and libre and None not in (uso["valor"], libre["valor"]) and recursos_lentos.vigente(uso["medido_en"]):
+            salida.append({"nombre": nombre, "uso": round(uso["valor"], 1), "libre_gb": round(libre["valor"])})
+    return sorted(salida, key=lambda d: -d["uso"])
+
+
+def _subagentes_recientes_de(panel: dict[str, Any]) -> list[dict[str, Any]]:
+    """Los de `_subagentes_de` y los que acabaron hace poco, para el panel
+    «Agentes». Sin el dibujo de su rol, que ahí no se pinta."""
+    ruta = _conversacion_de(panel)
+    return transcripts.subagentes_recientes(ruta) if ruta else []
 
 
 def personaje_catalogo() -> dict[str, Any]:

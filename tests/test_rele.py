@@ -753,3 +753,46 @@ def test_la_respuesta_se_pega_tras_guardarla_y_un_fallo_al_pegar_no_repite_el_me
     assert pegados == [False]
     assert canal.ver_pregunta(escena, pid)["respuesta"] == "sí"
     assert rele.una_vuelta(escena, bot, 51) == 51 and pegados == [False], "no se trata otra vez"
+
+
+# ── sólo preguntas, y también a la app (C-0629, decisión 542) ─────────────────
+
+
+def _solo_preguntas(con, monkeypatch, lista, late=True):
+    from hub import avisos
+
+    canal.marcar_dueno(con, 777)
+    monkeypatch.setattr(rele, "ajustes", lambda: {"avisos": {"solo_preguntas": True}})
+    monkeypatch.setattr(avisos, "secretario_late", lambda: late)
+    monkeypatch.setattr(avisos, "revisar", lambda c, **k: lista)
+    for a in lista:
+        avisos.anotar(con, a["clave"], "malo", avisos.ahora())
+    return avisos
+
+
+PREGUNTA = {"clase": "preguntando", "clave": "%1", "texto": "te hizo una pregunta"}
+DISCO = {"clase": "disco", "clave": "maquina:disco", "texto": "queda poco disco"}
+
+
+def test_la_pregunta_sale_por_telegram_y_a_la_app_y_la_salud_solo_a_la_app(escena, monkeypatch):
+    avisos = _solo_preguntas(escena, monkeypatch, [PREGUNTA, DISCO])
+    bot = BotFalso()
+    assert rele.enviar_avisos(escena, bot) == 1
+    assert [t for _, t in bot.enviados] == ["te hizo una pregunta"]
+    assert {a["clave"] for a in avisos.cola_app(escena)} == {"%1", "maquina:disco"}
+    assert [a["clave"] for a in avisos.ultimos(escena)] == ["%1"], "la salud, cuando salga de verdad"
+
+
+def test_si_el_secretario_cae_con_la_salud_en_la_cola_sale_por_telegram_y_una_vez(escena, monkeypatch):
+    avisos = _solo_preguntas(escena, monkeypatch, [DISCO])
+    bot = BotFalso()
+    assert rele.enviar_avisos(escena, bot) == 0 and avisos.cola_app(escena)
+    monkeypatch.setattr(avisos, "secretario_late", lambda: False)
+    assert rele.enviar_avisos(escena, bot) == 1
+    assert avisos.cola_app(escena) == [], "al volver no lo repite"
+
+
+def test_si_el_secretario_no_late_la_salud_vuelve_a_telegram(escena, monkeypatch):
+    avisos = _solo_preguntas(escena, monkeypatch, [DISCO], late=False)
+    bot = BotFalso()
+    assert rele.enviar_avisos(escena, bot) == 1 and avisos.cola_app(escena) == []

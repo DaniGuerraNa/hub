@@ -23,12 +23,14 @@ intentarlo en vez de descubrir un hueco tres días después.
 from __future__ import annotations
 
 import contextlib
+import io
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import NamedTuple
+from typing import BinaryIO, NamedTuple
 
 # Un audio largo transcribe lento, y el relé no puede quedarse colgado en él: es
 # el mismo proceso que atiende a todo el mundo. Medido con `small`, 105 s de
@@ -122,6 +124,8 @@ def transcribir(ruta: Path, ajustes: dict | None = None) -> str:
     la persona. Devolver `""` en los dos casos los haría indistinguibles justo
     donde hay que distinguirlos.
     """
+    from . import procesos
+
     ruta = Path(ruta)
     if not ruta.is_file():
         raise SinTranscriptor(f"no existe el audio «{ruta}»")
@@ -129,9 +133,9 @@ def transcribir(ruta: Path, ajustes: dict | None = None) -> str:
     partes = comando(ajustes)
     linea = [p.replace("{audio}", str(ruta)) for p in partes]
     try:
-        salida = subprocess.run(
-            linea, capture_output=True, text=True, timeout=TOPE_SEGUNDOS, check=False,
-        )
+        # Fuera del servicio que lo pide (C-0637): Whisper en frío ocupa ~1 GB,
+        # y dentro del tope de memoria de la web o de un relé el kernel lo mata.
+        salida = procesos.correr_fuera(linea, timeout=TOPE_SEGUNDOS)
     except FileNotFoundError as exc:
         raise SinTranscriptor(f"no se pudo ejecutar «{linea[0]}»: {exc}") from exc
     except subprocess.TimeoutExpired as exc:
@@ -168,6 +172,9 @@ def _validar(texto: str) -> str:
 
 #: Lo que se espera a que el servidor conteste una frase dictada.
 ESPERA_SERVIDOR_S = 60
+#: Y lo que se le suma por cada MB de audio (C-0621): media hora de voz tarda
+#: más de esos 60 s, y rendirse la mandaba entera a la CPU, que tampoco acaba.
+ESPERA_POR_MB_S = 10
 #: Tras arrancarlo, cuánto se tarda en volver a intentarlo si no aparece.
 REARRANQUE_S = 30
 #: Lo que espera una frase a que acabe de cargar el servidor que ya arranca,
@@ -273,7 +280,7 @@ def _servidor(ruta: Path, python: str = "", idioma: str = "es", medidas: dict | 
         pedido = str(ruta.resolve()) if idioma == "es" else {"ruta": str(ruta.resolve()), "idioma": idioma}
         if con_glosario:
             pedido = {"ruta": str(ruta.resolve()), "idioma": idioma, "glosario": con_glosario}
-        respuesta = pedir(enchufe, pedido)
+        respuesta = pedir(enchufe, pedido, ESPERA_SERVIDOR_S + ESPERA_POR_MB_S * (ruta.stat().st_size >> 20))
         if respuesta is None:
             enchufe.unlink(missing_ok=True)   # un socket huérfano de un servidor muerto
         if respuesta and "texto" in respuesta:
@@ -1367,8 +1374,11 @@ def alucinacion(texto: str) -> bool:
     return not t or t in _ALUCINACIONES
 
 
-# Varios minutos de voz en webm. Más que eso no es un mensaje que se dicta.
+# Varios minutos de voz en webm: el tope de una toma del banco de dictado.
 LIMITE_AUDIO = 25 * 1024 * 1024
+#: El tope de un dictado: unas tres horas a lo que graba el navegador (1 MB por
+#: minuto). Eran 25 MB, y media hora de indicaciones se rechazó y se perdió (C-0621).
+LIMITE_DICTADO = 200 * 1024 * 1024
 #: Los formatos que se aceptan; lo demás se guarda como `webm`. Los usa
 #: también el banco de dictado (C-0312).
 EXTENSIONES = {"webm", "ogg", "m4a", "mp4", "wav", "mp3"}
@@ -1386,13 +1396,16 @@ def _ajustes() -> dict:
     return {}
 
 
-def dictado(datos: bytes, nombre: str, idioma: str = "es", medidas: dict | None = None, *,
+def dictado(datos: bytes | BinaryIO, nombre: str, idioma: str = "es", medidas: dict | None = None, *,
             usar_glosario: bool = True, conservar_si_falla: bool = True) -> str:
     """El texto de lo que se dictó en la web, para la terminal.
 
+    `datos` son los bytes o un archivo abierto, que se copia a trozos: un
+    dictado llega a 200 MB y la web tiene un tope de memoria (C-0637).
+
     El audio se escribe en `HUB_HOME/voz/` para poder transcribirlo y se borra
     en cuanto sale bien: es la voz de alguien explicando su trabajo, y ya está
-    en texto. Si falla se queda diez días (`podar_dictados`, decisión 362), con
+    en texto. Si falla —también si pasa del tope— se queda diez días (`podar_dictados`, decisión 362), con
     lo que se puede reintentar o mirar qué pasó. Nada sale de la máquina
     (decisión 221).
 
@@ -1410,21 +1423,32 @@ def dictado(datos: bytes, nombre: str, idioma: str = "es", medidas: dict | None 
 
     from . import config
 
-    if not datos:
+    audio = io.BytesIO(datos) if isinstance(datos, bytes) else datos
+    pesa = audio.seek(0, io.SEEK_END)
+    audio.seek(0)
+    if not pesa:
         raise ValueError("el audio llegó vacío")
     if idioma not in IDIOMAS:
         raise ValueError(f"idioma no admitido: {idioma}")
-    if len(datos) > LIMITE_AUDIO:
-        raise ValueError("el audio es demasiado largo para dictar")
     extension = (nombre.rsplit(".", 1)[-1] if "." in nombre else "webm").lower()
     if extension not in EXTENSIONES:
         extension = "webm"
     carpeta = config.HUB_HOME / "voz"
     carpeta.mkdir(parents=True, exist_ok=True)
     ruta = carpeta / f"{time.strftime('%y%m%d-%H%M%S')}-{time.time_ns() % 10**6}.{extension}"
-    ruta.write_bytes(datos)
+    # 🔴 Primero se guarda y después se mira si vale (C-0621): el navegador suelta
+    # el audio en cuanto se le contesta, y ésta es la única copia que queda.
+    with ruta.open("wb") as copia:
+        shutil.copyfileobj(audio, copia)
+    if medidas is not None and conservar_si_falla:
+        medidas["guardado"] = ruta.name
     try:
-        return _dictar_guardado(ruta, idioma, medidas, usar_glosario)
+        if pesa > LIMITE_DICTADO:
+            raise ValueError(f"el audio pasa de {LIMITE_DICTADO >> 20} MB, el tope de un dictado")
+        texto = _dictar_guardado(ruta, idioma, medidas, usar_glosario)
+        if medidas is not None:
+            medidas.pop("guardado", None)   # salió bien: el audio ya se borró
+        return texto
     except BaseException:
         if not conservar_si_falla:
             ruta.unlink(missing_ok=True)

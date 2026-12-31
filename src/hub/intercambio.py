@@ -258,6 +258,10 @@ def relativa(ruta: str) -> str:
     return resolver(crudo).relative_to(raiz).as_posix()
 
 
+def no_cabe(pesa: int) -> str:
+    return f"son {tamano(pesa)} y el límite son {tamano(LIMITE)}"
+
+
 def guardar(nombre: str, datos: bytes, dentro: str = "", de_paso: bool = False) -> Path:
     """Escribe lo que llegó. Devuelve dónde quedó.
 
@@ -267,9 +271,7 @@ def guardar(nombre: str, datos: bytes, dentro: str = "", de_paso: bool = False) 
     if not datos:
         raise ValueError("el archivo llegó vacío")
     if len(datos) > LIMITE:
-        raise ValueError(
-            f"son {tamano(len(datos))} y el límite son {tamano(LIMITE)}"
-        )
+        raise ValueError(no_cabe(len(datos)))
     destino = libre(nombre, dentro)
     destino.write_bytes(datos)
     if de_paso:

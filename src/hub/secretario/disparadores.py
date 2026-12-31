@@ -341,13 +341,17 @@ def _hacer(con: sqlite3.Connection, d: dict, valores: dict) -> None:
                   for k, v in d.items() if k not in ("nombre", "cuando", "haz", "pide")}
         if a.id == "avisar" and "texto" not in params:
             params["texto"] = "{nombre}: {autor} en {conversacion}: {texto}".format_map(_Seguro(valores | {"nombre": nombre}))
+        if a.id == "grabar_reunion" and (de := _donde_graba_un_disparador()):
+            params["de"] = de
         r = herramientas.usar_accion(con, a, params, motivo=f"disparador «{nombre}»")
         if a.id == "grabar_reunion" and str(r.get("resultado") or "").startswith("grabando"):
             # La empezó un disparador: es la única que se para sola (decisión 334).
             # «ya estaba grabando» no cuenta: ésa la empezó él y no se toca.
             from .. import reuniones
-            memoria.poner(con, "grabacion_auto", reuniones.orden().get("id"))
-            avisos.intentar(con, "Entraste a una llamada: empecé a grabar.", "disparador",
+            de = params.get("de") or reuniones.ESTE
+            aparte = "" if de == reuniones.ESTE else f" en «{reuniones.nombre_de(de)}»"
+            memoria.poner(con, "grabacion_auto", orden_de(de).get("id"))
+            avisos.intentar(con, f"Entraste a una llamada{aparte}: empecé a grabar.", "disparador",
                             titulo="⏺ Grabando", enlace="/reuniones")
     elif d.get("pide"):
         pregunta = str(d["pide"]).format_map(_Seguro({**valores, "texto": "(el mensaje de abajo)"}))
@@ -477,17 +481,53 @@ def apps_sonando(agente: dict) -> list[str]:
             if app.get("activa") and str(app.get("nombre", "")).lower() in llamada]
 
 
-def en_reunion() -> bool:
+def agente_de(de: str) -> dict:
+    """El latido de un agente. Al de este equipo se le pregunta sin decir cuál."""
     from .. import reuniones
+    return reuniones.agente() if de == reuniones.ESTE else reuniones.agente(de)
+
+
+def orden_de(de: str) -> dict:
+    from .. import reuniones
+    return reuniones.orden() if de == reuniones.ESTE else reuniones.orden(de)
+
+
+def _los_que_cuentan() -> list[str]:
+    """Los agentes cuya llamada dispara algo: el de este equipo y los de otras
+    máquinas en los que la persona encendió «grabar sola» (548)."""
+    from .. import agente_windows, reuniones
+    return [reuniones.ESTE, *(a["id"] for a in agente_windows.lista() if reuniones.graba_sola(a["id"]))]
+
+
+def en_llamada_donde() -> str | None:
+    """En cuál de ellos hay una llamada sonando; el de este equipo, primero."""
+    for de in _los_que_cuentan():
+        a = agente_de(de)
+        if a.get("vivo") and apps_sonando(a):
+            return de
+    return None
+
+
+def _donde_graba_un_disparador() -> str | None:
+    """Uno que graba solo, sea cual sea su disparador: el que está en la
+    llamada de los que la persona encendió, o el de este equipo. Nunca el
+    elegido para grabar a mano: elegirlo no es dejar que empiece solo (548).
+    Sin ninguna llamada sonando, donde ya se esté grabando: lo que disparó es
+    esa grabación, y ahí no se empieza otra. None sin otros Windows: no hay
+    nada que decir."""
+    from .. import agente_windows, reuniones
+    if not agente_windows.lista():
+        return None
+    ya = reuniones.en_curso()
+    return en_llamada_donde() or (ya if ya in _los_que_cuentan() else reuniones.ESTE)
+
+
+def en_reunion() -> bool:
     try:
-        a = reuniones.agente()
+        vivos = [a for a in map(agente_de, _los_que_cuentan()) if a.get("vivo")]
     except (OSError, ValueError):
         return False
-    if not a.get("vivo"):
-        return False
-    if a.get("grabando"):
-        return True
-    return bool(apps_sonando(a))
+    return any(a.get("grabando") or apps_sonando(a) for a in vivos)
 
 
 #: Cada cuánto se pregunta a la agenda por lo próximo (regla dura 14: lo caro, espaciado).
@@ -588,6 +628,7 @@ GUION_PANTALLA = Path(__file__).resolve().parents[3] / "scripts" / "pantalla-reu
 
 
 def _ultima_foto(id_grabacion: str):
+    """La de una grabación de este equipo, de su carpeta."""
     from .. import reuniones
     try:
         d = reuniones.carpeta_de(id_grabacion) / "fotos"
@@ -595,6 +636,12 @@ def _ultima_foto(id_grabacion: str):
     except (OSError, ValueError):
         return None
     return fotos[-1] if fotos else None
+
+
+def _quien_graba(id_grabacion: str) -> str:
+    from .. import agente_windows, reuniones
+    return next((a["id"] for a in agente_windows.lista() if reuniones.orden(a["id"]).get("id") == id_grabacion),
+                reuniones.ESTE)
 
 
 def _python_ocr() -> str | None:
@@ -609,11 +656,25 @@ def reunion_en_pantalla(id_grabacion: str) -> bool | None:
     """Lee la última captura del monitor que se graba, aquí mismo (decisiones
     335 y 337): las capturas de una reunión no salen de la máquina. None si no
     se puede saber —sin capturas o sin OCR—, y entonces no se para nada."""
+    from .. import reuniones
+    python = _python_ocr()
+    # Una vez y antes de leerla: el OCR tarda, y si entretanto empezaba otra
+    # grabación la captura se daba por de aquí y no se borraba.
+    de = _quien_graba(id_grabacion)
+    de_fuera = de != reuniones.ESTE       # sus archivos no llegan hasta el final: se le pide
+    foto = None if not python else reuniones.pedir_foto(de) if de_fuera else _ultima_foto(id_grabacion)
+    if foto is None:
+        return None
+    try:
+        return _leer_pantalla(python, foto)
+    finally:
+        if de_fuera:                      # la de este equipo es de la grabación y no se toca
+            foto.unlink(missing_ok=True)
+
+
+def _leer_pantalla(python: str, foto: Path) -> bool | None:
     import json
     import subprocess
-    foto, python = _ultima_foto(id_grabacion), _python_ocr()
-    if foto is None or python is None:
-        return None
     try:
         r = subprocess.run([python, str(GUION_PANTALLA), str(foto)], capture_output=True, text=True, timeout=120)
         return bool(json.loads(r.stdout.strip().splitlines()[-1])["reunion"])
@@ -621,11 +682,11 @@ def reunion_en_pantalla(id_grabacion: str) -> bool | None:
         return None
 
 
-def en_llamada() -> bool:
+def en_llamada(de: str | None = None) -> bool:
     """Sólo la app de la llamada sonando, sin contar que Reuniones grabe."""
     from .. import reuniones
     try:
-        a = reuniones.agente()
+        a = agente_de(de or reuniones.ESTE)
     except (OSError, ValueError):
         return False
     return bool(a.get("vivo")) and bool(apps_sonando(a))
@@ -646,12 +707,13 @@ def parar_si_acabo(con: sqlite3.Connection, llamada: bool | None = None, ahora: 
     auto = memoria.leer(con, "grabacion_auto")
     if not auto:
         return False
-    o = reuniones.orden()
+    de = _quien_graba(auto)
+    o = orden_de(de)
     if not o.get("grabar") or o.get("id") != auto:
         _olvidar_parada(con)
         return False
     ahora = time.time() if ahora is None else ahora
-    llamada = en_llamada() if llamada is None else llamada
+    llamada = en_llamada(de) if llamada is None else llamada
     if llamada:
         memoria.poner(con, "llamada_callada_desde", None)
         memoria.poner(con, "pantalla_sin_reunion", 0)

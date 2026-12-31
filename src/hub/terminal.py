@@ -63,7 +63,7 @@ def sesiones_disponibles() -> list[dict]:
         # manda, igual que en la pestaña.
         entrada["etiquetas"].append(tmux.etiqueta_de_ventana(
             p.get("nombre_ventana") or "", bool(p.get("a_mano")),
-            p["titulo"], p["cwd"], p["comando"], {nombre}))
+            p["titulo"], p["cwd"], p["comando"], {nombre}, bool(p.get("marca"))))
     return sorted(vistas.values(), key=lambda s: s["session"])
 
 

@@ -7,7 +7,9 @@
   /* Arriba, grabar: es lo que se hace con prisa cuando empieza la llamada.
      Abajo, lo grabado. */
   .reu { display:grid; gap:14px; grid-template-columns:minmax(0,1fr); }
-  .reu .tarjeta h2 { margin:0 0 10px; font-size:var(--letra-4); }
+  .reu .tarjeta h2 { margin:0 0 10px; font-size:var(--letra-4); flex-wrap:wrap; }
+  /* El nombre de un Windows lo pone la persona: puede no caber en una línea. */
+  .reu .tarjeta h2 .marca { white-space:normal; overflow-wrap:anywhere; }
   .reu p.ayuda { margin:0 0 10px; color:var(--texto-3); font-size:13px; max-width:72ch; }
   .monitores { display:grid; grid-template-columns:repeat(auto-fill, minmax(200px, 1fr)); gap:10px; }
   .monitor { border:1px solid var(--borde); border-radius:var(--r-cifra); padding:8px; cursor:pointer;
@@ -43,6 +45,26 @@
   .reu input.llave { width:100%; font-family:ui-monospace, Menlo, Consolas, monospace; font-size:13px; }
   .reu details.conexion summary { cursor:pointer; color:var(--texto-2); font-size:var(--letra-3); }
   .reu details.conexion form { margin-top:10px; }
+  .otros { display:grid; gap:10px; margin:0 0 12px; }
+  .otros .uno { display:grid; gap:6px; padding:10px 0; border-top:1px solid var(--borde); }
+  .otros .uno:first-child { border-top:0; padding-top:0; }
+  .otros .quien { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  .otros .quien form:first-of-type { margin-left:auto; }
+  .otros p.ayuda { margin:0; }
+  .otros .version { font-size:var(--letra-2); }
+  .reu .conexion .dentro { margin-top:12px; }
+  .reu .conexion p.pie { margin:10px 0 0; }
+  .desde, .otros + .opcion, .otros .opcion { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  .modelos { display:grid; gap:8px; margin:0 0 12px; }
+  .modelo { display:flex; gap:10px; align-items:baseline; }
+  .modelo > span:not(.marca) { min-width:0; }
+  .reu .bajar input[type="time"] { width:auto; }
+  #proceso h3 { margin:14px 0 6px; font-size:var(--letra-3); }
+  .desde { margin:0 0 12px; }
+  .desde .boton[aria-pressed="true"] { color:var(--acento); border-color:var(--acento); }
+  .otros + .opcion { margin:0 0 10px; }
+  .bajar { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  .bajar input[type=text] { min-width:0; flex:0 1 220px; }
   @media (max-width: 620px) { .lista-reu a.fila { grid-template-columns:minmax(0,1fr) auto; }
                               .lista-reu .cuando { grid-column:1 / -1; } }
 </style>
@@ -53,10 +75,23 @@
 {# Con `tamano`, como todo peso del hub: en múltiplos de 1024 y con coma (C-0398). #}
 {% macro peso(b) %}{{ tamano(b) }}{% endmacro %}
 {% set cx = r.conexion %}
+{# El Windows que enseña la pantalla: ninguno si es el de este equipo (545). #}
+{% set fuera = r.de_fuera %}
+{% macro bajar(principal=false) %}
+  {# Sin `data-sin-recarga`: contesta con un .zip, no con un 303. #}
+  <form class="bajar" method="post" action="/reuniones/agente" data-baja-agente>
+    <input type="text" name="nombre" required maxlength="40" placeholder="Laptop" aria-label="Nombre de ese Windows">
+    <button class="boton {{ 'principal' if principal }}">Descargar el agente</button>
+  </form>
+{% endmacro %}
 {# Una región (C-0167): las acciones y el refresco solo cambian esto, sin
    recargar la página. #}
-<div data-region="reuniones" class="reu" {% if not llave_nueva and (r.orden.grabar or r.sin_comprimir.comprimiendo or (r.lista | selectattr('estado', 'in', ['procesando', 'grabando']) | list)) %}data-refrescar="5"{% endif %}>
+<div data-region="reuniones" class="reu" {% if not llave_nueva and (r.orden.grabar or r.sin_comprimir.comprimiendo or (r.lista | selectattr('estado', 'in', ['procesando', 'grabando']) | list) or (r.otros | selectattr('hace', 'none') | list) or (r.otros | selectattr('subida.pendientes') | list)) %}data-refrescar="5"{% endif %}>
 
+{% if r.proceso.impedimento %}
+  <div class="tarjeta"><p class="aviso-monitor">No se procesa ninguna reunión: {{ r.proceso.impedimento }}. Lo grabado
+    no se pierde: las que terminen esperan.{% if r.proceso.rotos %} Mientras, el secretario tampoco lee ninguna.{% endif %}</p></div>
+{% endif %}
 {% if llave_nueva %}
   <div class="tarjeta">
     <h2>Llave del agente <span class="marca ok">nueva</span></h2>
@@ -77,7 +112,7 @@
   {% set sig = prep.siguiente_de(pr.pasos) | trim %}
   <div class="tarjeta prep" id="preparar">
     <h2>Preparar Reuniones</h2>
-    {{ prep.cabeza('Graba la reunión que tienes en otro monitor —pantalla, audio de la aplicación y tu micro— y la procesa en esta máquina: transcripción, resumen, tareas. Son dos piezas: el procesado, aquí en WSL, y un agente pequeño en Windows, que es el único que ve tu escritorio.',
+    {{ prep.cabeza('Graba la reunión que tienes en otro monitor —pantalla, audio de la aplicación y tu micro— y la procesa en esta máquina: transcripción, resumen, tareas. Son dos piezas: el procesado, aquí en ' ~ ('esta máquina' if pr.en_otra_maquina else 'WSL') ~ ', y un agente pequeño en Windows, que es el único que ve tu escritorio.',
                    'reuniones', 'Ayúdame a preparar Reuniones: qué me falta y cómo lo consigo.', rail.hay_asistente) }}
     <ol class="prep-pasos">
       {% for p in pr.pasos %}
@@ -94,6 +129,18 @@
               <button class="boton {{ 'principal' if p.id == sig }}">Copiar el agente a {{ pr.windows }}</button>
             </form>
           {% endcall %}
+        {% elif p.id == 'bajar' %}
+          {% call prep.paso(p, loop.index, p.id == sig) %}
+            {{ bajar(p.id == sig) }}
+          {% endcall %}
+        {% elif p.id == 'instalado' and pr.en_otra_maquina %}
+          {% call prep.paso(p, loop.index, p.id == sig) %}
+            <p>Extrae el <code>.zip</code> entero en una carpeta que se quede, como <code>C:\</code>, y no lo abras desde
+              dentro del <code>.zip</code>. Si no tienes uv en ese Windows, en PowerShell:
+              <code>powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"</code></p>
+            <p>Después, doble clic en <code>agente\instalar.cmd</code>. Lo deja arrancando solo al iniciar sesión y lo
+              lanza; esta pantalla lo verá en unos segundos.</p>
+          {% endcall %}
         {% elif p.id == 'instalado' %}
           {% call prep.paso(p, loop.index, p.id == sig) %}
             <p>Si no tienes uv en Windows, en PowerShell:
@@ -109,7 +156,7 @@
   </div>
 {% endif %}
 
-{% if not cx.hay_llave %}
+{% if not cx.hay_llave and not pr.en_otra_maquina %}
   {# Sin `data-sin-recarga`: contesta enseñando la llave nueva, no con un 303. #}
   <form class="tarjeta" method="post" action="/reuniones/conectar">
     <h2>Conectar el agente <span class="marca espera">sin llave</span></h2>
@@ -124,12 +171,14 @@
 {# Si el agente de Windows es el que trae el hub (C-0379): tras actualizar,
    no se sabía si tocaba copiarlo. Sólo cuando se puede comparar. #}
 {% set v = r.version_agente %}
-{% if v.estado == 'vieja' %}
+{% if fuera %}{# la suya, en su fila de «Otros Windows» #}
+{% elif v.estado == 'vieja' %}
   <form data-sin-recarga class="tarjeta" method="post" action="/reuniones/copiar-agente" id="version-agente">
     <h2>Agente de Windows <span class="marca espera">hay una versión nueva</span></h2>
     <p class="ayuda">El agente que llama es la {{ v.corre }} y el hub trae la {{ v.hay }}. Cópialo (no toca la llave)
       y, en Windows, cierra <code>pythonw.exe</code> en el Administrador de tareas y abre
-      <code>{{ pr.windows }}\instalar.cmd</code>.</p>
+      <code>{{ pr.windows }}\instalar.cmd</code>. Nunca a mitad de una reunión.</p>
+    {% if r.orden.grabar %}<p class="ayuda aviso-monitor">Ahora mismo está grabando: espera a pararla.</p>{% endif %}
     <div class="acciones"><button class="boton">Copiar el agente a {{ pr.windows }}</button></div>
   </form>
 {% elif v.estado == 'copiada' %}
@@ -137,11 +186,35 @@
     <h2>Agente de Windows <span class="marca espera">falta reiniciarlo</span></h2>
     <p class="ayuda">La {{ v.hay }} ya está copiada en <code>{{ pr.windows }}</code>, pero el agente que llama sigue
       siendo la {{ v.corre }}. En Windows, cierra <code>pythonw.exe</code> en el Administrador de tareas y abre
-      <code>{{ pr.windows }}\instalar.cmd</code>.</p>
+      <code>{{ pr.windows }}\instalar.cmd</code>. Nunca a mitad de una reunión.</p>
+    {% if r.orden.grabar %}<p class="ayuda aviso-monitor">Ahora mismo está grabando: espera a pararla.</p>{% endif %}
   </div>
 {% endif %}
 
-{% if not a.vivo %}
+{% if r.windows | length > 1 and not r.orden.grabar %}
+  <form class="desde" data-sin-recarga method="post" action="/reuniones/accion" aria-label="Desde qué Windows se graba">
+    <input type="hidden" name="que" value="elegir"><span>Grabar desde</span>
+    {% for w in r.windows %}
+    <button class="boton" name="agente" value="{{ w.id }}" aria-pressed="{{ 'true' if w.id == r.de else 'false' }}">{{ w.nombre }}{% if not w.vivo %}
+      <span class="tenue">· apagado</span>{% endif %}</button>
+    {% endfor %}
+    {% if r.elegido %}<button class="boton" name="agente" value="" title="El de este equipo si llama; si no, el que esté en una llamada">Que se elija solo</button>{% endif %}
+  </form>
+{% endif %}
+{% if fuera and not a.vivo %}
+  <div class="tarjeta">
+    <h2><span class="marca mal">{{ fuera.nombre }} desconectado</span></h2>
+    <p class="ayuda">{% if a.hace is not none %}Su agente dio señales hace {{ a.hace | duracion }}.{% else %}Su agente no ha
+      llamado nunca a este hub.{% endif %} Arranca solo al iniciar sesión en ese Windows; a mano, <code>iniciar.cmd</code>
+      en su carpeta <code>agente</code>.</p>
+    {% if r.orden.grabar %}
+    <p class="ayuda aviso-monitor">Tiene orden de grabar{% if r.orden.titulo %} «{{ r.orden.titulo }}»{% endif %}. Si sigue
+      encendido, lo que grabe queda en su disco y sube cuando vuelva a llamar.</p>
+    <form data-sin-recarga method="post" action="/reuniones/accion" class="acciones">
+      <button class="boton principal" name="que" value="parar">Parar</button></form>
+    {% endif %}
+  </div>
+{% elif not a.vivo %}
   {# Sin preparar, lo que falta ya lo dice la tarjeta de arriba; salvo una
      llave rechazada, que es una avería y no un paso pendiente. #}
   {% if pr.listo or cx.rechazo is not none %}
@@ -164,7 +237,7 @@
       <span class="cifra-rec">{{ '%02d:%02d' | format((g.segundos or 0) // 60, (g.segundos or 0) % 60) }}</span>
       {# El monitor lo dice el agente, no la orden: uno anterior a la 0.3.0
          ignora «seguir la ventana» y la pantalla no puede afirmarlo (C-0456). #}
-      <span>Grabando {% if r.orden.titulo %}«{{ r.orden.titulo }}» {% endif %}· monitor {{ g.monitor or r.orden.monitor }}
+      <span>Grabando {% if fuera %}en <strong>{{ fuera.nombre }}</strong> {% endif %}{% if r.orden.titulo %}«{{ r.orden.titulo }}» {% endif %}· monitor {{ g.monitor or r.orden.monitor }}
         {%- if g.monitor_origen == 'ventana' %} (donde está la ventana de {{ r.orden.app }}){% endif %}
         {% if r.orden.app %}· audio de <strong>{{ r.orden.app }}</strong>{% endif %}
         {% if r.orden.micro %}· con tu micro{% endif %} · {{ g.fotos or 0 }} capturas</span>
@@ -177,11 +250,12 @@
   </div>
 {% else %}
   <form data-sin-recarga class="tarjeta" method="post" action="/reuniones/accion">
-    <h2>Grabar <span class="marca ok">agente conectado · {{ a.equipo }}</span>
+    {% if fuera %}<input type="hidden" name="agente" value="{{ fuera.id }}">{% endif %}
+    <h2>Grabar <span class="marca ok">agente conectado · {{ fuera.nombre if fuera else a.equipo }}</span>
       {%- if v.estado == 'al-dia' %} <span class="tenue" style="font-size:12px;font-weight:400">agente {{ v.corre }} · al día</span>{% endif %}</h2>
     <p class="ayuda">Graba la pantalla de la llamada (1 captura por segundo, sólo se guardan las que cambian), el audio
-      <strong>sólo</strong> de la aplicación elegida —otra música no entra— y tu micro aparte. Al parar, se
-      transcribe aquí y Claude saca el resumen y las tareas. 🔴 Avisa a los demás de que grabas.</p>
+      <strong>sólo</strong> de la aplicación elegida —otra música no entra— y tu micro aparte. Al parar,
+      {% if fuera %}sube al hub, {% endif %}se transcribe {{ 'allí' if fuera else 'aquí' }} {{ {'anthropic': 'y Claude saca el resumen y las tareas', 'local': 'y un modelo local saca el resumen y las tareas', 'no': 'y queda sin resumen'}[r.proceso.resumen] }}. 🔴 Avisa a los demás de que grabas.</p>
     {# Por omisión, donde esté la ventana de la app (C-0456). Antes se marcaba
        el último de la lista, que es el de número más alto, no el último usado. #}
     {% set mons = a.monitores or [] %}
@@ -195,7 +269,7 @@
     <div class="monitores">
       {% for m in mons %}
       <label class="monitor">
-        {% if m.n in r.miniaturas %}<img src="/reuniones/miniatura/{{ m.n }}?t={{ a.t | int }}" alt="Monitor {{ m.n }}">
+        {% if m.n in r.miniaturas %}<img src="/reuniones/miniatura/{{ m.n }}?t={{ a.t | int }}{% if fuera %}&amp;agente={{ fuera.id }}{% endif %}" alt="Monitor {{ m.n }}">
         {% else %}<span class="sin">sin vista previa</span>{% endif %}
         <span><input type="radio" name="monitor" value="{{ m.n }}" {{ 'checked' if not r.sigue_ventana and m.n == previo }}>
           Monitor {{ m.n }} · {{ m.ancho }}×{{ m.alto }}</span>
@@ -245,12 +319,172 @@
           {% if x.comprimiendo %}<span class="marca espera">comprimiendo</span>
           {% elif x.terminada and not x.comprimida %}<span class="marca sin-comprimir" title="{{ x.error_compresion or '' }}">sin comprimir · {{ peso(x.tamano) }}</span>
           {% elif x.terminada %}<span class="tenue" style="font-size:11.5px">{{ peso(x.tamano) }}</span>{% endif %}
-          <span class="marca {{ x.estado | replace(' ', '-') }}">{{ x.estado }}</span></span>
+          <span class="marca {{ 'fallo' if x.tarda else x.estado | replace(' ', '-') }}">{{ 'tarda demasiado' if x.tarda else 'espera a las ' ~ r.proceso.espera_hora if x.en_cola and r.proceso.espera_hora and x.estado == 'sin procesar' else 'espera turno' if x.en_cola and x.estado == 'sin procesar' else x.estado }}</span></span>
       </a>
       {% endfor %}
     </div>
     {% else %}<p class="tenue" style="margin:0">Ninguna todavía. Se guardan en {% for x in r.raices %}<code>{{ x }}</code>{{ ' y ' if not loop.last }}{% endfor %}.</p>{% endif %}
   </div>
+
+  {# Cómo se procesan (549). Plegado: de fábrica no hay nada que tocar. #}
+  {% set p = r.proceso %}
+  <details class="tarjeta conexion" id="proceso" {{ 'open' if p.rotos }}>
+    <summary>Cómo se procesan <span class="tenue">· {{ p.nombre }} · {{ 'de ' ~ p.horario.desde ~ ' a ' ~ p.horario.hasta if p.horario else 'en cuanto terminan' }} · {{ {'anthropic': 'resume Claude', 'local': 'resume ' ~ (p.ollama or 'un modelo local'), 'no': 'sin resumen'}[p.resumen] }}</span></summary>
+    <div class="dentro">
+    <form data-sin-recarga method="post" action="/reuniones/accion">
+      <input type="hidden" name="que" value="proceso">
+      <h3>Con qué se transcribe</h3>
+      <p class="ayuda">Whisper, en la máquina del hub: el audio no sale de tus máquinas. Aquí va por la
+        {{ 'GPU' if p.en == 'gpu' else 'CPU' }}{% if p.gpu_sin_usar %}, aunque hay una GPU: la última vez no se pudo usar{% endif %}.</p>
+      <div class="modelos">
+      {% for m in p.modelos %}
+      <label class="modelo"><input type="radio" name="whisper" value="{{ m.id }}" {{ 'checked' if m.id == p.actual }}>
+        <span><strong>{{ m.nombre }}</strong>{% if m.recomendado %} <span class="marca ok">recomendado aquí</span>{% endif %}
+          <span class="tenue">{{ m.nota }}</span><br>
+          <span class="tenue">{% if m.tiempo and m.tiempo.medido %}
+            {%- if m.tiempo.minutos < 1 %}Menos de un minuto{% else %}Unos {{ m.tiempo.minutos | round | int }} min{% endif %} por hora de reunión, medido aquí en {{ m.tiempo.de }} reuni{{ 'ones' if m.tiempo.de != 1 else 'ón' }}
+            {%- elif m.tiempo %}Aproximado: de {{ m.tiempo.desde }} a {{ m.tiempo.hasta }} min por hora de reunión, medido en {{ m.tiempo.donde }}
+            {%- else %}Aún no se sabe cuánto tarda aquí: se mide con la primera{% endif %}
+            {%- if not m.descargado %} · se descarga la primera vez, {{ peso(m.pesa) }}{% endif %}</span></span></label>
+      {% endfor %}
+      </div>
+      {% if p.actual not in p.modelos | map(attribute='id') %}<p class="ayuda">Ahora se usa <code>{{ p.actual }}</code>, puesto en
+        <code>REUNIONES_WHISPER</code>.</p>{% endif %}
+      <h3>Quién hace el resumen</h3>
+      <div class="modelos">
+      <label class="modelo"><input type="radio" name="resumen" value="anthropic" {{ 'checked' if p.resumen == 'anthropic' }}>
+        <span><strong>Claude</strong> <span class="tenue">resumen, tareas y decisiones</span><br>
+          <span class="tenue">Sale el texto de la transcripción, a Anthropic, con tu cuenta de Claude Code.</span></span></label>
+      <label class="modelo"><input type="radio" name="resumen" value="local" {{ 'checked' if p.resumen == 'local' }} {{ 'disabled' if not p.ollama_hay and p.resumen != 'local' }}>
+        <span><strong>Un modelo en esta máquina</strong> <span class="tenue">con Ollama; suele salir peor que con Claude</span><br>
+          <span class="tenue">No sale nada para resumir.
+          {%- if p.ollama_hay is none %} Ollama no contesta: tiene que estar abierto en la misma máquina que el hub{{ ', dentro de WSL si tu hub está ahí' if not pr.en_otra_maquina }}.
+          {%- elif not p.ollama_hay %} Ollama contesta, pero no tiene ningún modelo descargado.{% endif %}</span></span></label>
+      {% if p.ollama_hay or p.ollama %}
+      <select name="ollama" aria-label="Qué modelo de Ollama">
+        {% if p.ollama and p.ollama not in (p.ollama_hay or []) %}<option value="{{ p.ollama }}" selected>{{ p.ollama }} (ahora no está)</option>{% endif %}
+        {% for m in p.ollama_hay or [] %}<option value="{{ m }}" {{ 'selected' if m == p.ollama }}>{{ m }}</option>{% endfor %}
+      </select>{% endif %}
+      <label class="modelo"><input type="radio" name="resumen" value="no" {{ 'checked' if p.resumen == 'no' }}>
+        <span><strong>Nadie</strong> <span class="tenue">sólo la transcripción y las capturas</span><br>
+          <span class="tenue">No sale nada al procesarlas.</span></span></label>
+      <label class="modelo"><input type="checkbox" name="secretario" value="1" {{ 'checked' if p.lee_el_secretario }}>
+        <span><strong>El secretario puede leerlas</strong><br>
+          <span class="tenue">Si lo usas: lee solo el resumen y la transcripción de las que resumió Claude. 🔴 El secretario
+            trabaja con Claude: lo que lee sale a Anthropic. Las que se resumieron en esta máquina, o no se resumieron
+            porque lo elegiste así, no las lee aunque esto esté marcado: se le permite una a una, en su página.</span></span></label>
+      </div>
+      <p class="ayuda">Al pasar de Claude a otra opción, esta casilla se quita sola al guardar; puedes volver a marcarla. Lo que ya
+        leyó se queda en su memoria.</p>
+      <p class="ayuda">El audio y las capturas no salen por ninguna de estas opciones. Lo que tú le des a una sesión de Claude, sí.</p>
+      <h3>Cuándo</h3>
+      <div class="modelos">
+      <label class="modelo"><input type="radio" name="cuando" value="ya" {{ 'checked' if not p.horario }}><span>En cuanto terminan</span></label>
+      <label class="modelo"><input type="radio" name="cuando" value="franja" {{ 'checked' if p.horario }}>
+        <span>Sólo a estas horas, para que no le quite equipo a lo que haces</span></label>
+      </div>
+      <div class="bajar"><span>De</span> <input type="time" name="desde" value="{{ p.horario.desde if p.horario else '22:00' }}" aria-label="Desde qué hora">
+        <span>a</span> <input type="time" name="hasta" value="{{ p.horario.hasta if p.horario else '07:00' }}" aria-label="Hasta qué hora"></div>
+      <p class="ayuda">Con horario, la máquina del hub tiene que estar encendida a esas horas. El botón «Procesar» de cada reunión
+        no espera, y lo que empezó no se corta.</p>
+      <button class="boton">Guardar</button>
+    </form>
+    {% if not r.ffmpeg.hay %}
+    <h3>Para comprimir falta ffmpeg</h3>
+    <p class="ayuda">En la máquina del hub: {% if r.ffmpeg.orden %}<code>{{ r.ffmpeg.orden }}</code>{% else %}instala el paquete
+      <code>ffmpeg</code> con el gestor de tu Linux{% endif %}. Sin él todo lo demás funciona; las grabaciones ocupan más.</p>
+    {% endif %}
+    </div>
+  </details>
+
+  {# Los agentes de otras máquinas (545). Plegado mientras no haya ninguno: a
+     quien graba en este mismo Windows no le hace falta. #}
+  {% if r.otros or not pr.en_otra_maquina %}
+  <details class="tarjeta conexion" id="otros-windows" {{ 'open' if r.otros }}>
+    <summary>{{ 'Otros Windows' if r.otros else 'Grabar en otro Windows' }}</summary>
+    <div class="dentro">
+    {% if r.otros %}
+    <div class="otros">
+      {% for x in r.otros %}{% set s = x.subida %}
+      <div class="uno">
+        <div class="quien"><strong>{{ x.nombre }}</strong>
+          {% if x.vivo %}<span class="marca ok">conectado</span>
+          {% elif x.hace is none %}<span class="marca espera">aún no ha llamado</span>
+          {% else %}<span class="marca">hace {{ x.hace | duracion }}</span>{% endif %}
+          {% if x.version.corre %}<span class="tenue version">agente {{ x.version.corre }}
+            {%- if x.version.estado == 'al-dia' %} · al día{% endif %}</span>{% endif %}
+          <form method="post" action="/reuniones/agente" data-baja-agente>
+            <input type="hidden" name="id" value="{{ x.id }}">
+            <button class="boton">{{ 'Descargar la ' ~ x.version.hay if x.version.estado == 'vieja' else 'Volver a descargarlo' }}</button></form>
+          <form data-sin-recarga method="post" action="/reuniones/agente/quitar">
+            <input type="hidden" name="id" value="{{ x.id }}">
+            <button class="boton" data-confirmar-titulo="Quitar {{ x.nombre }}" data-confirmar-ok="Quitarlo"
+                    data-confirmar="Su agente deja de poder hablar con el hub ya. Lo que tenga grabado y sin subir se queda en su disco; lo que ya llegó sigue aquí.">Quitar</button></form>
+        </div>
+        {% if x.a_medias and x.id != r.de %}
+        <p class="ayuda aviso-monitor">Dejó de responder mientras grababa. Lo que tenga está en su disco, y sube cuando
+          vuelva a llamar.{% if not x.con_orden %} Entonces deja de grabar: ya se empezó otra.{% endif %}</p>
+        {% if x.con_orden %}<form data-sin-recarga method="post" action="/reuniones/accion">
+          <button class="boton" name="que" value="parar">Que no siga cuando vuelva</button></form>{% endif %}
+        {% endif %}
+        <form class="opcion" data-sin-recarga method="post" action="/reuniones/accion">
+          <input type="hidden" name="que" value="sola"><input type="hidden" name="agente" value="{{ x.id }}">
+          <span>Grabar sola al entrar en una llamada: <strong>{{ 'sí' if x.sola else 'no' }}</strong></span>
+          <button class="boton" name="si" value="{{ '' if x.sola else '1' }}">{{ 'Apagar' if x.sola else 'Encender' }}</button></form>
+        {% if x.sola %}<p class="ayuda">Con el micrófono de la última vez que grabaste ahí; si nunca, sin tu voz. Para sola
+          cuando la reunión deja de verse en su pantalla. 🔴 Avisa a los demás de que grabas.
+          {%- if not r.disparador %} <strong>Aún no hace nada: falta el disparador «al entrar en una reunión, grabar»</strong>, en los
+          ajustes del <a href="/secretario">secretario</a>.{% endif %}</p>{% endif %}
+        {% if x.version.estado == 'vieja' %}<p class="ayuda">Hay una versión nueva. Descárgala, en ese Windows cierra
+          <code>pythonw.exe</code> en el Administrador de tareas, extráela donde estaba y abre <code>agente\instalar.cmd</code>.
+          Nunca a mitad de una reunión.</p>{% endif %}
+        {% if s.id and s.total %}<p class="ayuda">Subiendo una grabación:
+          {{ (100 * s.hechos // s.total) }} % de {{ peso(s.total) }}.</p>{% endif %}
+        {% if s.pendientes and not (s.id and s.total) %}<p class="ayuda">{{ s.pendientes }} por subir{% if r.orden.grabar %}:
+          espera a que acabe la grabación{% endif %}.</p>{% endif %}
+        {% if s.error %}<p class="ayuda aviso-monitor">No se pudo subir: {{ s.error }}{% if not s.rechazadas %}. Lo sigue
+          intentando.{% endif %}</p>{% endif %}
+        {% if s.rechazadas %}<p class="ayuda aviso-monitor">{{ s.rechazadas }} que el hub no admitió: siguen en
+          <code>{{ s.carpeta }}</code>.</p>{% endif %}
+        {% if s.guardadas %}<p class="ayuda">Guarda su copia de {{ s.guardadas }} ya subida{{ 's' if s.guardadas != 1 }}
+          ({{ peso(s.ocupa) }}) en <code>{{ s.carpeta }}</code>. No se borra sola: bórrala tú cuando quieras.</p>{% endif %}
+      </div>
+      {% endfor %}
+    </div>
+    <form class="opcion" data-sin-recarga method="post" action="/reuniones/accion">
+      <input type="hidden" name="que" value="abrir-en">
+      <label for="abrir-en">Las pantallas que te abre el hub, en</label>
+      <select id="abrir-en" name="agente">
+        <option value="">Este equipo</option>
+        {% for x in r.otros %}<option value="{{ x.id }}" {{ 'selected' if r.abre == x.id }}>{{ x.nombre }}</option>{% endfor %}
+      </select><button class="boton">Guardar</button></form>
+    {% if r.de_fuera or r.abre != 'este-equipo' %}<p class="ayuda">El navegador de ese Windows tiene que estar dado de alta en
+      <a href="/acceso">Acceso</a> para ver el hub.</p>{% endif %}
+    <p class="ayuda">Otro más: ponle nombre y descárgalo. Se graba en uno a la vez.</p>
+    {% else %}
+    <p class="ayuda">Para una reunión que tienes en otra máquina de tu red privada, como un portátil. Descargas el agente ya
+      preparado para ella; al parar, la grabación sube a este hub y se procesa sola.</p>
+    {% endif %}
+    {{ bajar() }}
+    <p class="ayuda pie">El <code>.zip</code> lleva dentro la llave de ese Windows, que sólo vale para grabar y
+      subir: no abre nada más del hub. No se lo mandes a nadie y bórralo de Descargas cuando lo instales. 🔴 El audio
+      y las capturas viajan sólo entre tus máquinas.</p>
+    </div>
+  </details>
+  {% endif %}
+
+  {% if pr.tambien_aqui %}
+  <details class="tarjeta conexion" id="tambien-aqui">
+    <summary>Grabar también en este equipo</summary>
+    <p class="ayuda">Aquí no hace falta descargar ni subir nada: el hub deja el agente en una carpeta de Windows y lee las
+      grabaciones de la de al lado. En orden, y después doble clic en <code>{{ pr.windows }}\instalar.cmd</code>.</p>
+    <form class="bajar" data-sin-recarga method="post" action="/reuniones/carpeta">
+      <input type="text" name="ruta" value="{{ pr.windows }}" aria-label="Carpeta del agente en Windows">
+      <button class="boton">Guardar la carpeta</button></form>
+    <form data-sin-recarga method="post" action="/reuniones/copiar-agente"><button class="boton">Copiar el agente</button></form>
+    <form method="post" action="/reuniones/conectar"><button class="boton">Generar la llave</button></form>
+  </details>
+  {% endif %}
 
   {% if cx.hay_llave %}
   <details class="tarjeta conexion">
@@ -266,4 +500,13 @@
 </div>
 <script src="/static/navegante.js"></script>
 <script src="/static/guia.js"></script>
+<script>
+// Bajar el agente contesta con un archivo y la página se queda como estaba: se
+// repinta para que salga el Windows recién dado de alta, y ya sigue sola.
+document.addEventListener('submit', (e) => {
+  if (e.target.matches('[data-baja-agente]') && window.HubSinRecarga) {
+    setTimeout(() => window.HubSinRecarga.refrescar().catch(() => {}), 1500);
+  }
+});
+</script>
 {% endblock %}

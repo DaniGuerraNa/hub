@@ -18,7 +18,7 @@ import sys
 
 import pytest
 
-from hub import transcribir
+from hub import procesos, transcribir
 
 
 def con_comando(comando) -> dict:
@@ -116,7 +116,7 @@ def test_un_audio_que_no_esta_no_llega_a_ejecutar_nada(tmp_path, monkeypatch):
     """Lanzar el proceso para que falle dentro cuesta segundos y devuelve un
     error del transcriptor sobre un archivo que nunca existió."""
     monkeypatch.setattr(
-        transcribir.subprocess, "run",
+        procesos, "correr_fuera",
         lambda *a, **k: pytest.fail("no había audio y aun así se ejecutó el transcriptor"),
     )
     with pytest.raises(transcribir.SinTranscriptor, match="no existe el audio"):
@@ -473,7 +473,6 @@ def test_el_ciclo_lento_poda_los_dictados(tmp_path, monkeypatch):
 def test_si_el_servidor_de_whisper_no_arranca_se_dice(monkeypatch, tmp_path, capsys):
     """Un `except OSError: pass` al arrancarlo (C-0124): sin servidor cada
     dictado carga el modelo de cero, más lento, y nada decía por qué."""
-    from hub import procesos
 
     def falla(*a, **k):
         raise OSError("no hay python")
@@ -579,6 +578,7 @@ def test_api_voz_deja_una_linea_con_el_resultado_y_nunca_el_texto(monkeypatch, c
     from hub import web
 
     def falso(datos, nombre, idioma="es", medidas=None):
+        datos = datos.read()   # llega el archivo, no sus bytes (C-0637)
         medidas.update({"camino": "servidor", "ms_whisper": 120, "modelo": "small",
                         "dispositivo": "cuda", "s_audio": 3.2, "s_voz": 2.9})
         if datos == b"mudo":
@@ -620,7 +620,7 @@ def test_api_voz_distingue_no_haber_oido_palabras_de_un_fallo(monkeypatch):
     from hub import web
 
     def falso(datos, nombre, idioma="es", medidas=None):
-        if datos == b"tos":
+        if datos.read() == b"tos":
             raise transcribir.NoSeEntendio("no se oyó a nadie hablar")
         raise transcribir.SinTranscriptor("no hay transcriptor")
 
@@ -1117,3 +1117,44 @@ def test_un_socket_huerfano_no_es_un_servidor_listo_y_calentar_arranca_uno(casa,
     assert (casa / "whisper.sock").exists()
     assert transcribir.calentar() == "arrancando"
     assert arrancados == [casa / "whisper.sock"]
+
+
+def test_un_dictado_que_pasa_del_tope_se_guarda_antes_de_rechazarlo(tmp_path, monkeypatch):
+    """C-0621: media hora dictada se rechazó sin guardarla, y era la única copia."""
+    from hub import config
+    monkeypatch.setattr(config, "HUB_HOME", tmp_path)
+    monkeypatch.setattr(transcribir, "LIMITE_DICTADO", 3)
+    medidas = {}
+    with pytest.raises(ValueError, match="tope"):
+        transcribir.dictado(b"larguisimo", "a.webm", "es", medidas)
+    assert (tmp_path / "voz" / medidas["guardado"]).read_bytes() == b"larguisimo"
+    with pytest.raises(ValueError):   # el adjunto ya está guardado en otro sitio: sin segunda copia
+        transcribir.dictado(b"larguisimo", "a.webm", "es", conservar_si_falla=False)
+    assert len(list((tmp_path / "voz").glob("*.webm"))) == 1
+
+
+def test_media_hora_de_dictado_cabe_en_el_tope():
+    assert transcribir.LIMITE_DICTADO > 60 * 60 * 16_500   # una hora a 128 kbps, lo que graba el navegador
+
+
+def test_al_servidor_se_le_espera_mas_cuanto_mas_largo_es_el_audio(tmp_path, monkeypatch):
+    esperas = []
+    monkeypatch.setattr(transcribir, "pedir", lambda e, p, espera, **k: esperas.append(espera) or {"texto": "hola"})
+    (tmp_path / "whisper.sock").touch()
+    for nombre, tamano in (("corto.webm", 100), ("largo.webm", 30 << 20)):
+        with open(tmp_path / nombre, "wb") as f:
+            f.truncate(tamano)
+        assert transcribir._servidor(tmp_path / nombre) == "hola"
+    assert esperas == [transcribir.ESPERA_SERVIDOR_S, transcribir.ESPERA_SERVIDOR_S + 300]
+
+
+def test_si_el_dictado_falla_la_web_dice_donde_quedo_el_audio(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from hub import config, web
+    monkeypatch.setattr(config, "HUB_HOME", tmp_path)
+    monkeypatch.setattr(transcribir, "LIMITE_DICTADO", 3)
+    r = TestClient(web.app, base_url="http://127.0.0.1:8787").post(
+        "/api/voz", headers={"Origin": "http://127.0.0.1:8787"}, files={"audio": ("a.webm", b"larguisimo")}).json()
+    guardado = next((tmp_path / "voz").glob("*.webm"))
+    assert r["ok"] is False and str(guardado) in r["error"]

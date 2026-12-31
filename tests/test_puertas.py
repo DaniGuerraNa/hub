@@ -31,6 +31,10 @@ DUENOS = {
                                               "nota_uso")},
     "hilo": {"secretario/conversacion.py"},
     "idea": {"ideas.py"},  # el tablero: web, secretario y CLI entran por ideas.apuntar (342)
+    "jugando": {"juego.py"},  # «Voy a jugar» (538)
+    "reparto": {"reparto.py"},  # cuánta máquina le deja a Claude (530)
+    # El organigrama: quién lleva a quién y quién le habla a quién (531).
+    "equipo": {"equipos.py"}, "equipo_sesion": {"equipos.py"}, "habla": {"equipos.py"},
     "asunto": {"secretario/asuntos.py"},  # lo que espera del dueño: sólo sus marcas y lo propio (380)
 }
 
@@ -123,6 +127,12 @@ def test_solo_la_puerta_lanza_procesos_que_sobreviven_al_servicio():
     assert not fuera, f"lanzan por su cuenta en vez de por procesos.desasir: {fuera}"
 
 
+def test_solo_procesos_mueve_procesos_de_grupo():
+    """`busctl` puede pedirle a systemd cualquier cosa: una sola puerta (540)."""
+    usan = {str(a.relative_to(SRC)) for a in SRC.rglob("*.py") if re.search(r"[\"']busctl[\"']|StartTransientUnit", a.read_text(encoding="utf-8"))}
+    assert usan == {"procesos.py"}
+
+
 def test_solo_salud_y_el_panico_accionan_servicios():
     """Encender es `salud.encender`, con su lista cerrada (400); reiniciar, el
     botón de pánico desde `hub-canal` (151). Un `systemctl enable/start/stop`
@@ -136,6 +146,11 @@ def test_solo_salud_y_el_panico_accionan_servicios():
     fuera = []
     for a in SRC.rglob("*.py"):
         nombre, texto = str(a.relative_to(SRC)), a.read_text(encoding="utf-8")
+        if nombre == "procesos.py":
+            # Crear el grupo de las sesiones de Claude no es un servicio (547): esa
+            # orden exacta, una vez, detrás de su lista cerrada de un solo nombre.
+            assert texto.count('["systemctl", "--user", "start", grupo]') == 1
+            texto = texto.replace('["systemctl", "--user", "start", grupo]', "")
         if (nombre != "panico.py" and accion.search(texto)) or (nombre != "salud.py" and orden_de_salud.search(texto)):
             fuera.append(nombre)
     assert not fuera, f"accionan servicios por su cuenta: {fuera}"
@@ -381,7 +396,6 @@ PRIVADOS_AJENOS_PENDIENTES = {
     ("asistente._cuadro", "tui.py"),                              # C-0080: va a `tui`
     ("constructor._slot_llamado", "entrevistador.py"),            # C-0136
     ("constructor._slot_llamado", "implementador.py"),            # C-0136
-    ("orquestador._sesiones_de_claude", "snapshotter.py"),        # C-0082
     ("secretario.conversacion._dueno", "secretario/servicio.py"),  # C-0071
 }
 

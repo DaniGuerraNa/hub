@@ -963,7 +963,7 @@ def _pantalla_actual(con, p):
         # `capturar_panel` da "" si no pudo leer: no se dice que se miró.
         return {"error": f"La ventana {enfoque} no se pudo leer o está en blanco."}
     texto = memoria.ocultar_secretos("\n".join(lineas[-LINEAS_PANTALLA:]))
-    donde = panel.get("slot_nombre") or panel.get("etiqueta") or panel.get("cwd") or enfoque
+    donde = panel.get("apodo") or panel.get("slot_nombre") or panel.get("etiqueta") or panel.get("cwd") or enfoque
     memoria.apuntar(con, "pantalla_actual", nivel="lectura", params={"ventana": enfoque},
                     resultado=f"leyó {len(texto.splitlines())} líneas de {donde}")
     from . import conversacion
@@ -1142,7 +1142,14 @@ def _contestar_orquestador(con, p):
 
 
 def _reunion(con, p):
-    from .. import api
+    from .. import api, reuniones, reuniones_proceso
+    try:
+        procesado = reuniones.leer(reuniones.carpeta_de(p["id"]) / "procesado.json") or {}
+    except ValueError as exc:
+        return {"error": str(exc)}
+    if not reuniones_proceso.puede_leerla(p["id"], reuniones_proceso.reservada(procesado)):
+        return {"error": "el dueño eligió que ésta no la leas. Si quiere, puede permitirlo en la página de esa "
+                         "reunión; no lo pidas tú dos veces"}
     # Por páginas (decisión 494): antes se cortaba a 1500 líneas y lo de
     # después no se podía pedir. Las fotos no van: no las ve.
     try:

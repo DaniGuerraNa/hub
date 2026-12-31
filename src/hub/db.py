@@ -225,6 +225,7 @@ CREATE TABLE IF NOT EXISTS servicio (
     estado           TEXT NOT NULL DEFAULT '',
     detalle          TEXT NOT NULL DEFAULT '',
     creado           TEXT NOT NULL DEFAULT '',
+    puertos          TEXT NOT NULL DEFAULT '',
     ultima_vez_visto TEXT,
     medido_en        TEXT NOT NULL
 );
@@ -387,7 +388,166 @@ CREATE TABLE IF NOT EXISTS aviso (
     estado  TEXT NOT NULL,
     previo  TEXT,               -- de dónde viene el episodio; NULL si es el primero
     desde   TEXT NOT NULL,      -- UTC, cuándo empezó este episodio
-    avisado TEXT                -- UTC, cuándo salió su aviso; NULL si no salió
+    avisado TEXT,               -- UTC, cuándo salió su aviso; NULL si no salió
+    para_app TEXT               -- lo que `hub-secretario` tiene que mandar a la app (542); vacío, ya lo mandó
+);
+
+-- ── Lo encendido que cuesta preguntar (C-0604, decisión 527) ───────────────
+--
+-- Derivadas las dos: el ciclo lento las rehace enteras (`recursos_lentos`).
+-- De una tarea, el programa y la hora; nunca la orden, que lleva llaves.
+CREATE TABLE IF NOT EXISTS tarea_programada (
+    origen    TEXT NOT NULL,              -- cron | systemd | windows
+    nombre    TEXT NOT NULL,
+    cuando    TEXT NOT NULL DEFAULT '',   -- «cada 15 min», dicho para leerse
+    proxima   TEXT,                       -- UTC, si se sabe
+    propia    INTEGER NOT NULL DEFAULT 1, -- 0: la puso un programa al instalarse
+    activa    INTEGER NOT NULL DEFAULT 1,
+    medido_en TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS puerto_windows (
+    puerto    INTEGER NOT NULL,           -- 0: un guion que no escucha en ninguno
+    programa  TEXT NOT NULL,
+    medido_en TEXT NOT NULL,
+    PRIMARY KEY (puerto, programa)
+);
+
+-- ── Lo encendido que el dueño decidió dejar (C-0604, decisión 526) ─────────
+--
+-- Qué hay encendido se lee de /proc y no se guarda; esto sí, porque sólo lo
+-- sabe él: «esto se queda» (regla dura 1). `clave` es el proceso y su
+-- arranque (`pid:arranque`), así que vale para ése y no para otro que reciba
+-- su número. Al apagarse deja de servir, y `recursos.quedarse` quita las filas
+-- de los que ya no viven. Perderla sólo vuelve a ponerlos en «Por revisar».
+CREATE TABLE IF NOT EXISTS encendido_queda (
+    clave  TEXT PRIMARY KEY,
+    cuando TEXT NOT NULL        -- UTC
+);
+
+-- De qué cuelga lo que marcó (536): un servidor que se recarga cambia de
+-- proceso y su vigilante no, y por ahí lo encuentra `recursos.repasar_marcas`.
+-- Se rehace de lo marcado mientras viva. Por parejas: dos servidores pueden
+-- compartir vigilante.
+CREATE TABLE IF NOT EXISTS encendido_sosten (
+    clave TEXT NOT NULL,        -- el proceso, `pid:arranque`
+    de    TEXT NOT NULL,        -- lo marcado, en `encendido_queda`
+    PRIMARY KEY (clave, de)
+);
+
+-- ── Para qué es lo encendido (C-0604, decisión 528) ────────────────────────
+--
+-- Lo dijo Claude: `para_que` y el subagente, al abrirlo (lo apunta el hook);
+-- `motivo`, por qué se queda, al terminar. Sólo vive aquí (regla dura 1), y se
+-- va con el proceso: `declarado.recoger` quita los que ya no viven. Perderla
+-- deja lo encendido sin su porqué y lo devuelve a «Por revisar».
+CREATE TABLE IF NOT EXISTS encendido_dicho (
+    clave       TEXT PRIMARY KEY,           -- pid:arranque
+    para_que    TEXT NOT NULL DEFAULT '',
+    motivo      TEXT NOT NULL DEFAULT '',
+    agente      TEXT,                       -- id del subagente; NULL si fue la sesión
+    agente_tipo TEXT,
+    cuando      TEXT NOT NULL               -- UTC
+);
+
+-- ── Cuánta máquina le deja el dueño a Claude (C-0604, decisión 530) ────────
+--
+-- Fuente, no derivada (regla dura 1): lo decide él y systemd sólo lo guarda
+-- hasta el siguiente reinicio. `ambito` es «todo» (todas las sesiones juntas),
+-- `e:<equipo>` o `s:<sesión>`. NULL es sin tope del hub. Perderla sólo deja a
+-- Claude con el tope de su lanzador, como venía.
+CREATE TABLE IF NOT EXISTS reparto (
+    ambito TEXT PRIMARY KEY,
+    ram_mb INTEGER,
+    hilos  INTEGER,
+    -- Qué hace el hub si una sesión se pasa de su RAM (536), en «todo»: apagado,
+    -- avisar o cerrar; NULL, avisar.
+    vigila     TEXT
+);
+
+-- ── Lo que cerró la vigilancia de memoria (C-0612, decisión 536) ───────────
+--
+-- Fuente (regla dura 1): cuándo, de quién, qué y por qué. Sin órdenes ni rutas.
+-- Perderla sólo pierde la explicación de lo ya cerrado. Las últimas 200.
+CREATE TABLE IF NOT EXISTS cierre (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    cuando    TEXT NOT NULL,
+    sesion    TEXT NOT NULL,
+    que       TEXT NOT NULL,
+    mb        INTEGER NOT NULL,             -- lo que ocupaba eso
+    usaba_mb  INTEGER NOT NULL,             -- lo que ocupaba la sesión, o su equipo
+    limite_mb INTEGER NOT NULL,
+    motivo    TEXT NOT NULL,                -- limite (se lo fijó él) | parte | apuro
+    con_ello  TEXT NOT NULL DEFAULT '',     -- qué más cayó: el guion que lo sostenía y lo suyo
+    hecho     INTEGER NOT NULL              -- 0, no hizo caso
+);
+
+-- ── «Voy a jugar» (C-0615, decisión 538) ───────────────────────────────────
+--
+-- Fuente (regla dura 1): si él lo encendió. Una fila como mucho. Perderla sólo
+-- lo apaga. El nombre del juego no sale de aquí: ni a los hooks ni al diario
+-- más que al quitarse.
+CREATE TABLE IF NOT EXISTS jugando (
+    id        INTEGER PRIMARY KEY CHECK (id = 1),
+    desde     TEXT NOT NULL,
+    quitando  INTEGER NOT NULL DEFAULT 0,   -- se quitó; falta devolver los hilos
+    pid       INTEGER,                      -- el que se sigue, visto dos veces seguidas
+    arranque  TEXT,
+    nombre    TEXT,
+    mb        INTEGER NOT NULL DEFAULT 0,
+    candidato TEXT,                         -- visto una vez
+    visto     TEXT,                         -- cuándo se vio por última vez
+    medido    TEXT,                         -- la última medida contada
+    cerrado   TEXT,                         -- desde cuándo no está
+    cerradas  INTEGER NOT NULL DEFAULT 0
+);
+
+-- ── Hasta dónde deja llegar la semana de Claude (C-0607, decisión 533) ─────
+--
+-- Fuente (regla dura 1): lo dice él. `ambito` es «todo» o `s:<sesión>`, lo que
+-- esa sesión apuntó porque él se lo dijo en el chat; `hasta`, cuándo caduca.
+-- La fila `parar` dice que todas se detienen a esa hora (C-0628).
+-- El que pone en Equipos para una vive en `equipo_sesion`. Perderla sólo deja
+-- a sus sesiones sin límite hasta que lo vuelva a decir.
+CREATE TABLE IF NOT EXISTS limite_semana (
+    ambito TEXT PRIMARY KEY,
+    blando INTEGER,
+    duro   INTEGER,
+    hasta  REAL
+);
+
+-- ── El organigrama: equipos y quién habla con quién (C-0603, decisión 531) ──
+--
+-- Lo decide el dueño en /equipos y sólo vive aquí (regla dura 1): perderlo
+-- deja a todas las sesiones sin equipo. Una sesión es su id de Claude Code,
+-- que `--resume` conserva; tras `/clear` cambia, y `equipos.heredar` le pasa a
+-- la nueva el sitio de la vieja. `proceso` (pid:arranque) sirve para eso.
+CREATE TABLE IF NOT EXISTS equipo (
+    id        TEXT PRIMARY KEY,
+    nombre    TEXT NOT NULL,
+    icono     TEXT NOT NULL,
+    color     INTEGER NOT NULL,
+    prioridad INTEGER NOT NULL,             -- 3 va primero, 2 normal, 1 puede esperar
+    orden     INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS equipo_sesion (
+    sesion     TEXT PRIMARY KEY,
+    equipo_id  TEXT REFERENCES equipo(id),  -- NULL: sin equipo, pero con límites suyos
+    lider      INTEGER NOT NULL DEFAULT 0,
+    rol        TEXT NOT NULL DEFAULT '',
+    nombre     TEXT NOT NULL DEFAULT '',    -- el último que se le vio, para cuando está cerrada
+    apodo      TEXT NOT NULL DEFAULT '',    -- el que le puso el dueño en Equipos (C-0608); vacío, el de Claude
+    blando     INTEGER,                     -- % de la semana de Claude
+    duro       INTEGER,
+    proceso    TEXT,
+    carpeta    TEXT                         -- donde se abrió: dice de qué proyecto es, también cerrada
+);
+CREATE UNIQUE INDEX IF NOT EXISTS un_lider_por_equipo ON equipo_sesion(equipo_id) WHERE lider = 1;
+-- Quién puede empezar a hablarle a quién, además de la jerarquía. Cada lado es
+-- `s:<sesión>` o `e:<equipo>`; en los dos sentidos son dos filas.
+CREATE TABLE IF NOT EXISTS habla (
+    desde TEXT NOT NULL,
+    hacia TEXT NOT NULL,
+    PRIMARY KEY (desde, hacia)
 );
 
 -- ── La salud de la máquina, medida en el ciclo lento ───────────────────────
@@ -576,7 +736,8 @@ SOLO_AQUI = (
     "los slots y sus notas", "las ventanas ocultas y descartadas",
     "el historial de muestras y vínculos de paneles", "el canal (usuarios, permisos, preguntas)",
     "los mensajes programados", "los avisos enviados",
-    "los encargos", "las ideas del tablero sin tomar",
+    "los encargos", "las ideas del tablero sin tomar", "lo encendido que decidiste dejar", "para qué es lo encendido",
+    "el organigrama de tus sesiones y la máquina que le dejas a Claude",
 )
 
 
@@ -691,6 +852,7 @@ def conectar(ruta: Path | None = None) -> sqlite3.Connection:
 # Columnas añadidas después de que la base ya existía. `CREATE TABLE IF NOT
 # EXISTS` no las agrega a una tabla vieja, así que se aseguran una a una.
 _COLUMNAS_NUEVAS = [
+    ("reparto", "vigila", "TEXT"),
     ("capacidad", "medible", "INTEGER NOT NULL DEFAULT 1"),
     ("encargo_persona", "de_confianza", "INTEGER NOT NULL DEFAULT 0"),
     ("encargo_mensaje", "botones", "TEXT NOT NULL DEFAULT ''"),
@@ -732,6 +894,12 @@ _COLUMNAS_NUEVAS = [
     # De dónde viene el episodio. Se guarda y no se deduce: en la vuelta
     # siguiente el estado ya no cambia, así que deducirlo perdía el origen.
     ("aviso", "previo", "TEXT"),
+    # La cola hacia la app del teléfono (C-0629, decisión 542).
+    ("aviso", "para_app", "TEXT"),
+    # Los puertos que publica un contenedor (C-0604), como los dice docker.
+    ("servicio", "puertos", "TEXT NOT NULL DEFAULT ''"),
+    # El nombre que le puso el dueño a una sesión (C-0608).
+    ("equipo_sesion", "apodo", "TEXT NOT NULL DEFAULT ''"),
 ]
 
 

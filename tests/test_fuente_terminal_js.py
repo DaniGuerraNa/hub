@@ -65,3 +65,46 @@ def test_elegir_un_preset_SI_pone_su_tamano(tmp_path):
     fuentes = [v[1] for v in salida["valores"]
                if isinstance(v, list) and len(v) == 2 and v[0] == "fuente"]
     assert fuentes[-1] == 14
+
+
+# ── y lo mismo con el panel de la nota (C-0636) ─────────────────────────────
+#
+# El mismo defecto, en la línea de al lado: al cargar, el preset reescribía
+# `hub.sinNota` ANTES de que se leyera, así que plegarlo duraba una carga.
+
+SONDA_NOTA = """registro.valores.push(['nota',
+  document.getElementById('taller').classList.contains('sin-nota'), localStorage.getItem('hub.sinNota')]);"""
+
+
+def _nota(tmp_path, previo="", accion=""):
+    """(plegada en pantalla, plegada según lo guardado) después de cargar."""
+    salida = ejecutar(script_de("trabajo.html", CONTEXTO), tmp_path, {}, accion + SONDA_NOTA, previo=previo)
+    assert not salida["errores"], salida["errores"]
+    [(_, pantalla, guardada)] = [v for v in salida["valores"] if isinstance(v, list) and v[0] == "nota"]
+    return pantalla, guardada == "true"
+
+
+def _visita(preset: str, sin_nota: str) -> str:
+    return f"""localStorage.setItem('hub.preset', '"{preset}"'); localStorage.setItem('hub.sinNota', '{sin_nota}');"""
+
+
+@pytest.mark.parametrize("preset", ["comodo", "denso", "foco"])
+def test_el_panel_plegado_sigue_plegado_al_recargar(tmp_path, preset):
+    assert _nota(tmp_path, _visita(preset, "true")) == (True, True)
+
+
+@pytest.mark.parametrize("preset", ["comodo", "denso", "foco"])
+def test_el_panel_abierto_sigue_abierto_al_recargar_tambien_con_foco(tmp_path, preset):
+    """«Foco» lo pliega al elegirlo; quien lo abre después lo quiere abierto."""
+    assert _nota(tmp_path, _visita(preset, "false")) == (False, False)
+
+
+@pytest.mark.parametrize("preset,plegada", [("comodo", False), ("foco", True)])
+def test_sin_nada_guardado_del_panel_manda_el_preset(tmp_path, preset, plegada):
+    assert _nota(tmp_path, f"""localStorage.setItem('hub.preset', '"{preset}"');""") == (plegada, plegada)
+
+
+def test_elegir_un_preset_si_pone_el_panel_como_dice_el_preset(tmp_path):
+    """Elegir no es restaurar: «Cómodo» lo enseña aunque estuviera plegado."""
+    elegir = "document.querySelectorAll('[data-preset]').forEach(b => b.onclick());"
+    assert _nota(tmp_path, _visita("foco", "true"), elegir) == (False, False)

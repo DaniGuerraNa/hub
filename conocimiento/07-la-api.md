@@ -103,13 +103,18 @@ Los dos primeros contestan siempre con `ok`, sin lanzar excepciones a la cara:
 
 ### Los que llama el agente de Reuniones
 
-Sólo los usa el agente de Windows, y los dos exigen su llave en la cabecera
-`X-Reuniones-Token`, venga la petición de donde venga. Sin ella contestan 401.
+Sólo los usa el agente de Windows, y todos exigen su llave en la cabecera
+`X-Reuniones-Token`, venga la petición de donde venga. Sin ella contestan 401;
+desde otra máquina, 403. El agente de otro Windows entra en estas rutas, y en
+ninguna otra, con la llave que se le dio al descargarlo.
 
 | Endpoint | Qué hace |
 |---|---|
 | `POST /api/reuniones/latido` | Cada segundo: qué ve el agente (monitores, micros, apps con audio, si graba). Devuelve la orden vigente |
 | `POST /api/reuniones/miniatura/<n>` | Una captura pequeña del monitor `n`, para elegir cuál grabar |
+| `POST /api/reuniones/subida/<id>/plan` | Sólo otro Windows: `{archivos: [{ruta, bytes, sha256}]}` de una grabación suya. Devuelve qué falta y desde qué byte, o `{hecha: true}` |
+| `POST /api/reuniones/subida/<id>/parte?ruta=&desde=` | Un trozo, de 8 MB como mucho. Si no va por ahí, 409 con `hasta` |
+| `POST /api/reuniones/subida/<id>/cerrar` | Comprueba el SHA-256 de cada archivo; hasta entonces la reunión no existe para el hub |
 
 ### Los que llama el Puente KVM
 

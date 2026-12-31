@@ -54,6 +54,7 @@ from pathlib import Path
 from . import config
 
 APARATOS = ("pc", "telefono")
+AUDIO_LARGO = "el audio es demasiado largo para una frase"
 NOMBRES_APARATO = {"pc": "PC", "telefono": "Teléfono"}
 #: Cómo se nombra cada categoría de la plantilla en la pantalla; una que
 #: traiga la lista sembrada y no esté aquí se enseña tal cual.
@@ -514,7 +515,7 @@ def guardar(aparato: str, frase_id: str, datos: bytes, nombre: str, micro: dict 
     if not datos:
         raise ValueError("el audio llegó vacío")
     if len(datos) > transcribir.LIMITE_AUDIO:
-        raise ValueError("el audio es demasiado largo para una frase")
+        raise ValueError(AUDIO_LARGO)
     extension = (nombre.rsplit(".", 1)[-1] if "." in (nombre or "") else "webm").lower()
     if extension not in transcribir.EXTENSIONES:
         extension = "webm"

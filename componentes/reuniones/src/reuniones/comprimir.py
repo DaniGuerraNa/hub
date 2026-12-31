@@ -13,14 +13,13 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import carpeta
+from . import carpeta, tomas
 
-PISTAS = ("reunion", "micro")
 KBPS = 24
 
 
 def audio(c: Path, pista: str) -> Path | None:
-    """La pista que haya: el WAV original o, si ya se comprimió, el .opus."""
+    """La pista que haya (`reunion`, `micro-2`…): el WAV original o, si ya se comprimió, el .opus."""
     for ext in ("wav", "opus"):
         p = c / f"{pista}.{ext}"
         if p.exists():
@@ -42,7 +41,7 @@ def tamano(c: Path) -> int:
 
 
 def comprimida(c: Path) -> bool:
-    return not any((c / f"{p}.wav").exists() for p in PISTAS)
+    return not any((c / f"{p}.wav").exists() for p in tomas.nombres(c))
 
 
 def comprimir(c: Path) -> dict:
@@ -55,7 +54,7 @@ def comprimir(c: Path) -> dict:
         raise RuntimeError("se está procesando: comprime cuando termine")
     antes = tamano(c)
     hechas = []
-    for p in PISTAS:
+    for p in tomas.nombres(c):
         wav = c / f"{p}.wav"
         if not wav.exists():
             continue

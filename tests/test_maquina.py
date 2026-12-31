@@ -34,7 +34,7 @@ def test_sin_gpu_se_siguen_midiendo_los_discos(sin_windows):
 
 def test_si_no_se_puede_medir_nada_se_dice_y_no_se_devuelve_una_lista_vacia(monkeypatch):
     """Una lista vacía se escribiría como «cero de todo». El silencio se levanta."""
-    for fuente in ("_gpu", "_discos", "_memoria_y_carga", "_windows", "_ups", "_tailscale",
+    for fuente in ("_gpu", "_discos", "memoria_y_carga", "_windows", "_ups", "_tailscale",
                    "_arranque", "_encendido"):
         monkeypatch.setattr(maquina, fuente, lambda: (_ for _ in ()).throw(OSError("no")))
 
@@ -244,7 +244,7 @@ def test_el_ciclo_lento_no_pisa_la_lectura_del_sai_que_hizo_el_latido(con, monke
                      [maquina.Medida("ups.estado", maquina.SOBRE_BATERIA, "sobre batería")]])
     leido = []
 
-    def ups():
+    def ups(_juego=None):
         leido.append(1)
         return next(lecturas)
 
@@ -462,3 +462,18 @@ def test_el_tope_de_la_red_privada_es_para_las_dos_preguntas_juntas(tmp_path, mo
     red = maquina.red_privada(tope=1.0)
     assert time.monotonic() - inicio < 1.5
     assert red["lleva_al_hub"] is None and red["error"]
+
+
+def test_el_sai_y_la_memoria_de_windows_salen_de_la_misma_consulta(con, monkeypatch):
+    monkeypatch.setattr(maquina, "_salida", lambda _o: "nombre=SAI\r\nestado=2\r\nram_total=64663\r\nram_libre=22000\r\nram_vm=10560\r\n")
+    maquina.escanear_ups(con)
+    m = maquina.ultimas(con)
+    assert m["ups.estado"]["valor"] == 2 and m["win.ram_vm"]["valor"] == 10560
+    guion = maquina._PS_UPS
+    assert guion.index("Win32_Battery") < guion.index("try {") < guion.index("Win32_OperatingSystem"), "el SAI no depende de la memoria"
+
+    def atascada(_o):
+        raise maquina.subprocess.TimeoutExpired("powershell", 10, output=b"nombre=SAI\r\nestado=1\r\n")
+    monkeypatch.setattr(maquina, "_salida", atascada)
+    maquina.escanear_ups(con)
+    assert maquina.ultimas(con)["ups.estado"]["valor"] == 1, "si la memoria se atasca, el SAI ya había salido"

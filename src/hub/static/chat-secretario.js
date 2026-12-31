@@ -1010,7 +1010,15 @@
     pintarEnviar();
   }
   // Devuelve '' si subió, o por qué no: mandar no sale sin lo que falló.
+  // Lo que no cabe, sin mandarlo: el navegador no enseña el «no» del hub hasta
+  // acabar de subir (C-0637). El número es `intercambio.LIMITE`.
+  const LIMITE_SUBIDA = 64 * 1024 * 1024;
   async function subir(archivo, pegado) {
+    if (archivo.size > LIMITE_SUBIDA) {
+      const porque = `pasa del límite de ${LIMITE_SUBIDA >> 20} MB`;
+      avisar(`no se adjuntó: ${porque}`, 'error');
+      return `${archivo.name || 'la imagen'} no se adjuntó (${porque})`;
+    }
     const datos = new FormData();
     datos.append('archivo', archivo, archivo.name || 'imagen.png');
     // Pegado del portapapeles: se llama con su hora, como en la terminal.

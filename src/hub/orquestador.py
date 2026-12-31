@@ -45,7 +45,7 @@ from typing import Any, Iterator
 
 import yaml
 
-from . import asistente, config, entrega, ideas, intercambio, llavero, modelos, reuniones, tmux, tui
+from . import asistente, config, entrega, ideas, intercambio, llavero, mensajeria, modelos, reuniones, tmux, tui
 from . import timbre as timbre_
 from .reloj import ahora
 
@@ -1180,7 +1180,7 @@ def _nueva_espera(tarea: dict, proyecto_id: str, pane_id: str, tipo: str,
 # ─────────────────── el modelo, el esfuerzo y el contexto ───────────────────
 
 
-def _sesiones_de_claude() -> Path:
+def sesiones_de_claude() -> Path:
     # Propia y no la carpeta de al lado de los transcripts (C-0049, C-0082):
     # con `HUB_TRANSCRIPTS` apuntando a otro sitio, «al lado» ya no es
     # `~/.claude`, y el estado de las sesiones vivas se buscaría donde no está.
@@ -1206,8 +1206,8 @@ def estado_claude(pane_id: str) -> str | None:
         pid = tmux.pid_del_panel(pane_id)
     except (tmux.TmuxNoDisponible, RuntimeError):
         return None
-    candidatos = [_sesiones_de_claude() / f"{pid}.json"] if pid else []
-    candidatos += sorted(_sesiones_de_claude().glob("*.json"))
+    candidatos = [sesiones_de_claude() / f"{pid}.json"] if pid else []
+    candidatos += sorted(sesiones_de_claude().glob("*.json"))
     for ruta in candidatos:
         try:
             info = json.loads(ruta.read_text(encoding="utf-8"))
@@ -1238,7 +1238,7 @@ def sesion_del_panel(pane_id: str) -> dict[str, Any] | None:
         return None
     if not raiz:
         return None
-    for ruta in sorted(_sesiones_de_claude().glob("*.json")):
+    for ruta in sorted(sesiones_de_claude().glob("*.json")):
         try:
             info = json.loads(ruta.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -1273,7 +1273,7 @@ def ficha(pane_id: str) -> dict[str, Any]:
     if not pid:
         return datos
     try:
-        info = json.loads((_sesiones_de_claude() / f"{pid}.json").read_text(encoding="utf-8"))
+        info = json.loads((sesiones_de_claude() / f"{pid}.json").read_text(encoding="utf-8"))
         args = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
         entorno = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
     except (OSError, ValueError):
@@ -1625,7 +1625,7 @@ def _relevo_en_la_pc(tarea_id: str) -> None:
     bitácora dice lo primero.
     """
     try:
-        if not reuniones.agente().get("vivo"):
+        if not reuniones.agente_que_abre().get("vivo"):
             anotar(tarea_id, "relevo", "no se abrió en la PC: el agente de Windows no está conectado; "
                                        "la pregunta espera en sus asuntos")
             return
@@ -1851,7 +1851,7 @@ def preparar() -> Path:
 
     conf = d / ".claude"
     conf.mkdir(exist_ok=True)
-    (conf / "settings.json").write_text(json.dumps({
+    (conf / "settings.json").write_text(json.dumps(mensajeria.cerrar({
         "permissions": {
             "allow": [
                 "Read", "Glob", "Grep",
@@ -1873,7 +1873,7 @@ def preparar() -> Path:
                 "Bash(docker:*)", "Bash(systemctl:*)", "Bash(curl:*)",
             ],
         }
-    }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    }), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     agentes.confiar(d)
     return d
 
@@ -2389,6 +2389,7 @@ teléfono (un relevo, en la PC).
 
 # 25 MB: varios minutos de voz en webm. Más que eso no es una instrucción.
 LIMITE_AUDIO = 25 * 1024 * 1024
+AUDIO_LARGO = "el audio es demasiado largo para una instrucción"
 _EXTENSIONES = {"webm", "ogg", "m4a", "mp4", "wav", "mp3"}
 
 
@@ -2408,7 +2409,7 @@ def transcribir_audio(datos: bytes, nombre: str) -> str:
     if not datos:
         raise ValueError("el audio llegó vacío")
     if len(datos) > LIMITE_AUDIO:
-        raise ValueError("el audio es demasiado largo para una instrucción")
+        raise ValueError(AUDIO_LARGO)
     extension = (nombre.rsplit(".", 1)[-1] if "." in nombre else "webm").lower()
     if extension not in _EXTENSIONES:
         extension = "webm"

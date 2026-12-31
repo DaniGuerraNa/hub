@@ -71,7 +71,7 @@ class AbrirEnPc(Accion):
     nivel_inicial = "auto"
 
     def ejecutar(self, con, params):
-        a = reuniones.agente()
+        a = reuniones.agente_que_abre()
         if not a.get("vivo"):
             raise RuntimeError("el agente de Windows no está conectado: sin él no puedo abrir nada en la PC")
         pid = reuniones.pedir_abrir(params["ruta"])
@@ -86,7 +86,7 @@ class AbrirEnPc(Accion):
 
 def _abrir(destino: str, tipo: str, que: str) -> str:
     """Pide al agente que lo abra y espera a que diga que lo abrió (regla 17)."""
-    a = reuniones.agente()
+    a = reuniones.agente_que_abre()
     if not a.get("vivo"):
         raise RuntimeError("el agente de Windows no está conectado: sin él no puedo abrir nada en la PC")
     if not reuniones.abre_mas(a):
@@ -444,13 +444,19 @@ class GrabarReunion(Accion):
     nivel_inicial = "ask"
 
     def ejecutar(self, con, params):
-        from ..disparadores import apps_sonando
-        a = reuniones.agente()
+        from ..disparadores import agente_de, apps_sonando, en_llamada_donde
+        # Donde diga el disparador; pedido por el dueño, en el que eligió y, si
+        # no eligió, en el que está en la llamada. Sin otros Windows, siempre
+        # éste (548).
+        de = params.get("de") or reuniones.elegido("graba") or en_llamada_donde() or reuniones.donde_grabar()
+        a = agente_de(de)
+        orden = reuniones.orden if de == reuniones.ESTE else lambda: reuniones.orden(de)
+        aparte = {} if de == reuniones.ESTE else {"de": de}
         if not a.get("vivo"):
             raise RuntimeError("el agente de Windows no está conectado: sin él no se puede grabar")
-        if a.get("grabando") or reuniones.orden().get("grabar"):
+        if a.get("grabando") or orden().get("grabar"):
             return "ya estaba grabando: no empiezo otra"
-        previa = reuniones.orden()
+        previa = orden()
         apps = a.get("apps") or []
         sonando = apps_sonando(a)
         app = sonando[0] if sonando else (previa.get("app") or "")
@@ -459,6 +465,8 @@ class GrabarReunion(Accion):
         # Sin orden previa sólo se graba si el agente buscará la ventana: uno
         # anterior a la 0.3.0 grabaría la reserva sin que nada lo dijera.
         busca = bool(app) and reuniones.sigue_ventana(a)
+        if aparte and not busca and previa.get("monitor") is None and a.get("monitores"):
+            previa = {**previa, "monitor": a["monitores"][0]["n"]}    # la primera en otro Windows
         if not busca and not previa.get("monitor") and previa.get("monitor") != 0:
             raise RuntimeError("no hay una grabación anterior de la que copiar los ajustes: la primera, "
                                "desde la pantalla Reuniones")
@@ -466,18 +474,39 @@ class GrabarReunion(Accion):
         if micro and micro not in {str(m["n"]) for m in a.get("microfonos") or []}:
             micro = ""   # Windows renumera los micros: mejor grabar sin él que no grabar
         try:
-            o = reuniones.grabar("" if busca else str(previa["monitor"]), app, micro,
-                                 str(params.get("titulo") or ""), seguir_app=busca)
+            o = self._ordenar("" if busca else str(previa["monitor"]), app, micro,
+                              str(params.get("titulo") or ""), seguir_app=busca, **aparte)
+        except reuniones.YaSeGraba as exc:
+            # Como arriba con la de este mismo: no es un fallo, es que ya hay una.
+            return f"{exc}: no empiezo otra"
         except ValueError as exc:
             raise RuntimeError(str(exc)) from None
         # Regla dura 17: no está grabando hasta que el agente lo dice.
         fin = time.monotonic() + ESPERA_S
         while time.monotonic() < fin:
-            if reuniones.agente().get("grabando"):
-                return f"grabando ({o['id']}){' el audio de ' + app if app else ' sin audio de app'}"
+            if agente_de(de).get("grabando"):
+                return (f"grabando ({o['id']}){' el audio de ' + app if app else ' sin audio de app'}"
+                        + (f" en «{reuniones.nombre_de(de)}»" if aparte else ""))
             time.sleep(0.3)
         raise RuntimeError("di la orden de grabar, pero el agente no confirmó que empezara: mira la pantalla "
                            "Reuniones")
+
+
+    @staticmethod
+    def _ordenar(*args, **mas) -> dict:
+        """Si graba un agente de otra máquina, se espera a saber si sigue ahí:
+        un disparador lo intenta una sola vez, al entrar en la llamada, y si el
+        otro se acaba de apagar contestar que no es perder la reunión."""
+        visto, fin = None, time.monotonic() + reuniones.ABANDONO_S + 2
+        while True:
+            try:
+                return reuniones.grabar(*args, **mas)
+            except reuniones.YaSeGraba as exc:
+                t = reuniones.agente(exc.de).get("t")
+                if exc.de == reuniones.ESTE or (visto is not None and t != visto) or time.monotonic() > fin:
+                    raise
+                visto = t
+            time.sleep(1)
 
 
 class PararGrabacion(Accion):

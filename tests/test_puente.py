@@ -244,6 +244,9 @@ def test_apagada_ninguna_pantalla_lo_nombra_y_encendida_solo_suma_su_entrada_del
         if "<html" not in encendida:
             continue
         vistas += 1
+        if ruta == "/ventanita":        # no tiene raíl (529)
+            assert not _ENTRADA.findall(encendida)
+            continue
         assert len(_ENTRADA.findall(encendida)) == 1, f"{ruta}: la entrada del raíl no sale una vez"
         sin_ella = _sin_su_entrada(encendida, ruta).replace(PARA_CLAUDE, "")
         if sin_ella != _sin_su_entrada(apagadas[ruta], ruta):

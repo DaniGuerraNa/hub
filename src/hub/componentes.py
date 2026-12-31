@@ -101,6 +101,27 @@ def pasos_navegante() -> list[dict]:
     ]
 
 
+#: Cómo se instala ffmpeg según la familia de la distribución (`ID` o
+#: `ID_LIKE` de `/etc/os-release`). En Fedora, el de sus repositorios.
+FFMPEG = {"debian": "sudo apt install ffmpeg", "ubuntu": "sudo apt install ffmpeg", "fedora": "sudo dnf install ffmpeg-free",
+          "arch": "sudo pacman -S ffmpeg", "suse": "sudo zypper install ffmpeg", "alpine": "sudo apk add ffmpeg"}
+
+
+def instalar_ffmpeg(os_release: Path = Path("/etc/os-release")) -> str | None:
+    """La orden para instalarlo aquí, o None si esta distribución no se conoce:
+    una orden de otra no se enseña."""
+    try:
+        campos = dict(l.split("=", 1) for l in os_release.read_text(encoding="utf-8").splitlines() if "=" in l)
+    except (OSError, UnicodeDecodeError):
+        return None
+    ids = [x.strip("\"'") for k in ("ID", "ID_LIKE") for x in campos.get(k, "").strip("\"'").split()]
+    return next((FFMPEG[i] for i in ids if i in FFMPEG), None)
+
+
+def hay_ffmpeg() -> bool:
+    return bool(shutil.which("ffmpeg"))
+
+
 def pasos_reuniones_wsl() -> list[dict]:
     """La mitad de WSL de Reuniones: el procesado. La de Windows la cuenta
     `reuniones.preparacion()`, que sabe del agente."""
@@ -110,8 +131,9 @@ def pasos_reuniones_wsl() -> list[dict]:
               f"El hub lo busca en {proyecto}. Si lo tienes en otro sitio, arranca el hub con REUNIONES_PROYECTO."),
         paso("entorno", "Su entorno de Python está preparado", (proyecto / ".venv").is_dir(),
               "uv sync --frozen en su carpeta. «Preparar con Claude» lo hace contigo; descarga Whisper, que pesa."),
-        paso("ffmpeg", "ffmpeg, para comprimir las grabaciones", bool(shutil.which("ffmpeg")),
-              "sudo apt install ffmpeg.", opcional=True),
+        paso("ffmpeg", "ffmpeg, para comprimir las grabaciones", hay_ffmpeg(),
+              f"{orden}." if (orden := instalar_ffmpeg()) else "Con el gestor de paquetes de tu Linux: el paquete ffmpeg.",
+              opcional=True),
         # Por `maquina.encontrar` y no `shutil.which`: en WSL está fuera del
         # PATH de la unit de `hub-web` (decisión 81, C-0119).
         paso("gpu", "GPU NVIDIA para transcribir rápido", bool(maquina.encontrar("nvidia-smi")),

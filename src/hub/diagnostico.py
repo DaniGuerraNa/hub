@@ -42,6 +42,7 @@ from __future__ import annotations
 import argparse
 import ipaddress
 import json
+import os
 import re
 import subprocess
 import sys
@@ -342,6 +343,80 @@ def validar_proceso(proceso: str) -> str:
     if not _PROCESO.fullmatch(p):
         raise ValueError(f"proceso no válido: {p[:60]!r} (letras, cifras, espacio, punto, guion; hasta 64)")
     return p
+
+
+class NoContesto(RuntimeError):
+    """Hay Windows y no dijo nada que sirva: no es «no tiene nada»."""
+
+
+#: Qué escucha en un puerto, qué tareas programadas hay, qué arranca con la sesión
+#: (su carpeta de inicio) y qué guiones corren. De una tarea, el nombre del
+#: programa que corre y nunca sus argumentos: ahí se escriben llaves. Lo que se
+#: ejecutó de cada guion no sale de `encendido`: sólo su archivo (`_guion`).
+_PS_ENCENDIDO = r"""
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+$ErrorActionPreference = 'SilentlyContinue'
+$n = @{}; Get-Process | ForEach-Object { $n[[int]$_.Id] = $_.ProcessName }
+$puertos = @(Get-NetTCPConnection -State Listen | ForEach-Object { @{ p = [int]$_.LocalPort; n = [string]$n[[int]$_.OwningProcess] } })
+$tareas = $null
+try { $todas = @(Get-ScheduledTask -ErrorAction Stop); $tareas = @($todas | Where-Object { $_.TaskPath -notlike '\Microsoft\*' } | ForEach-Object {
+  $prox = ($_ | Get-ScheduledTaskInfo).NextRunTime
+  $x = @($_.Actions)[0].Execute
+  @{ n = $_.TaskName; e = [string]$_.State; u = $_.Principal.UserId
+     x = $(if ($x) { ($x -split '[\\/]')[-1] } else { '' })
+     p = $(if ($prox) { $prox.ToUniversalTime().ToString('s') + '+00:00' } else { $null })
+     d = @($_.Triggers | ForEach-Object { $_.CimClass.CimClassName -replace '^MSFT_Task|Trigger$', '' }) }
+}) } catch { $tareas = $null }
+$sh = New-Object -ComObject WScript.Shell
+$inicio = @('Startup', 'CommonStartup' | ForEach-Object { Get-ChildItem -LiteralPath ([Environment]::GetFolderPath($_)) -File } | Where-Object { $_.Name -ne 'desktop.ini' } | ForEach-Object {
+  $x = $(if ($_.Extension -eq '.lnk') { $sh.CreateShortcut($_.FullName).TargetPath } else { $_.Name })
+  @{ n = $_.BaseName; x = $(if ($x) { ($x -split '[\\/]')[-1] } else { '' }) } })
+$guiones = @(Get-CimInstance Win32_Process | Where-Object { $_.Name -match '^(pythonw?|node|wscript|cscript|autohotkey\w*)\.exe$' } | ForEach-Object { [string]$_.CommandLine })
+@{ puertos = $puertos; tareas = $tareas; inicio = $inicio; guiones = $guiones } | ConvertTo-Json -Compress -Depth 4
+"""
+
+
+_TROZO = re.compile(r'"([^"]*)"|(\S+)')
+_GUION = re.compile(r"[^\\/:*?\"<>|]+\.(?:pyw?|[mc]?js|vbs|wsf|ahk)", re.I)
+
+
+def _guion(linea: str) -> dict | None:
+    """`{g: archivo, c: carpeta}` de lo que corre un intérprete, o None.
+
+    🔴 En el resto de la línea se escriben llaves. Por eso la carpeta sólo sale
+    de una ruta completa (`C:\\…`), y un trozo con espacios que no lo sea es
+    código o texto, no un archivo."""
+    for entre, suelto in _TROZO.findall(linea or "")[1:]:
+        trozo = entre or suelto
+        completa = re.match(r"[A-Za-z]:[\\/]", trozo)
+        partes = re.split(r"[\\/]", trozo)
+        if trozo.startswith("-") or not _GUION.fullmatch(partes[-1]) or (not completa and re.search(r"\s", trozo)):
+            continue
+        return {"g": partes[-1], "c": partes[-2] if completa and len(partes) > 2 else ""}
+    return None
+
+
+def encendido() -> dict:
+    """`{"puertos": [{p, n}], "tareas": [{n, e, u, x, p, d}], "inicio": [{n, x}],
+    "guiones": [{g, c}]}` de Windows (C-0604, C-0610): el programa de cada puerto
+    abierto, las tareas programadas que no son del propio Windows, lo que abre
+    al iniciar sesión y los guiones que corren, tengan puerto o no. Lo guarda
+    `recursos_lentos`, en el ciclo lento.
+
+    `SinWindows` si no hay Windows debajo; `NoContesto` si lo hay y no dijo
+    nada. Un Windows sin ningún puerto abierto no existe: es que no se pudo
+    mirar. `tareas` es None si sólo eso no contestó."""
+    try:
+        crudo, fallos = _powershell(_PS_ENCENDIDO, _reloj() + ESPERA_PS)
+    except SinWindows as exc:
+        # En WSL lo hay siempre: lo que falla es llegar a él.
+        if "microsoft" in os.uname().release.lower():
+            raise NoContesto(str(exc)) from exc
+        raise
+    if fallos or not _lista(crudo.get("puertos")):
+        raise NoContesto(fallos[0] if fallos else "Windows no dijo qué puertos tiene abiertos")
+    return {"puertos": _lista(crudo["puertos"]), "tareas": None if crudo.get("tareas") is None else _lista(crudo["tareas"]),
+            "inicio": _lista(crudo.get("inicio")), "guiones": [g for g in map(_guion, _lista(crudo.get("guiones"))) if g]}
 
 
 # ─────────────────────────────── lanzar ───────────────────────────────

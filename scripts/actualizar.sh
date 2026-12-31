@@ -471,6 +471,14 @@ else
   bien "no hay asistente declarado: nada que poner al día"
 fi
 
+# Lo que cada sesión de Claude sabe de serie (decisión 535). Una vez: si lo
+# quitó, no vuelve. Y es una ayuda: si no se puede, el hub se actualiza igual.
+if puesto=$(cd "$RAIZ" && HUB_HOME="$HUB_HOME" uv run --frozen --quiet python -m hub.ajustes_claude estrenar 2>&1); then
+  [ -z "$puesto" ] || bien "$puesto"
+else
+  ojo "no se añadió a tu Claude Code lo de la semana, los subagentes y la memoria: ${puesto:-sin motivo}"
+fi
+
 paso "7/7 · Comprobación"
 fase comprobacion
 if [ "$CON_SERVICIOS" -eq 1 ]; then

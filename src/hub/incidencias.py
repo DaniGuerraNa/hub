@@ -139,7 +139,7 @@ def _sistema() -> str:
     return " · ".join(p for p in partes if p) or "no se pudo leer"
 
 
-def _claude_code() -> str:
+def claude_code() -> str:
     """`claude --version`, con su tope. Se busca por `maquina.encontrar` con
     el PATH de usuario (decisión 81): bajo systemd el de `hub-web` no trae
     `~/.local/bin`, y «no se encontró» sería falso (regla dura 13)."""
@@ -201,7 +201,7 @@ def datos_del_equipo(*, version: dict, commit: str | None, con_cambios: bool, sa
         ("Sistema", _sistema()),
         ("Python", platform.python_version()),
         ("tmux", _tmux(tmux.version())),
-        ("Claude Code", _claude_code()),
+        ("Claude Code", claude_code()),
     ]
     if interfaz in _INTERFACES:
         filas.append(("Interfaz", _INTERFACES[interfaz]))

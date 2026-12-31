@@ -362,7 +362,7 @@ def test_la_sesion_del_panel_es_la_de_su_proceso_y_no_la_de_otro_con_el_mismo_nu
     yo = os.getpid()
     (sesiones / "1.json").write_text(json.dumps(
         {"pid": 1, "sessionId": "ajena", "status": "idle", "tmux": "otro:@0.%0"}), encoding="utf-8")
-    monkeypatch.setattr(orquestador, "_sesiones_de_claude", lambda: sesiones)
+    monkeypatch.setattr(orquestador, "sesiones_de_claude", lambda: sesiones)
     monkeypatch.setattr(tmux, "pid_del_panel", lambda pane: os.getppid())
     assert orquestador.sesion_del_panel("%0") is None
 

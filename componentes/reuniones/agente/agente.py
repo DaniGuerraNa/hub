@@ -14,24 +14,31 @@ Por qué así:
     fotos/       el monitor donde está la ventana de la app (o el elegido),
                  a 1 fps, guardando sólo los fotogramas que CAMBIAN (una
                  diapositiva quieta es una foto).
+- Si el hub está en OTRA máquina, al terminar le sube la grabación por partes.
+  Lo dice el hub en cada latido (`subir`): en la misma máquina, o con un hub de
+  antes, se queda aquí y punto. Su copia no la borra nunca.
 """
 import argparse
+import base64
+import hashlib
 import io
 import json
 import os
 import platform
 import queue
+import re
 import subprocess
 import sys
 import threading
 import time
 import traceback
 import urllib.error
+import urllib.parse
 import urllib.request
 import wave
 from pathlib import Path
 
-VERSION = "0.4.0"
+VERSION = "0.6.0"
 HUB = os.environ.get("REUNIONES_HUB", "http://127.0.0.1:8787")
 # Las grabaciones y el log van junto a la carpeta del agente (`<base>\agente`
 # → `<base>\grabaciones`, `<base>\agente.log`): así el agente funciona donde lo
@@ -41,6 +48,7 @@ RAIZ = Path(os.environ.get("REUNIONES_RAIZ") or AQUI.parent / "grabaciones")
 LOG = Path(os.environ.get("REUNIONES_LOG") or AQUI.parent / "agente.log")
 UMBRAL_CAMBIO = float(os.environ.get("REUNIONES_UMBRAL", "4.0"))   # media de |diferencia| en 0-255
 ANCHO_MAX = 1600
+TOPE_FOTO = 700_000        # el mismo que admite el hub (`reuniones.TOPE_FOTO`)
 
 
 def log(*a):
@@ -58,7 +66,12 @@ TOKEN = Path(os.environ.get("REUNIONES_TOKEN_ARCHIVO") or Path(__file__).with_na
 
 
 class SinLlave(Exception):
-    """El hub no acepta la llave: falta el archivo `token` o es una vieja."""
+    """El hub no acepta la llave: falta el archivo `token` o es una vieja. Desde
+    otra máquina lo dice la puerta, con un 403 (`puerta`)."""
+
+    def __init__(self, puerta=False):
+        super().__init__()
+        self.puerta = puerta
 
 
 def llave():
@@ -87,8 +100,8 @@ def _post(ruta, datos=None, cuerpo=None, tipo="application/json", timeout=5):
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return json.loads(r.read() or b"{}")
     except urllib.error.HTTPError as e:
-        if e.code == 401:
-            raise SinLlave() from None
+        if e.code in (401, 403):
+            raise SinLlave(e.code == 403) from None
         raise
 
 
@@ -281,14 +294,19 @@ def ventanas_de(nombre: str) -> list[dict]:
 
 # ─────────────────────────────── la grabación ───────────────────────────────
 
+_TOMA = re.compile(r"(?:reunion|micro)(?:-(\d+))?\.wav")
+
+
 class Grabacion:
     def __init__(self, orden: dict):
         self.id = orden["id"]
         self.dir = RAIZ / self.id
         (self.dir / "fotos").mkdir(parents=True, exist_ok=True)
         self.orden = orden
-        self.inicio = time.time()
+        self.inicio = self.inicio_toma = time.time()
+        self.toma, self.tomas = 1, []
         self.parar_ = threading.Event()
+        self.fin = None
         self.hilos = []
         self.fotos = 0
         self.errores = []
@@ -301,8 +319,59 @@ class Grabacion:
         self.cambios_monitor: list[dict] = []
         self.ventana = None
         self._fallo_ventanas = False
+        self._retomar()
+
+    def _retomar(self):
+        """Si esta orden ya se estaba grabando —el agente se reinició a medias—,
+        sigue en otra toma: `reunion-2.wav`, `micro-2.wav`. Antes se abrían otra
+        vez los mismos archivos y se perdía lo grabado hasta ahí (C-0583 del hub).
+
+        El inicio es el de la primera: los segundos de las fotos y los de la
+        pantalla cuentan desde él, y cada toma dice cuándo empezó para que el
+        procesado las una en su sitio."""
+        audios = {}
+        for p in self.dir.iterdir():
+            if (m := _TOMA.fullmatch(p.name)):
+                audios.setdefault(int(m[1] or 1), []).append(p.stat().st_mtime)
+        try:
+            meta = json.loads((self.dir / "meta.json").read_text(encoding="utf-8"))
+            meta["inicio"] = float(meta["inicio"])
+            for t in meta.get("tomas") or []:
+                t["n"], t["inicio"] = int(t["n"]), float(t["inicio"])
+        except FileNotFoundError:
+            meta = {}
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            log("meta.json no se entiende (el corte pudo pillarlo escribiéndose):", repr(e)[:200])
+            meta = {}
+        if not audios and not meta:
+            return
+        try:
+            self.inicio = meta.get("inicio") or time.mktime(time.strptime(self.id[:15], "%Y%m%d-%H%M%S"))
+        except ValueError:
+            pass
+        self.tomas = meta.get("tomas") or [{"n": 1, "inicio": self.inicio}]
+        ultima = self.tomas[-1]
+        if not ultima.get("fin"):
+            # Nadie apuntó cuándo se cortó: lo dice la última vez que se
+            # escribió su audio, que el relleno de silencio mantiene al día.
+            fin = meta.get("fin") or max(audios.get(ultima["n"], [0]))
+            if fin:
+                ultima["fin"] = fin
+        self.toma = max([*audios, *(t["n"] for t in self.tomas)]) + 1
+        self.tomas.append({"n": self.toma, "inicio": self.inicio_toma})
+        self.cambios_monitor = list(meta.get("cambios_monitor") or [])
+        self.fotos = sum(1 for _ in (self.dir / "fotos").glob("*.jpg"))
+        log("retomo", self.id, "en la toma", self.toma)
+
+    def _abrir_pista(self, pista):
+        """El archivo de esta toma, sólo si no existe (`x`): pase lo que pase,
+        el agente no trunca un audio ya grabado."""
+        nombre = pista if self.toma == 1 else f"{pista}-{self.toma}"
+        return open(self.dir / f"{nombre}.wav", "xb")
 
     def meta(self, **extra):
+        if self.tomas:
+            extra = {"tomas": self.tomas, **extra}
         m = {"id": self.id, "inicio": self.inicio, "monitor": self.monitor,
              "monitor_pedido": self.orden.get("monitor"), "monitor_origen": self.monitor_origen,
              "cambios_monitor": self.cambios_monitor,
@@ -342,7 +411,7 @@ class Grabacion:
                 if self.monitor_origen == "heredado":
                     log("no encontré la ventana de", self.orden.get("app"), "→ monitor", self.monitor,
                         "de la orden")
-                self.cambios_monitor.append({"segundo": 0, "monitor": self.monitor, "origen": self.monitor_origen})
+                self.cambios_monitor.append({"segundo": int(self.inicio_toma - self.inicio), "monitor": self.monitor, "origen": self.monitor_origen})
                 self.meta()
             mon = s.monitors[self.monitor]
             revisado = time.time()
@@ -401,7 +470,7 @@ class Grabacion:
         dev = int(micro) if str(micro).isdigit() else None
         info = sd.query_devices(dev, "input")
         tasa = int(info["default_samplerate"])
-        with wave.open(str(self.dir / "micro.wav"), "wb") as w:
+        with self._abrir_pista("micro") as f, wave.open(f, "wb") as w:
             w.setnchannels(1)
             w.setsampwidth(2)
             w.setframerate(tasa)
@@ -424,7 +493,7 @@ class Grabacion:
         llegan unos pocos KB. Escrito tal cual, la pista se encoge y sus horas
         dejan de coincidir con el micro y las capturas (medido: 26 KB en 4 s).
         Así que se rellena con silencio según el reloj: la muestra N de la
-        pista es siempre el instante inicio + N/48000."""
+        pista es siempre el instante en que empezó la toma + N/48000."""
         nombre = self.orden.get("app")
         if not nombre:
             return
@@ -448,14 +517,14 @@ class Grabacion:
         threading.Thread(target=leer, daemon=True).start()
         escritos = 0
         resto = b""
-        with wave.open(str(self.dir / "reunion.wav"), "wb") as w:
+        with self._abrir_pista("reunion") as f, wave.open(f, "wb") as w:
             w.setnchannels(2)
             w.setsampwidth(2)
             w.setframerate(TASA)
 
             def rellenar_hasta(t):
                 nonlocal escritos
-                faltan = int((t - self.inicio) * TASA) - escritos
+                faltan = int((t - self.inicio_toma) * TASA) - escritos
                 if faltan > 0:
                     w.writeframes(b"\x00" * (faltan * BPF))
                     escritos += faltan
@@ -486,13 +555,38 @@ class Grabacion:
             raise RuntimeError(f"proctap terminó ({self.proc_audio.returncode}): {err[-300:]}")
 
     def parar(self):
-        self.parar_.set()
-        if self.proc_audio and self.proc_audio.poll() is None:
-            self.proc_audio.terminate()
-        for h in self.hilos:
-            h.join(timeout=10)
-        self.meta(fin=time.time(), fotos=self.fotos, errores=self.errores)
-        log("parada", self.id, f"{time.time() - self.inicio:.0f} s, {self.fotos} fotos", self.errores or "")
+        """Se puede repetir si apuntarlo falló: el final es el de la primera
+        vez. Uno más tarde que el audio parece una frecuencia mal declarada, y
+        el procesado «corrige» un WAV que estaba bien (`tasa.py`)."""
+        if self.fin is None:
+            self.parar_.set()
+            if self.proc_audio and self.proc_audio.poll() is None:
+                self.proc_audio.terminate()
+            for h in self.hilos:
+                h.join(timeout=10)
+            self.fin = time.time()
+        if self.tomas:
+            self.tomas[-1]["fin"] = self.fin
+        self.meta(fin=self.fin, fotos=self.fotos, errores=self.errores)
+        log("parada", self.id, f"{self.fin - self.inicio:.0f} s, {self.fotos} fotos", self.errores or "")
+
+    def pantalla_ahora(self) -> dict | None:
+        """La última captura, para el hub de otra máquina, que la pide cuando
+        quiere saber si la reunión sigue en pantalla. Es la que ya está en
+        disco: si la pantalla no cambia no hay otra, y sigue diciendo lo que
+        se ve. Una que pese de más se manda más pequeña."""
+        fotos = sorted((self.dir / "fotos").glob("*.jpg"))
+        if not fotos:
+            return None
+        jpg = fotos[-1].read_bytes()
+        if len(jpg) > TOPE_FOTO:
+            from PIL import Image
+            b = io.BytesIO()
+            im = Image.open(io.BytesIO(jpg))
+            im.thumbnail((1280, 1280))
+            im.save(b, "JPEG", quality=60)
+            jpg = b.getvalue()
+        return {"id": self.id, "jpg": base64.b64encode(jpg).decode()} if len(jpg) <= TOPE_FOTO else None
 
     def estado(self):
         return {"id": self.id, "segundos": int(time.time() - self.inicio), "fotos": self.fotos,
@@ -619,21 +713,292 @@ def abrir(ruta: str) -> bool:
     return True
 
 
+# ─────────────────────── subir lo grabado a otra máquina ───────────────────────
+
+_ID = re.compile(r"\d{8}-\d{6}")
+_SE_SUBE = re.compile(r"meta\.json|(?:reunion|micro)(?:-\d+)?\.wav|fotos/\d{6}\.jpg")
+
+
+def _leer(p: Path) -> dict:
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def marcar(d: Path, estado: str, **mas):
+    """`subida.json`, junto a la grabación: «pendiente», «subida» o «rechazada».
+    Se pone al EMPEZAR a grabar: si el agente muere entre parar y subir, al
+    volver sabe que ésa falta. Sin marca no se sube: lo grabado antes de tener
+    el hub en otra máquina es de aquí."""
+    tmp = d / "subida.tmp"
+    tmp.write_text(json.dumps({"estado": estado, "cuando": time.time(), **mas}), encoding="utf-8")
+    os.replace(tmp, d / "subida.json")
+
+
+def marcadas(estado: str) -> list[Path]:
+    """Las terminadas (con `fin`) en ese estado, de la más vieja a la más nueva."""
+    if not RAIZ.is_dir():
+        return []
+    return [d for d in sorted(RAIZ.iterdir()) if _ID.fullmatch(d.name)
+            and _leer(d / "subida.json").get("estado") == estado and _leer(d / "meta.json").get("fin")]
+
+
+def cerrar_cortadas(en_marcha: str | None) -> None:
+    """Las que se quedaron a medias (se apagó la PC) y ya no se van a retomar:
+    se les pone fin donde acabó su audio, para que lo grabado también llegue.
+    `en_marcha` es la que el hub sigue pidiendo: ésa se retoma, no se cierra."""
+    for d in sorted(RAIZ.iterdir()) if RAIZ.is_dir() else []:
+        meta = _leer(d / "meta.json") if _ID.fullmatch(d.name) and d.name != en_marcha else {}
+        if not meta.get("inicio") or meta.get("fin") or _leer(d / "subida.json").get("estado") != "pendiente":
+            continue
+        fin = max((p.stat().st_mtime for p in d.glob("*.wav")), default=(d / "meta.json").stat().st_mtime)
+        meta.update(fin=max(fin, meta["inicio"]), cortada="el agente se cerró a mitad de la grabación")
+        if meta.get("tomas"):
+            meta["tomas"][-1].setdefault("fin", meta["fin"])
+        (d / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
+        log("cierro", d.name, "que se quedó a medias")
+
+
+class Rechazo(Exception):
+    """El hub contestó que no, con su motivo."""
+
+    def __init__(self, codigo, datos):
+        super().__init__(str(datos.get("error") or f"el hub contestó {codigo}"))
+        self.codigo, self.datos = codigo, datos
+
+
+class Pausa(Exception):
+    """Ha empezado una grabación, o el hub ya no deja subir."""
+
+
+class Subidor(threading.Thread):
+    """Sube lo pendiente, de una en una y sin estorbar: mientras se graba no
+    sube nada, que la red es de la llamada."""
+
+    CADA_S = 5
+    ESPERA_MAX_S = 600
+
+    def __init__(self, en_marcha: str | None = None):
+        super().__init__(daemon=True)
+        self.en_marcha = en_marcha
+        self.permiso = threading.Event()
+        self.ahora = {"id": "", "hechos": 0, "total": 0, "error": ""}
+        self.resumen = {}
+        self._sha = {}
+
+    def cuenta(self) -> dict:
+        """Lo que la pantalla del hub enseña de esto."""
+        return {**self.ahora, **self.resumen, "carpeta": str(RAIZ)}
+
+    def _resumir(self):
+        subidas = marcadas("subida")
+        self.resumen = {
+            "pendientes": len(marcadas("pendiente")), "rechazadas": len(marcadas("rechazada")),
+            "guardadas": len(subidas),
+            "ocupa": sum(f.stat().st_size for d in subidas for f in d.rglob("*") if f.is_file())}
+
+    def run(self):
+        try:
+            for d in marcadas("rechazada"):      # al arrancar, otra oportunidad
+                marcar(d, "pendiente")
+            cerrar_cortadas(self.en_marcha)
+            self._resumir()
+        except (OSError, ValueError, TypeError) as e:
+            log("no pude mirar lo que falta por subir:", repr(e)[:200])
+        fallos = 0
+        while True:
+            self.permiso.wait()
+            try:
+                pendientes = marcadas("pendiente")
+                if not pendientes:
+                    time.sleep(self.CADA_S)
+                    continue
+                self.resumen["pendientes"] = len(pendientes)
+                self._una(pendientes[0])
+                fallos = 0
+            except Pausa:
+                continue
+            except Exception as e:
+                fallos += 1
+                motivo = "el hub no acepta la llave" if isinstance(e, SinLlave) else (str(e) or repr(e))[:300]
+                if motivo != self.ahora["error"]:
+                    log("no se pudo subir", self.ahora["id"], "—", motivo)
+                self.ahora = {**self.ahora, "error": motivo}
+                time.sleep(min(self.ESPERA_MAX_S, self.CADA_S * 2 ** min(fallos, 10)))
+
+    def _una(self, d: Path):
+        try:
+            self.subir(d)
+        except Rechazo as e:
+            # Lo que no se arregla insistiendo no puede tapar a las siguientes.
+            if not e.datos.get("definitivo"):
+                raise
+            log("el hub no quiere", d.name, "—", e)
+            marcar(d, "rechazada", motivo=str(e))
+            self.ahora = {"id": d.name, "hechos": 0, "total": 0, "error": str(e)}
+        else:
+            log("subida", d.name)
+            marcar(d, "subida")
+            self.ahora = {"id": "", "hechos": 0, "total": 0, "error": ""}
+        self._resumir()
+
+    def _seguir(self):
+        if not self.permiso.is_set():
+            raise Pausa()
+
+    def _huella(self, p: Path) -> str:
+        e = p.stat()
+        clave = (str(p), e.st_size, e.st_mtime_ns)
+        if clave not in self._sha:
+            h = hashlib.sha256()
+            with open(p, "rb") as f:
+                while b := f.read(4 << 20):
+                    self._seguir()
+                    h.update(b)
+            self._sha[clave] = h.hexdigest()
+        return self._sha[clave]
+
+    def _pedir(self, ruta, cuerpo=b"", timeout=120):
+        req = urllib.request.Request(HUB + ruta, data=cuerpo, method="POST",
+                                     headers=_cabeceras("application/octet-stream"))
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return json.loads(r.read() or b"{}")
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403):
+                raise SinLlave() from None
+            try:
+                datos = json.loads(e.read())
+            except (OSError, ValueError):
+                datos = {}
+            raise Rechazo(e.code, datos if isinstance(datos, dict) else {}) from None
+
+    def subir(self, d: Path):
+        """Una grabación entera, desde donde se quedó. Vuelve sólo cuando el hub
+        ha comprobado el SHA-256 de cada archivo; si no, lanza."""
+        base = f"/api/reuniones/subida/{d.name}"
+        archivos = {}
+        for p in sorted(d.rglob("*")):
+            ruta = p.relative_to(d).as_posix()
+            if p.is_file() and _SE_SUBE.fullmatch(ruta):
+                archivos[ruta] = p
+        total = sum(p.stat().st_size for p in archivos.values())
+        self.ahora = {"id": d.name, "hechos": 0, "total": total, "error": self.ahora["error"]}
+        r = self._pedir(base + "/plan", json.dumps({"archivos": [
+            {"ruta": ruta, "bytes": p.stat().st_size, "sha256": self._huella(p)}
+            for ruta, p in archivos.items()]}).encode())
+        if r.get("hecha"):
+            return
+        faltan = r["faltan"]
+        hechos = total - sum(archivos[f["ruta"]].stat().st_size - f["desde"] for f in faltan)
+        for f in faltan:
+            desde = f["desde"]
+            with open(archivos[f["ruta"]], "rb") as a:
+                while True:
+                    self._seguir()
+                    self.ahora = {"id": d.name, "hechos": hechos, "total": total, "error": ""}
+                    a.seek(desde)
+                    if not (b := a.read(int(r["parte"]))):
+                        break
+                    donde = urllib.parse.urlencode({"ruta": f["ruta"], "desde": desde})
+                    try:
+                        hasta = self._pedir(f"{base}/parte?{donde}", b)["hasta"]
+                    except Rechazo as e:
+                        # Una parte que sí llegó y cuya respuesta se perdió.
+                        hasta = e.datos.get("hasta")
+                        if e.codigo != 409 or type(hasta) is not int or hasta <= desde:
+                            raise
+                    hechos, desde = hechos + hasta - desde, hasta
+        self._seguir()
+        self._pedir(base + "/cerrar", timeout=900)
+
+
+_CANDADO = []            # vivo mientras lo esté el proceso: al morir lo suelta el sistema
+
+
+def candado() -> bool:
+    """Un solo agente en este Windows: dos contestan a la misma orden y graban
+    los dos. False si ya hay otro.
+
+    En Windows, un mutex con nombre de la sesión del usuario: lo suelta el
+    sistema aunque al agente lo cierren de golpe, así que no puede quedarse
+    puesto. Si no se puede ni preguntar, se arranca: peor que dos agentes es
+    ninguno. `REUNIONES_CANDADO` da otro nombre, para probar uno al lado."""
+    if os.name != "nt":                       # las pruebas, en Linux
+        import fcntl
+        import tempfile
+        f = open(os.environ.get("REUNIONES_CANDADO") or Path(tempfile.gettempdir(), "reuniones-agente.lock"), "a")
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            f.close()
+            return False
+        _CANDADO.append(f)
+        return True
+    try:
+        import ctypes
+        from ctypes import wintypes
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
+        k32.CreateMutexW.restype = wintypes.HANDLE
+        k32.CloseHandle.argtypes = [wintypes.HANDLE]
+        nombre = os.environ.get("REUNIONES_CANDADO") or "reuniones-agente"
+        h = k32.CreateMutexW(None, False, "Local\\" + nombre)
+        error = ctypes.get_last_error()
+        if error == 183 or (not h and error == 5):      # ya existe, o es de uno con más permisos
+            if h:
+                k32.CloseHandle(h)
+            return False
+        _CANDADO.append(h)
+    except Exception as e:
+        log("no pude comprobar si hay otro agente:", repr(e)[:200])
+    return True
+
+
+def unico(intentos: int = 10) -> bool:
+    """Se insiste unos segundos: al reiniciarlo, el de antes tarda en irse."""
+    for i in range(intentos):
+        if i:
+            time.sleep(1)
+        if candado():
+            return True
+    return False
+
+
+# Lo que se aguanta grabando sin que el hub acepte la llave: cambiarla corta un
+# momento, y eso no puede parar una reunión.
+SIN_PERMISO_S = 300
+
+
 def bucle():
     log(f"agente {VERSION} → {HUB}, graba en {RAIZ}")
     grab = None
     inventario, cuando_inv = {}, 0.0
     avisado_llave = 0.0
     abiertas: list[str] = []      # se confirman en el latido siguiente
+    subidor = None                # sólo con el hub en otra máquina, y lo dice él
+    rechazado = None              # desde cuándo no acepta la llave
+    avisar: list[str] = []        # terminadas que el hub aún no sabe
+    foto = None                   # la pantalla de ahora, si la pidió
     while True:
         try:
             if time.time() - cuando_inv > 15:
                 inventario = {"monitores": monitores(), "microfonos": microfonos(), "apps": apps_con_audio()}
                 cuando_inv = time.time()
+            # Una vez y sin insistir: si no llega, el hub la vuelve a pedir.
+            mando, foto = foto, None
             r = _post("/api/reuniones/latido", {"agente": VERSION, "equipo": platform.node(),
+                                                **({"foto": mando} if mando else {}),
                                                 "grabando": grab.estado() if grab else None,
-                                                "abiertas": abiertas, **inventario})
-            abiertas = []
+                                                "abiertas": abiertas, **inventario,
+                                                **({"subida": subidor.cuenta()} if subidor else {})})
+            abiertas, rechazado = [], None
+            if r.get("subir") and not subidor:
+                o = r.get("orden") or {}
+                subidor = Subidor(en_marcha=o.get("id") if o.get("grabar") else None)
+                subidor.start()
             for p in r.get("abrir") or []:
                 try:
                     if abrir_pedido(p if isinstance(p, dict) else {}):
@@ -642,25 +1007,54 @@ def bucle():
                     log("no se pudo abrir:", repr(e)[:200])
             orden = r.get("orden") or {}
             if orden.get("grabar") and not grab:
+                if subidor:
+                    subidor.permiso.clear()
                 grab = Grabacion(orden)
                 grab.empezar()
+                if r.get("subir"):
+                    try:
+                        marcar(grab.dir, "pendiente")
+                    except OSError as e:     # grabar es lo primero
+                        log("no pude apuntar que", grab.id, "hay que subirla:", repr(e)[:200])
             elif not orden.get("grabar") and grab:
                 grab.parar()
-                _post("/api/reuniones/latido", {"agente": VERSION, "grabando": None, "terminada": grab.id,
-                                                **inventario})
+                avisar.append(grab.id)
                 grab = None
+            if r.get("foto") and grab:
+                try:
+                    foto = grab.pantalla_ahora()
+                except Exception as e:  # grabar es lo primero
+                    log("no pude mandar la pantalla:", repr(e)[:200])
+            if subidor:
+                (subidor.permiso.set if r.get("subir") and not grab else subidor.permiso.clear)()
+            # Aparte de la parada: si el hub se está reiniciando justo ahora, se
+            # repite el aviso y no la parada.
+            while avisar:
+                _post("/api/reuniones/latido", {"agente": VERSION, "grabando": grab.estado() if grab else None,
+                                                "terminada": avisar[0], **inventario})
+                avisar.pop(0)
             if r.get("miniaturas"):
                 for m in inventario.get("monitores", []):
                     _post(f"/api/reuniones/miniatura/{m['n']}", cuerpo=miniatura(m["n"]), tipo="image/jpeg")
                 cuando_inv = 0
-        except SinLlave:
+        except SinLlave as e:
             # Una vez por minuto, no por segundo: el log es lo que se mira para
             # saber qué pasa, y mil líneas iguales esconden la única distinta.
             if time.time() - avisado_llave > 60:
                 log(f"el hub rechaza la llave ({'no hay' if not llave() else 'no vale'}): "
-                    f"en el hub, pantalla Reuniones → «Conectar el agente»; se escribe en {TOKEN}")
+                    + (f"en el hub, pantalla Reuniones → «Conectar el agente»; se escribe en {TOKEN}" if not e.puerta
+                       else "quizá quitaron este Windows en la pantalla Reuniones del hub: vuelve a bajar el agente"))
                 avisado_llave = time.time()
-            time.sleep(4)
+            rechazado = rechazado or time.time()
+            if grab and subidor and time.time() - rechazado > SIN_PERMISO_S:
+                # Quitado en el hub: nadie va a mandarle parar, y grabar sin que
+                # nadie lo sepa no es una opción. Lo grabado se queda aquí.
+                log("el hub ya no acepta este Windows: paro la grabación")
+                grab.parar()
+                grab = None
+            # Quitado en el hub y encendido días: que no llame a la puerta cada
+            # cinco segundos, que allí cada rechazo es una línea del registro.
+            time.sleep(30 if e.puerta and time.time() - rechazado > 60 else 4)
         except Exception as e:
             log("sin hub o fallo:", repr(e)[:200])
             time.sleep(4)
@@ -698,6 +1092,10 @@ def main():
         time.sleep(args.segundos)
         g.parar()
         print(json.dumps(g.estado(), ensure_ascii=False))
+        return
+    if not unico():
+        log("ya hay un agente en marcha en este Windows: no arranco otro. Para cambiarlo por éste, cierra "
+            "pythonw.exe en el Administrador de tareas y vuelve a abrir instalar.cmd")
         return
     bucle()
 

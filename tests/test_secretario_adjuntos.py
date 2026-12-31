@@ -362,3 +362,19 @@ def test_lo_soltado_que_la_pagina_ya_reclamo_no_se_sube_al_chat(tmp_path):
     assert r["errores"] == []
     assert ["reclamado", False] in r["valores"] and ["libre", True] in r["valores"]
     assert r["peticiones"].count("/api/secretario/adjuntar") == 1
+
+
+def test_lo_que_no_cabe_se_dice_sin_mandarlo(tmp_path):
+    """C-0637: por http el navegador no enseña la respuesta hasta acabar de subir."""
+    accion = """
+      const f = new File([new Uint8Array([1])], 'video.mp4');
+      Object.defineProperty(f, 'size', { value: 65 * 1024 * 1024 });
+      nodo('sec-texto').disparar('paste', { clipboardData: { files: [f], items: [] }, preventDefault(){} });
+      setTimeout(() => registro.valores.push(['estado', nodo('estado-sec').textContent]), 2);
+    """
+    r = ejecutar(CHAT, tmp_path, {"POST /api/secretario/adjuntar": {"ok": True, "ruta": RUTA, "imagen": False},
+                                  "/api/secretario/turnos": {"hilo": 1, "turnos": []}}, previo=FORMDATA, accion=accion)
+    assert r["errores"] == []
+    assert not [e for e in r["enviados"] if e["url"] == "/api/secretario/adjuntar"]
+    [estado] = [v[1] for v in r["valores"] if isinstance(v, list) and v[0] == "estado"]
+    assert estado == "no se adjuntó: pasa del límite de 64 MB"

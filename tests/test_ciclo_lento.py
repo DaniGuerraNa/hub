@@ -71,7 +71,7 @@ def latido_quieto(monkeypatch):
     monkeypatch.setattr(snapshotter, "un_ciclo", lambda c: hechos.append("muestra"))
     monkeypatch.setattr(snapshotter, "ciclo_mensajes", lambda c: hechos.append("programados") or 0)
     monkeypatch.setattr(snapshotter.orquestador, "bombear", lambda c: hechos.append("orquestador") or {})
-    monkeypatch.setattr(snapshotter.maquina, "escanear_ups", lambda c: hechos.append("sai") or 0)
+    monkeypatch.setattr(snapshotter.maquina, "escanear_ups", lambda c, *_a: hechos.append("sai") or 0)
     return hechos
 
 
@@ -242,13 +242,14 @@ def test_sin_hilo_la_vuelta_mide_dentro_como_siempre(con, latido_quieto, monkeyp
 
 @pytest.fixture
 def pasos_de_mentira(monkeypatch):
-    """Los diez pasos del ciclo lento, sin git, docker ni PowerShell."""
-    from hub import copia_base, intercambio, reuniones, transcribir
+    """Los pasos del ciclo lento, sin git, docker ni PowerShell."""
+    from hub import copia_base, declarado, intercambio, recursos_lentos, reuniones, transcribir
     from hub import version as _version
     snapshotter._RACHAS_LENTO.clear()
     monkeypatch.setattr(snapshotter.registry, "cargar", lambda: [])
     for modulo, nombre in ((repos, "escanear"), (servicios, "escanear"), (busqueda, "reindexar"),
-                           (consumo, "escanear"), (maquina, "escanear"), (copia_base, "hacer")):
+                           (consumo, "escanear"), (maquina, "escanear"), (copia_base, "hacer"), (recursos_lentos, "escanear"),
+                           (declarado, "recoger")):
         monkeypatch.setattr(modulo, nombre, lambda *a, **k: 0)
     monkeypatch.setattr(_version, "buscar_remota", lambda: None)
     monkeypatch.setattr(intercambio, "podar_de_paso", lambda: [])

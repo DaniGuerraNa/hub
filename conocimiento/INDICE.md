@@ -10,7 +10,7 @@ haga falta.
 | [`03-mediciones.md`](03-mediciones.md) | Qué mide el hub exactamente y cómo se leen sus cifras |
 | [`04-kits.md`](04-kits.md) | Qué es un kit, cómo se aplica, cómo se hace uno |
 | [`05-el-asistente.md`](05-el-asistente.md) | Qué es el chat, qué puede y qué no, y cómo te guía si empiezas |
-| [`06-problemas.md`](06-problemas.md) | Algo no funciona |
+| [`06-problemas.md`](06-problemas.md) | Algo no funciona, y cuánta memoria puede usar el hub y cómo cambiarlo |
 | [`07-la-api.md`](07-la-api.md) | Leer lo que el hub mide desde un script |
 | [`08-sala-limpia.md`](08-sala-limpia.md) | Probar una instalación del hub o de un kit como la vería otra persona, y auditar un kit |
 | [`09-orquestador-e-intercambio.md`](09-orquestador-e-intercambio.md) | Mandar trabajo a las sesiones sin estar delante, sus permisos, pasar archivos desde el teléfono, dictar y medir el dictado con tu voz (banco de dictado) |

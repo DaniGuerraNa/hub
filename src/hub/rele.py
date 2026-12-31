@@ -328,7 +328,11 @@ def avisar_al_dueno(con: sqlite3.Connection, bot_: telegram.Bot, pregunta: dict)
 
 
 def enviar_avisos(con: sqlite3.Connection, bot_: telegram.Bot) -> int:
-    """Los tres avisos de la decisión 166. Devuelve cuántos salieron.
+    """Los avisos de `avisos.CLASES`. Devuelve cuántos salieron por Telegram.
+
+    Con `solo_preguntas` (542), por aquí sólo salen las preguntas, y van
+    también a la app; la salud del equipo va a la app, que la manda
+    `hub-secretario`. Si es él quien no late, todo vuelve a salir por aquí.
 
     Lo manda el relé y no el snapshotter por la regla dura 22: aquí es donde
     vive el token. Quién decide qué avisar es `avisos.py`, que no toca la red.
@@ -339,7 +343,17 @@ def enviar_avisos(con: sqlite3.Connection, bot_: telegram.Bot) -> int:
     """
     quien = canal.dueno(con)
     salidos = 0
-    for aviso in avisos.revisar(con, ajustes=ajustes()):
+    config_ = ajustes()
+    solo = avisos.solo_preguntas(config_)
+    for aviso in avisos.revisar(con, ajustes=config_):
+        if solo and aviso["clase"] != "secretario-caido" and avisos.secretario_late():
+            nuevo = avisos.encolar_app(con, aviso["clave"], aviso["texto"])
+            if aviso["clase"] != "preguntando":
+                # Sin marcar: lo marca quien lo manda. Si se cae antes, a la
+                # vuelta siguiente no late y sale por Telegram.
+                if nuevo:
+                    canal.registrar(con, "sale", f"aviso «{aviso['clase']}» a la cola de la app (sin contenido)")
+                continue
         if not quien:
             # Se marca igual para no repetir esto en cada vuelta: el registro es
             # donde se mira qué pasó, y un mismo fallo cada 25 s lo hace ilegible.

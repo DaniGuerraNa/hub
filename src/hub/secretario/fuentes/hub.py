@@ -20,7 +20,7 @@ import json
 import re
 from datetime import date, timedelta
 
-from ... import reuniones
+from ... import reuniones, reuniones_proceso
 from ..piezas import Evento, Fuente
 
 # Una reunión de dos horas son ~20 000 palabras; más que esto no ayuda a
@@ -131,6 +131,9 @@ class FuenteHub(Fuente):
         vistas &= {r["id"] for r in lista}
         for r in lista:
             if r["id"] in vistas or not r.get("terminada"):
+                continue
+            # Sin contarla como vista: si luego se permite, se lee (550).
+            if not reuniones_proceso.puede_leerla(r["id"], r["reservada"]):
                 continue
             try:
                 det = reuniones.detalle(r["id"])

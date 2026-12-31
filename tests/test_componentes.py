@@ -14,7 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from arnes_js import ejecutar
-from hub import componentes, config, reuniones, web
+from hub import agente_windows, componentes, config, reuniones, web
 from hub import agentes
 
 
@@ -158,7 +158,7 @@ def test_la_carpeta_elegida_manda_y_las_grabaciones_van_a_su_lado(monkeypatch):
 def _agente_de_origen(tmp_path, monkeypatch):
     origen = tmp_path / "procesado" / "agente"
     origen.mkdir(parents=True)
-    for nombre in reuniones.ARCHIVOS_AGENTE:
+    for nombre in agente_windows.ARCHIVOS:
         (origen / nombre).write_text(f"contenido de {nombre}\n", encoding="utf-8")
     (origen / "iniciar.cmd").write_text(
         "@echo off\nset REUNIONES_HUB=http://127.0.0.1:8787\ncd /d \"%~dp0\"\n", encoding="utf-8")
@@ -178,7 +178,7 @@ def test_copiar_el_agente_lo_deja_con_el_puerto_de_este_hub_y_saltos_de_windows(
     iniciar = (destino / "iniciar.cmd").read_bytes()
     assert b"set REUNIONES_HUB=http://127.0.0.1:8799\r\n" in iniciar
     assert b"\n" not in iniciar.replace(b"\r\n", b"")
-    assert all((destino / n).exists() for n in reuniones.ARCHIVOS_AGENTE)
+    assert all((destino / n).exists() for n in agente_windows.ARCHIVOS)
 
 
 def test_copiar_otra_vez_el_agente_no_toca_su_llave(tmp_path, monkeypatch):

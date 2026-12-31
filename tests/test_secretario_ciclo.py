@@ -657,3 +657,44 @@ def test_resolver_con_de_solo_toca_la_que_esta_en_ese_estado_y_solo_pendiente_si
     assert memoria.resolver_solicitud(con, sid, "cortada", "no se sabe", de="ejecutando")["resultado"] == "no se sabe"
     # Sin `de`, por id: es como cierra quien la ejecutó, pase lo que pase.
     assert memoria.resolver_solicitud(con, sid, "hecha", "al final sí")["estado"] == "hecha"
+
+
+@pytest.fixture
+def cola(monkeypatch):
+    """Una pregunta y un disco lleno en la cola que deja el relé."""
+    from hub import avisos, db
+
+    hub = db.abrir()
+    for clave in ("%1", "maquina:disco"):
+        avisos.anotar(hub, clave, "x", avisos.ahora())
+        avisos.encolar_app(hub, clave, "texto de " + clave)
+    yield lambda: [a["clave"] for a in avisos.cola_app(hub)]
+    hub.close()
+
+
+def test_lo_que_deja_el_rele_sale_a_la_app_y_la_pregunta_no_repite_en_telegram(con, cola, monkeypatch):
+    from hub.secretario import avisos
+    from hub.secretario.avisos import webpush
+
+    salidos = []
+    monkeypatch.setattr(webpush.PROVEEDOR, "disponible", lambda: None)
+    monkeypatch.setattr(avisos, "mandar", lambda texto, solo=None, **k: salidos.append((texto, solo, k["enlace"])) or "webpush")
+    servicio.avisos_del_hub(con)
+    assert ("texto de %1", ("webpush",), "/trabajo") in salidos
+    assert [s[1] for s in salidos if "disco" in s[0]] == [None], "la salud lleva Telegram de respaldo"
+    assert cola() == []
+    from hub import avisos as avisos_hub, db
+    hub = db.conectar()
+    assert [a["clave"] for a in avisos_hub.ultimos(hub)] == ["maquina:disco"], "avisado cuando salió"
+    hub.close()
+    servicio.avisos_del_hub(con)
+    assert len(salidos) == 2
+
+
+def test_sin_la_app_la_pregunta_se_da_por_dicha_y_no_es_un_fallo(con, cola, monkeypatch):
+    from hub.secretario.avisos import webpush
+
+    monkeypatch.setattr(webpush.PROVEEDOR, "disponible", lambda: "ningún aparato")
+    servicio.avisos_del_hub(con)
+    assert "%1" not in cola()
+    assert not con.execute("SELECT 1 FROM bitacora WHERE ok = 0 AND resultado LIKE '%solo%'").fetchone()

@@ -198,7 +198,7 @@ _FUNCIONES_ESPECIALES = ("<module>", "<lambda>", "<genexpr>", "<listcomp>", "<di
 #: Las carpetas de `src/hub/` con código (lo comprueba su test). Un marco de
 #: otra carpeta no sale: en el servidor no se puede mirar el disco, y un
 #: nombre de carpeta inventado podría ser cualquier cosa.
-CARPETAS = ("secretario", "secretario/acciones", "secretario/agenda", "secretario/avisos",
+CARPETAS = ("ganchos", "secretario", "secretario/acciones", "secretario/agenda", "secretario/avisos",
             "secretario/fuentes")
 _ARCHIVO = re.compile(r"((" + "|".join(re.escape(c) for c in CARPETAS) + r")/)?[a-z_][a-z0-9_]*\.py")
 _EXCEPCION = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,60}(\.[A-Za-z_][A-Za-z0-9_]{0,60}){0,6}")

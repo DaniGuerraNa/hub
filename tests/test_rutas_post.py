@@ -392,8 +392,9 @@ def test_renombrar_va_a_tmux_por_su_nombre_y_cerrar_por_su_panel(cliente, monkey
     r = _post(cliente, "/api/sesion/demo/ventana/2",
               json={"accion": "cerrar", "pane_id": "%9", "servidor": 42}).json()
     assert r == {"ok": True, "aviso": ""}
-    assert hecho == [["rename-window", "-t", "=demo:2", "logs"], ["kill-window", "-t", "%9"]]
-    assert muestras == [1]
+    # Renombrar mira antes si en esa ventana hay un Claude (534); aquí, ninguno.
+    assert [x for x in hecho if x[0] != "list-panes"] == [["rename-window", "-t", "=demo:2", "logs"], ["kill-window", "-t", "%9"]]
+    assert muestras == [1, 1], "una por cada cosa: el árbol no sigue con lo de antes"
 
 
 def test_cerrar_una_pestana_con_el_servidor_de_antes_lo_dice(cliente, monkeypatch):

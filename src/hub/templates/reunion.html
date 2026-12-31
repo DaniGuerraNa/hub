@@ -64,7 +64,14 @@
   {% endif %}
   {% if d.procesado.estado == 'procesando' %}
   <div class="tarjeta"><span class="marca procesando">procesando</span>
-    {% for k, v in (d.procesado.etapas or {}).items() %} {{ k }}: {{ v }}{{ ' ·' if not loop.last }}{% endfor %}</div>
+    {% for k, v in (d.procesado.etapas or {}).items() %} {{ k }}: {{ v }}{{ ' ·' if not loop.last }}{% endfor %}
+    {% if d.tarda %}
+    <p class="aviso-monitor">Lleva mucho más de lo normal para lo que dura: puede que se haya colgado. Las demás ya no la
+      esperan. Si la detienes, puedes reintentarla.</p>
+    <form data-sin-recarga method="post" action="/reuniones/accion"><input type="hidden" name="id" value="{{ d.id }}">
+      <button class="boton" name="que" value="detener" data-confirmar-titulo="Detener el procesado" data-confirmar-ok="Detenerlo"
+              data-confirmar="Se corta donde vaya. La grabación no se toca, y después puedes reintentarlo.">Detenerlo</button></form>
+    {% endif %}</div>
   {% elif d.procesado.estado in ('fallo', 'se cortó') or not d.procesado %}
   <form data-sin-recarga class="tarjeta" method="post" action="/reuniones/accion">
     {% if d.procesado.estado == 'fallo' %}<p><span class="marca fallo">falló</span> {{ d.procesado.error }}</p>
@@ -73,14 +80,44 @@
     {% elif d.procesado.estado == 'se cortó' %}<p><span class="marca fallo">se cortó</span>
       el proceso se detuvo a medias{% for k, v in (d.procesado.etapas or {}).items() %}{{ ' ·' if loop.first else ',' }} {{ k }}: {{ v }}{% endfor %}.</p>
     {% else %}<p class="tenue" style="margin-top:0">Sin procesar todavía.
-      {%- if d.se_procesa_sola %} La grabó el Puente KVM y se procesa sola en unos minutos; si no quieres esperar, «Procesar».{% endif %}</p>{% endif %}
+      {%- if d.se_procesa_sola %}
+      {%- set de = 'Llegó de «' ~ (d.recibida.nombre or 'otro Windows') ~ '»' if d.recibida else 'La grabó el Puente KVM' if d.id.endswith('-kvm') else '' %}
+      {%- if d.impedimento %} {{ de ~ '. ' if de }}No se puede procesar: {{ d.impedimento }}. Después sale sola.
+      {%- elif d.espera_hora %} {{ de ~ '. ' if de }}Empieza sola a partir de las {{ d.espera_hora }}, como elegiste en Reuniones. Si no quieres esperar, «Procesar».
+      {%- elif d.espera_turno %} {{ de ~ '. ' if de }}Espera turno: se procesan de una en una, y ésta sale sola cuando acabe la otra. Si no quieres esperar, «Procesar».
+      {%- else %} {{ de ~ ' y se' if de else 'Se' }} procesa sola en unos minutos; si no quieres esperar, «Procesar».{% endif %}{% endif %}</p>{% endif %}
     <input type="hidden" name="id" value="{{ d.id }}">
+    {% if d.saldria_ahora %}<p class="aviso-monitor">Ésta se había quedado en tu máquina, y ahora resume Claude: si sigues, su texto sale a Anthropic.</p>{% endif %}
     <button class="boton principal" name="que" value="procesar">{{ 'Reintentar' if d.procesado.estado == 'se cortó' else 'Procesar' }}</button>
   </form>
   {% endif %}
 
+  {% if not r and d.procesado.estado == 'hecho' and d.transcripcion %}
+  <form data-sin-recarga class="tarjeta" method="post" action="/reuniones/accion">
+    <input type="hidden" name="id" value="{{ d.id }}">
+    <p class="tenue">Sin resumen.{% if d.resumen_como == 'no' %} Es lo que elegiste en Reuniones → «Cómo se procesan».{% endif %}</p>
+    {% if d.resumen_como != 'no' %}<button class="boton" name="que" value="procesar">{{ 'Resumir con Claude' if d.resumen_como == 'anthropic' else 'Resumir en esta máquina' }}</button>
+    {%- if d.resumen_como == 'anthropic' %} <span class="tenue">Su texto sale a Anthropic.</span>{% endif %}{% endif %}
+  </form>
+  {% endif %}
+  {% if d.reservada and d.procesado.estado == 'hecho' %}
+  <form data-sin-recarga class="tarjeta" method="post" action="/reuniones/accion">
+    <input type="hidden" name="id" value="{{ d.id }}">
+    {% if d.permitida %}
+    <p class="tenue">Le permitiste al secretario leer ésta{{ '' if r else ': como no tiene resumen, sólo la lee si le preguntas por ella' }}.</p>
+    <button class="boton" name="que" value="secretario">Quitar el permiso</button>
+    {% else %}
+    <p class="tenue">Elegiste que ésta se procesara sin salir de tu máquina: el secretario no la lee.</p>
+    <input type="hidden" name="si" value="1">
+    <button class="boton" name="que" value="secretario" data-confirmar-titulo="Dejar que el secretario la lea" data-confirmar-ok="Dejar que la lea"
+            data-confirmar="El secretario trabaja con Claude: el texto de esta reunión sale a Anthropic. Lo que lea se queda en su memoria aunque después quites el permiso.">Dejar que la lea</button>
+    {% endif %}
+  </form>
+  {% endif %}
   {% if r %}
-  <div class="tarjeta"><h2>Resumen</h2><p style="margin:0;max-width:75ch;white-space:pre-line">{{ r.resumen }}</p></div>
+  <div class="tarjeta"><h2>Resumen</h2><p style="margin:0;max-width:75ch;white-space:pre-line">{{ r.resumen }}</p>
+    {% if d.procesado.resumido and d.procesado.resumido.con == 'local' %}<p class="ayuda">Lo hizo {{ d.procesado.resumido.modelo }}, en la
+      máquina del hub.</p>{% endif %}</div>
   {% if r.para_mi %}<div class="tarjeta"><h2>Para ti</h2><ul>{% for x in r.para_mi %}<li>{{ x }}</li>{% endfor %}</ul></div>{% endif %}
   {% if r.tareas %}<div class="tarjeta"><h2>Tareas</h2><ul>{% for t in r.tareas %}
     <li><strong>{{ t.quien }}</strong>: {{ t.que }}{% if t.cuando %} <span class="tenue">({{ t.cuando }})</span>{% endif %}</li>{% endfor %}</ul></div>{% endif %}
@@ -130,7 +167,7 @@
     </div>
     <div class="barra" style="gap:10px;margin-top:10px;flex-wrap:wrap;align-items:center">
       <label style="display:flex;gap:6px;align-items:center;font-size:13px">
-        <input type="checkbox" name="resumen" value="1" checked> Rehacer el resumen con los nombres</label>
+        <input type="checkbox" name="resumen" value="1" {{ 'disabled' if d.resumen_como == 'no' else '' if d.saldria_ahora else 'checked' }}> Rehacer el resumen con los nombres{{ ', con Claude: su texto sale a Anthropic' if d.saldria_ahora }}</label>
       <button class="boton principal" name="que" value="nombres" style="margin-left:auto">Guardar nombres</button>
     </div>
   </form>

@@ -13,6 +13,181 @@ bash scripts/actualizar.sh
 Al terminar te enseña esta misma lista, sólo con las versiones que acabas de
 cruzar.
 
+## 0.32.0 — 2026-12-30
+
+### Qué tienes que hacer
+
+- **Casi nada.** Al terminar, el actualizador te dice qué añadió a tu Claude Code
+  (lo cuenta «Qué cambia en lo que ya usabas»). Si dice que no pudo porque tu
+  Claude Code es antiguo, actualízalo y enciéndelo tú en Equipos → Coordinación.
+- **Si ya grabas reuniones en el mismo Windows que tu hub**, nada: tu agente y
+  su llave siguen valiendo. Cuando te venga bien, y **nunca a mitad de una
+  reunión**, pon el agente 0.6.0 (Reuniones → «Copiar el agente», cierra
+  `pythonw.exe` y abre `instalar.cmd`): es el que no pierde audio si se reinicia.
+- **Si tu hub está en otra máquina**, en Reuniones ponle un nombre a tu Windows,
+  descarga el agente e instálalo allí. Hace falta que el hub tenga su nombre de
+  la red privada en Acceso.
+
+### Nuevo
+
+- **Avisos sólo cuando una sesión te pregunta algo.** Con `solo_preguntas: true`
+  bajo `avisos:` en `canal.yml`, Telegram ya no te dice que una sesión está
+  quieta; lo que te pregunta llega ahí y a la app del hub. Y sin tocar nada, la
+  que termina con una pregunta ahora se dice así, y no como «quieta».
+- **«Agentes», una pestaña nueva a la derecha en Trabajo.** Enseña todas tus
+  sesiones de Claude Code y Codex: cuál te espera, cuál trabaja, cuál
+  terminó pero dejó algo corriendo y cuál está libre, con sus subagentes y la memoria que usan. Arriba, cómo van la memoria,
+  el procesador y a qué velocidad se lee y escribe en el disco. Y qué tiene encendido cada
+  una: servidores, navegadores y scripts, con su puerto, aunque la sesión ya se
+  haya cerrado. También los contenedores, las tareas programadas (cron y las
+  de Windows), lo que se abre al iniciar sesión, y los programas y guiones que
+  corren en Windows. En «Encendido»
+  puedes escribir un puerto y ver quién lo usa, o si está libre.
+  Cada cosa se puede apagar con su botón, que pregunta antes; y lo que nadie
+  reclama, marcarlo como «Que se quede». El hub no apaga nada por su cuenta.
+  También en la terminal, sólo para mirar: `uv run python -m hub.recursos lista`.
+- **«Agentes» en una ventanita que flota sobre lo demás.** El botón de arriba
+  a la derecha, en la hoja «Agentes» de Trabajo, la saca del navegador: se queda
+  encima de cualquier programa. Tiene tres tamaños —una barrita con las cifras
+  y cuántos subagentes corren, la lista, y la lista con el detalle al lado— y recuerda el último. Al cambiar
+  de página en el hub se cierra y vuelve con tu primer clic. Hace falta Chrome o
+  Edge en la computadora; en otros se abre como una ventana normal.
+- **Decidir cuánta memoria y cuántos hilos les dejas a tus sesiones de Claude.**
+  En «Agentes» → «Todas», o en Equipos → Coordinación. Vale al momento, sin
+  cerrar nada: al llegar al tope van más lentas, no se cierran. Viene sin tope, y
+  al quitarlo no queda ninguno. Hace falta un Linux con systemd de usuario (lo
+  normal en Ubuntu, también en WSL); si el tuyo no lo tiene, ahí mismo te lo dice.
+  En Ubuntu 22.04 sólo se puede la memoria, no los hilos. Alcanza a todas tus
+  sesiones: las que ya tenías abiertas entran a los pocos segundos, sin
+  interrumpirse y sin contar lo que ocupaban hasta entonces.
+- **Equipos: el organigrama de tus sesiones de Claude.** En el menú, en
+  Agentes. Arrastra tus sesiones para formar equipos, elige quién lleva cada uno,
+  dibuja quién le puede escribir a quién, sube o baja su prioridad y reparte la
+  memoria. Al tocar una sesión puedes ponerle el nombre que quieras, y
+  es el mismo en todo el hub: también en su pestaña de Trabajo. Cada una
+  puede llevar además su límite: hasta qué porcentaje de la semana. Al principio es sólo
+  un dibujo; tocando «Coordinación» eliges si tus sesiones le hacen caso:
+  «Sólo avisar» se lo cuenta a cada una sin impedir nada, y «Aplicar» además no
+  deja salir los mensajes entre dos que no conectaste.
+- **Que cada sesión de Claude sepa cuánto le queda de la semana.** En Equipos →
+  Coordinación pones un límite blando y uno duro para todas, y en cada sesión
+  puedes poner otro, o decírselo en su chat. Con «¿Se lo digo a tus sesiones?» en
+  Sí, cada una sabe al empezar cuánto va y qué margen tiene, y se le avisa cinco
+  puntos antes de cada límite, al llegar y si se pasa del duro. No la para. Viene encendido, y necesita que
+  tu barra de estado guarde el uso en `~/.claude/ultimo-uso.json`.
+  Con el límite en 100 % no se le frena antes, y si usas un reinicio gratis, el hub
+  lo nota y les dice a todas la cifra nueva. También puedes pedir que todas se
+  paren cuando se reinicie la semana.
+- **Un límite para todo Claude, y el hub lo reparte.** La memoria se
+  divide entre las sesiones que están trabajando, según la prioridad de su
+  equipo, y cada una sabe lo que le toca antes de empezar. Los subagentes no
+  tienen un número máximo: ves cuántos hay y lo que usan, y sólo se frena al que
+  no cabe en la memoria, y el primero de cada sesión arranca siempre. En una
+  máquina pequeña o con otros servicios cuenta lo que de verdad queda libre. En
+  Equipos → Coordinación eliges qué pasa si una se pasa de memoria:
+  nada, avisarle o cerrar lo que más ocupe de lo suyo, diciéndole por qué. Viene
+  en «Avisarle»: no cierra nada hasta que tú lo enciendas. En WSL cuenta también
+  lo que usa Windows, y distingue lo que Linux usa de lo que sólo tiene reservado.
+  En Equipos, cada sesión dice lo que usa y lo que le toca.
+- **«Voy a jugar».** Un botón en Equipos → Coordinación y en la ventanita de
+  Agentes, si tu hub corre en Windows (WSL): Claude deja dos tercios del procesador,
+  no abre nada en Windows y aparta memoria para tu juego, sin cerrar nada. Se quita con el mismo botón, o
+  solo a los cinco minutos de cerrar el juego.
+- **Que cada sesión de Claude diga para qué enciende algo.** Al final de
+  «Encendido», el botón «Ponerlo» añade una regla y un apunte automático a tu
+  Claude Code. Desde entonces ves para qué es cada cosa, qué subagente la abrió
+  y, si se queda encendida, por qué. Viene sin poner y se quita con otro botón;
+  tu `CLAUDE.md` no se toca.
+- **Cada servicio del hub tiene un tope de memoria**, para que un fallo suyo no
+  deje sin ella a lo demás que corra en la máquina: la cuarta parte de la que
+  haya, y la mitad el secretario. Si uno llega, se cierra sólo lo que se pasó y,
+  si es el propio servicio, vuelve solo en unos segundos. Si es la web, se cortan
+  las terminales abiertas en el navegador, pero tus sesiones de tmux siguen. Se
+  puede cambiar («Cuánta memoria puede usar el hub», en
+  `conocimiento/06-problemas.md`), y tu cambio sobrevive a las actualizaciones.
+  Sin systemd no hay tope.
+- **Reuniones con el hub en otra máquina.** Un servidor sin Windows, o un
+  portátil además de tu PC: descargas de Reuniones un `.zip` con el agente, que
+  ya lleva la dirección del hub y su propia llave. Al parar, la grabación sube
+  sola por tu red privada, sigue donde iba si se corta, se comprueba entera y se
+  procesa. Cada Windows tiene su nombre y se quita con un botón. Se graba en uno
+  a la vez, y su copia se queda allí hasta que tú la borres.
+- **Con más de un Windows, tú eliges.** En Reuniones: desde cuál se graba, en
+  cuál se abren las pantallas que te abre el hub, y cuáles empiezan a grabar
+  solos al entrar en una llamada y paran cuando la reunión deja de verse (viene
+  apagado; pide el agente 0.6.0 y el disparador del secretario). Si no eliges
+  nada, sigue haciéndolo el de tu hub. **Es nuevo:** se ha probado con otros Windows
+  simulados, así que haz una grabación corta antes de una reunión que te importe.
+- **Eliges con qué se transcriben las reuniones, y cuándo.** En Reuniones →
+  «Cómo se procesan»: cuatro modelos de Whisper, con el recomendado para tu
+  equipo, si hay que descargarlo y lo que tarda por hora de reunión. Ese tiempo se
+  mide en tu máquina; hasta entonces dice que es aproximado o que no se sabe. Y,
+  si quieres, un horario para que se procesen de noche. Sin tocar nada, todo
+  sigue como estaba.
+- **El resumen, con Claude, en tu máquina o sin él.** Ahí mismo eliges que lo haga
+  un modelo de Ollama instalado en la máquina del hub, o que no se haga. La
+  pantalla dice qué sale en cada caso, y si el modelo local falla no se manda a
+  Claude en su lugar. Las que se resuman ahí, o no se resuman, tampoco las lee el
+  secretario, que trabaja con Claude: se le permite una a una, en la página de cada
+  reunión. Para las demás hay una casilla, que se quita sola al dejar de resumir
+  con Claude. Viene como hasta ahora: resume Claude y el secretario las lee. El
+  resumen con Ollama es nuevo y aún no se ha medido con un modelo de verdad:
+  compara el primero con la transcripción.
+- **Si falta `ffmpeg`, Reuniones dice cómo instalarlo en tu Linux**, no sólo en
+  Ubuntu, también cuando lo demás ya está preparado.
+
+### Qué cambia en lo que ya usabas
+
+- **Las palabras del dictado se deciden varias seguidas.** Al aceptar, descartar o
+  recuperar una, se marca en su sitio y el menú no se mueve ni se cierra. Y si no se
+  pudo guardar (la lista llena), el motivo sale junto a la palabra.
+- **Un dictado largo ya no se pierde.** El tope pasa de 25 a 200 MB (de unos 25
+  minutos a unas tres horas), se espera más a que termine, y el audio se guarda
+  antes de nada: si algo falla, el aviso te dice en qué archivo quedó, diez días.
+- **Al actualizar se añaden tres apuntes automáticos a tu Claude Code**
+  (`~/.claude/settings.json`, con copia de cómo estaba): el de la semana, el de
+  los subagentes y el de la memoria. Desde entonces un subagente no arranca si no
+  queda memoria, salvo el primero de cada sesión. Hacen falta `python3` y Claude Code
+  2.1.183 o más nuevo: si no, no se toca nada y te dice por qué. Se quitan en Equipos → Coordinación, y si los quitas no vuelven.
+- **Renombrar una pestaña de Trabajo nombra también a su sesión de Claude**, y se
+  ve igual en Equipos, Agentes y Talleres. Si la cierras y la reabres con
+  `--resume`, conserva el nombre. Si ya le habías puesto uno en Equipos, manda
+  ése sobre el que tuviera la pestaña. Claude Code también lo toma, en tu
+  siguiente mensaje a esa sesión.
+- **Los agentes que lanza el hub no se escriben con tus otras sesiones de
+  Claude Code.** Claude Code permite que una sesión le mande un mensaje a otra
+  de la misma máquina. El orquestador, los de encargos y el asistente ya no
+  pueden ni mandarlos ni recibirlos. Tus sesiones de siempre siguen igual.
+- **Un archivo demasiado grande ya no carga la memoria del hub.** Los límites son
+  los mismos. En la terminal y en el chat del secretario, el aviso de que no cabe
+  sale sin llegar a subirlo.
+- **Lo que el hub lanza aparte ya no deja su orden en el registro del sistema**
+  (`journalctl`). Ahí podían quedar, sólo en tu máquina, el encargo con que se abre
+  una sesión o los nombres de quienes hablan en una reunión.
+- **Instalar y arrancar ya no dicen «contesta algo, pero no es el hub» cuando sí
+  lo es.** Pasaba al reinstalar, o al arrancar a mano, en un hub con bastantes
+  datos: el hub estaba bien, pero el instalador paraba antes de terminar.
+- **En Trabajo, el panel de Nota, Lienzos y Consultas se queda como lo dejaste.**
+  Plegado sigue plegado al recargar o cambiar de proyecto, y abierto sigue
+  abierto también con «Foco». Se recuerda en cada aparato. Elegir «Cómodo»,
+  «Denso» o «Foco» lo sigue poniendo como dice cada uno.
+- **Si el agente de Reuniones se reinicia a mitad de una grabación, ya no se
+  pierde lo anterior.** Sigue en otro archivo y la transcripción los une, cada
+  uno en su minuto. Con el agente 0.6.0; los anteriores volvían a empezar encima.
+- Sólo corre un agente por sesión de Windows: si abres otro sin cerrar el
+  primero, el nuevo no arranca y lo dice en su log.
+- La pantalla avisa si vas a actualizar el agente mientras está grabando.
+- **Un reinicio del hub justo al parar una grabación ya no puede estropear su
+  transcripción.** La duración quedaba unos segundos larga y el audio podía
+  tomarse por otro formato. Con el agente 0.6.0.
+- **Las reuniones se procesan siempre de una en una**, también las que grabas
+  seguidas en tu equipo: antes podían ir dos a la vez. La que espera lo dice
+  («espera turno») y sale sola: las de tu equipo van primero y tardan segundos, y
+  las demás, unos minutos. Con «Procesar» no espera.
+- **Un procesado que muere o se cuelga ya no detiene a los demás.** Si uno lleva
+  mucho más de lo que dura su reunión, la pantalla lo dice y te deja detenerlo;
+  el hub no lo mata.
+
 ## 0.31.0 — 2026-12-27
 
 ### Qué tienes que hacer

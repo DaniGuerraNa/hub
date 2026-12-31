@@ -34,7 +34,7 @@ NOMBRE_CONTENEDOR = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*")
 # Formato JSON por línea: `docker ps` con `--format` deja el parseo sin ambigüedad.
 _FORMATO = (
     '{"nombre":"{{.Names}}","imagen":"{{.Image}}","estado":"{{.State}}",'
-    '"detalle":"{{.Status}}","creado":"{{.CreatedAt}}"}'
+    '"detalle":"{{.Status}}","creado":"{{.CreatedAt}}","puertos":"{{.Ports}}"}'
 )
 
 
@@ -81,6 +81,25 @@ def listar() -> list[dict]:
         except ValueError:
             continue  # una línea rota no invalida el resto del inventario
     return contenedores
+
+
+def puertos_publicados(texto: str) -> list[int]:
+    """`0.0.0.0:5433->5432/tcp, 9000/tcp` → `[5433]`: los que ocupa en la
+    máquina, no los que sólo existen dentro del contenedor."""
+    salida: set[int] = set()
+    for desde, hasta in re.findall(r":(\d+)(?:-(\d+))?->", texto or ""):
+        salida.update(range(int(desde), int(hasta or desde) + 1))
+    return sorted(salida)
+
+
+def encendidos(con: sqlite3.Connection) -> list[dict]:
+    """Los contenedores que corrían en la última lectura, con los puertos que
+    ocupan: `[{contenedor, proyecto_id, puertos}]`. Con docker apagado la
+    lectura se queda vieja, y lo de entonces ya no está encendido."""
+    from .recursos_lentos import vigente
+
+    return [{"contenedor": f["contenedor"], "proyecto_id": f["proyecto_id"], "puertos": puertos_publicados(f["puertos"])}
+            for f in con.execute("SELECT * FROM servicio WHERE estado = 'running' ORDER BY contenedor") if vigente(f["medido_en"])]
 
 
 def atribuir(nombre: str, proyectos: list[Proyecto]) -> str | None:
@@ -131,8 +150,8 @@ def escanear(con: sqlite3.Connection, proyectos: list[Proyecto]) -> int:
             vivo = c.get("estado") == "running"
             con.execute(
                 """INSERT INTO servicio (contenedor, proyecto_id, imagen, estado, detalle,
-                                         creado, ultima_vez_visto, medido_en)
-                   VALUES (?,?,?,?,?,?,?,?)""",
+                                         creado, puertos, ultima_vez_visto, medido_en)
+                   VALUES (?,?,?,?,?,?,?,?,?)""",
                 (
                     nombre,
                     atribuir(nombre, proyectos),
@@ -140,6 +159,7 @@ def escanear(con: sqlite3.Connection, proyectos: list[Proyecto]) -> int:
                     c.get("estado", ""),
                     c.get("detalle", ""),
                     c.get("creado", ""),
+                    c.get("puertos", ""),
                     # Sólo cuenta como "visto" cuando está corriendo: un contenedor
                     # parado sigue listado, pero no se está usando.
                     ahora if vivo else previos.get(nombre),

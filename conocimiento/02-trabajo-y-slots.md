@@ -1,8 +1,8 @@
 # La pantalla de trabajo, los slots y la terminal
 
 `/trabajo` es donde vas a pasar el día: **slots a la izquierda, terminal en
-medio y, a la derecha, un panel con cuatro pestañas**: Nota, Lienzos, Consultas
-y Programados. La nota se explica aquí; las otras tres, en
+medio y, a la derecha, un panel con cinco pestañas**: Nota, Lienzos, Consultas,
+Programados («Program.») y Agentes. La nota se explica aquí; las otras, en
 [`10-mas-pantallas.md`](10-mas-pantallas.md).
 
 ## Qué es un slot
@@ -279,7 +279,8 @@ a abrirlo en un momento.
 
 ### Tamaño y presets
 
-Se recuerdan entre sesiones.
+Se recuerdan entre sesiones, en cada aparato. Si después de elegir uno cambias
+la letra o pliegas la nota, se queda como lo dejaste hasta que elijas otro.
 
 | | Letra | Rail | Nota |
 |---|---|---|---|

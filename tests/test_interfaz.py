@@ -291,6 +291,9 @@ def test_toda_pantalla_que_pinta_el_hub_tiene_seccion_en_el_marco(cliente):
         if r.status_code != 200 or "text/html" not in r.headers.get("content-type", ""):
             continue
         vistas += 1
+        if ruta == "/ventanita":        # sin marco a propósito: va dentro de su ventana (529)
+            assert not re.search(r'class="marco-destino', r.text)
+            continue
         if len(re.findall(r'class="marco-destino del-rail aqui', r.text)) != 1:
             sin_seccion.append(ruta)
     assert vistas >= 25, f"sólo {vistas} pantallas: esto no ha recorrido el hub"

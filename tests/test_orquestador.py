@@ -1297,7 +1297,7 @@ def test_mandar_no_pega_encima_de_una_sesion_que_sigue_con_lo_suyo(escena, sesio
 
 def test_el_estado_se_lee_del_archivo_de_su_panel_y_solo_si_esta_vivo(tmp_path, monkeypatch):
     import os
-    monkeypatch.setattr(orq, "_sesiones_de_claude", lambda: tmp_path)
+    monkeypatch.setattr(orq, "sesiones_de_claude", lambda: tmp_path)
     monkeypatch.setattr(orq.tmux, "pid_del_panel", lambda pane: 1)   # una shell debajo
     vivo, muerto = os.getpid(), 999_999_999
     (tmp_path / f"{muerto}.json").write_text(json.dumps(

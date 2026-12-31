@@ -25,7 +25,10 @@
       "Bash(git checkout:*)",
       "Bash(docker:*)",
       "Bash(systemctl:*)",
-      "Bash(curl:*)"
+      "Bash(curl:*)",
+      "SendMessage",
+      "ListAgents"
     ]
-  }
+  },
+  "crossSessionInbound": "refuse"
 }

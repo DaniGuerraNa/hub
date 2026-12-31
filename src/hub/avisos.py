@@ -157,6 +157,12 @@ def activos(ajustes: dict | None = None) -> bool:
     return seccion.get("activos", True) is not False
 
 
+def solo_preguntas(ajustes: dict | None = None) -> bool:
+    """Si al teléfono sólo va lo que le pregunta algo (C-0629, decisión 542).
+    Apagado de fábrica: quien ya usa los avisos no los pierde sin pedirlo."""
+    return ((ajustes or {}).get("avisos") or {}).get("solo_preguntas") is True
+
+
 # --------------------------------------------------------------------------- #
 # La memoria de lo que ya se vio
 # --------------------------------------------------------------------------- #
@@ -202,7 +208,7 @@ def anotar(con: sqlite3.Connection, clave: str, estado: str, momento: str) -> di
            VALUES (?,?,?,?,NULL)
            ON CONFLICT(clave) DO UPDATE SET
              estado=excluded.estado, previo=excluded.previo,
-             desde=excluded.desde, avisado=NULL""",
+             desde=excluded.desde, avisado=NULL, para_app=NULL""",
         (clave, estado, previo, momento),
     )
     return {
@@ -215,6 +221,28 @@ def marcar_avisado(con: sqlite3.Connection, clave: str, momento: str | None = No
     con.execute(
         "UPDATE aviso SET avisado = ? WHERE clave = ?", (momento or ahora(), clave)
     )
+
+
+def encolar_app(con: sqlite3.Connection, clave: str, texto: str) -> bool:
+    """Lo deja para que `hub-secretario` lo mande a la app: sólo él tiene esa
+    llave (311) y entre procesos se habla por una cola (341). Una vez por
+    episodio, aunque Telegram falle y el relé vuelva a pasar por aquí. Devuelve
+    si es nuevo."""
+    return con.execute("UPDATE aviso SET para_app = ? WHERE clave = ? AND para_app IS NULL", (texto, clave)).rowcount > 0
+
+
+def cola_app(con: sqlite3.Connection) -> list[dict[str, Any]]:
+    """Lo de una sesión va además de Telegram. La salud, en su lugar: si ya
+    salió por allí porque el secretario no latía, aquí no se repite."""
+    return [{**dict(f), "de_sesion": f["clave"].startswith("%")}
+            for f in con.execute("SELECT clave, desde, para_app AS texto FROM aviso WHERE para_app != ''"
+                                 " AND (substr(clave, 1, 1) = '%' OR avisado IS NULL)")]
+
+
+def salio_app(con: sqlite3.Connection, clave: str, desde: str) -> None:
+    """Con su `desde`: si entre medias empezó otro episodio, el suyo no se pierde."""
+    con.execute("UPDATE aviso SET para_app = '', avisado = COALESCE(avisado, ?) WHERE clave = ? AND desde = ?",
+                (None if clave.startswith("%") else ahora(), clave, desde))
 
 
 def olvidar(con: sqlite3.Connection, claves: set[str]) -> None:
@@ -244,10 +272,12 @@ def olvidar(con: sqlite3.Connection, claves: set[str]) -> None:
 # --------------------------------------------------------------------------- #
 
 
-def _texto_sesion(clase: str, panel: dict, minutos: int) -> str:
+def _texto_sesion(clase: str, panel: dict, minutos: int, en_texto: bool = False) -> str:
     """Qué se dice. Lo justo para saber adónde ir, y ni una línea de la pantalla."""
-    quien = panel.get("slot_nombre") or panel.get("etiqueta") or "una sesión"
+    quien = panel.get("apodo") or panel.get("slot_nombre") or panel.get("etiqueta") or "una sesión"
     donde = panel.get("proyecto_nombre") or panel.get("proyecto_id") or "sin proyecto"
+    if en_texto:
+        return f"«{quien}» ({donde}) te hizo una pregunta hace {minutos} min.\nSe lee en el hub, en /trabajo."
     if clase == "preguntando":
         return (
             f"«{quien}» ({donde}) lleva {minutos} min esperando que le contestes.\n"
@@ -261,7 +291,7 @@ def _texto_sesion(clase: str, panel: dict, minutos: int) -> str:
 
 def _de_las_sesiones(
     con: sqlite3.Connection, momento: str, limites: dict[str, int],
-    esperando: Callable[[str], bool],
+    esperando: Callable[[str], bool], pregunta: Callable[[dict], bool], solo: bool,
 ) -> list[dict]:
     paneles = [p for p in api.paneles_abiertos(con) if p.get("slot_id")]
     olvidar(con, {p["pane_id"] for p in paneles})
@@ -283,6 +313,7 @@ def _de_las_sesiones(
             continue
 
         edad = _minutos(marca["desde"], momento)
+        en_texto = False
         if estado == "preguntando":
             if edad < limites["preguntando"]:
                 continue
@@ -292,12 +323,21 @@ def _de_las_sesiones(
         # cuando el relé arrancó no es noticia, es el estado normal del mundo.
         elif estado == "detenido" and marca["previo"] == "trabajando" \
                 and edad >= limites["quieta"]:
-            clase = "quieta"
+            # Las preguntas llegan casi siempre como texto y no como cuadro: la
+            # misma parada, dicha por lo que es (542). El estado guardado sigue
+            # siendo «detenido»: cambiarlo abriría otro episodio.
+            try:
+                en_texto = pregunta(panel)
+            except Exception as exc:  # noqa: BLE001 — una conversación rara no deja sin avisos a las demás
+                print(f"avisos: no se pudo leer si {panel['pane_id']} pregunta: {exc!r}", flush=True)
+            if solo and not en_texto:
+                continue
+            clase = "preguntando" if en_texto else "quieta"
         else:
             continue
         pendientes.append({
             "clase": clase, "clave": panel["pane_id"],
-            "texto": _texto_sesion(clase, panel, edad),
+            "texto": _texto_sesion(clase, panel, edad, en_texto),
         })
     return pendientes
 
@@ -490,6 +530,7 @@ def revisar(
     esperando: Callable[[str], bool] | None = None,
     arranque: str | None = None,
     secretario: Callable[[], tuple[bool, str | None]] | None = None,
+    pregunta: Callable[[dict], bool] | None = None,
 ) -> list[dict]:
     """Qué avisos toca mandar ahora mismo. **No manda ninguno.**
 
@@ -507,7 +548,7 @@ def revisar(
     limites = umbrales(ajustes)
     limites_de_maquina = limites_maquina(ajustes)
     return (
-        _de_las_sesiones(con, momento, limites, esperando)
+        _de_las_sesiones(con, momento, limites, esperando, pregunta or api.sesion_pregunta, solo_preguntas(ajustes))
         + _del_latido(con, momento, limites["sin-latido"], arranque or ARRANQUE)
         + _del_secretario(con, momento, limites["secretario-caido"], arranque or ARRANQUE,
                           secretario or latido_secretario)
@@ -542,6 +583,7 @@ def panorama(
     """
     return {
         "activos": activos(ajustes),
+        "solo_preguntas": solo_preguntas(ajustes),
         "umbrales": umbrales(ajustes),
         "dueno": dueno,
         "vigilados": con.execute(

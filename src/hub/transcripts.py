@@ -32,11 +32,13 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
 from . import modelos, recordar, tiempos
+from .ganchos import cupo as _cupo
 from .models import Proyecto
 
 # Sólo estos dos tipos de línea cuentan qué pasó. El resto —`mode`,
@@ -518,14 +520,16 @@ def ultima_ocupacion(ruta: Path) -> dict[str, Any] | None:
 # Subagentes de una sesión
 # --------------------------------------------------------------------------- #
 
+#: Quién está vivo lo dice `ganchos/cupo.py`, que es quien los frena: así la
+#: pantalla y el freno cuentan lo mismo (535).
 #: Sin escribir una línea en este tiempo, un subagente ya no cuenta como vivo.
 #: Una herramienta larga (una suite de tests) calla unos minutos; lo que pasa
 #: de esto es uno que se interrumpió sin acabar y no va a escribir más.
-SUBAGENTE_QUIETO_S = 900
+SUBAGENTE_QUIETO_S = _cupo.QUIETO_S
 
 
-def _ultima_linea(ruta: Path) -> dict[str, Any] | None:
-    """La última línea entera del JSONL, leyendo sólo su cola."""
+def _ultima_linea(ruta: Path, sirve: Callable[[dict[str, Any]], bool] = lambda d: True) -> dict[str, Any] | None:
+    """La última línea entera del JSONL que `sirve`, leyendo sólo su cola."""
     try:
         with ruta.open("rb") as f:
             f.seek(0, 2)
@@ -538,7 +542,7 @@ def _ultima_linea(ruta: Path) -> dict[str, Any] | None:
             dato = json.loads(crudo)
         except ValueError:
             continue   # la última puede estar a medio escribir
-        if isinstance(dato, dict) and dato.get("type") in TIPOS_UTILES:
+        if isinstance(dato, dict) and dato.get("type") in TIPOS_UTILES and sirve(dato):
             return dato
     return None
 
@@ -603,6 +607,34 @@ def _acabado(dato: dict[str, Any] | None) -> bool:
         isinstance(b, dict) and b.get("type") == "tool_use" for b in bloques)
 
 
+#: Lo que no se lee como frase: código y enlaces, donde un «?» no pregunta.
+_NO_ES_FRASE = re.compile(r"```.*?(?:```|$)|`[^`\n]*`|https?://\S+", re.S)
+
+
+def acaba_preguntando(ruta: Path) -> bool:
+    """Si la última respuesta de la sesión termina con una pregunta (C-0629).
+
+    Sólo sale un sí o un no, nunca el texto: lo usa lo que se manda al teléfono
+    (regla dura 22). Se miran los dos últimos párrafos, porque tras la pregunta
+    suele ir una aclaración. Medido el 23-dic en 2067 finales: 413 preguntan."""
+    return recordar.por_archivo(ruta, _acaba_preguntando) or False
+
+
+def _acaba_preguntando(ruta: Path) -> bool:
+    dato = _ultima_linea(ruta, lambda d: not d.get("isMeta") and not d.get("isSidechain"))
+    bloques = ((dato or {}).get("message") or {}).get("content")
+    if not isinstance(bloques, list) or dato["type"] != "assistant":
+        return False
+    # Un menú de opciones sin contestar: su llamada es lo último que hay.
+    if any(isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") == "AskUserQuestion" for b in bloques):
+        return True
+    if not _acabado(dato):
+        return False
+    texto = "\n\n".join(str(b.get("text") or "") for b in bloques if isinstance(b, dict) and b.get("type") == "text")
+    parrafos = [p for p in re.split(r"\n\s*\n", _NO_ES_FRASE.sub(" ", texto)) if p.strip()]
+    return any("?" in p for p in parrafos[-2:])
+
+
 def subagentes_vivos(ruta: Path, ahora: float | None = None) -> list[dict[str, Any]]:
     """Los subagentes que la sesión de `ruta` tiene trabajando ahora (C-0166).
 
@@ -616,25 +648,78 @@ def subagentes_vivos(ruta: Path, ahora: float | None = None) -> list[dict[str, A
     Devuelve `{"id", "tipo", "que"}` del más reciente al más viejo; `tipo` es
     el `agentType` tal cual (el rol lo decide quien pinta) e `id` el de su
     archivo, para que quien pinta sepa cuál llega y cuál se va (C-0220)."""
+    ahora = time.time() if ahora is None else ahora
+    return [_ficha_de_subagente(jsonl) for cuando, jsonl in _archivos_de_subagentes(ruta)
+            if ahora - cuando <= SUBAGENTE_QUIETO_S and _cupo.vivo(str(jsonl), ahora)]
+
+
+#: Hasta cuándo se enseña un subagente que ya terminó, y cuántos como mucho.
+SUBAGENTE_RECIENTE_S, SUBAGENTES_RECIENTES = 24 * 3600, 12
+
+
+def subagentes_recientes(ruta: Path, ahora: float | None = None) -> list[dict[str, Any]]:
+    """Los de `subagentes_vivos` y los que acabaron hace poco (C-0604).
+
+    A cada uno le suma `estado` —«trabaja», «listo», o «parado» si calló sin
+    escribir su final—, `segundos` (lo que lleva, o lo que tardó) y `tokens`:
+    lo que ocupaba su contexto en su último mensaje, no lo que gastó en total.
+    None si no se pudo leer. Los vivos van todos; de los otros, los
+    `SUBAGENTES_RECIENTES` últimos."""
+    ahora = time.time() if ahora is None else ahora
+    vivos, otros = [], []
+    for cuando, jsonl in _archivos_de_subagentes(ruta):
+        if ahora - cuando > SUBAGENTE_RECIENTE_S:
+            break                                 # van del más reciente al más viejo
+        ultima = _ultima_linea(jsonl)
+        acabado = _acabado(ultima)
+        vivo = _cupo.vivo(str(jsonl), ahora)
+        if not vivo and len(otros) >= SUBAGENTES_RECIENTES:
+            continue
+        inicio = _inicio_de(jsonl)
+        dato = {**_ficha_de_subagente(jsonl),
+                "estado": "trabaja" if vivo else "listo" if acabado else "parado",
+                "segundos": round(max(0, (ahora if vivo else cuando) - inicio)) if inicio else None,
+                # El vivo suele acabar en el resultado de una herramienta, que
+                # no lleva la cuenta: la lleva su mensaje anterior.
+                "tokens": _contexto_de(ultima) or _contexto_de(_ultima_linea(jsonl, _contexto_de))}
+        (vivos if vivo else otros).append(dato)
+    return vivos + otros
+
+
+def _archivos_de_subagentes(ruta: Path) -> list[tuple[float, Path]]:
+    """`(cuándo escribió, archivo)`, del más reciente al más viejo."""
     carpeta = ruta.with_suffix("") / "subagents"
     if not carpeta.is_dir():
         return []
-    import time
+    return sorted(((mtime(j), j) for j in map(Path, _cupo.fichas(str(carpeta)))), key=lambda x: -x[0])
 
-    ahora = time.time() if ahora is None else ahora
-    vivos = []
-    for jsonl in carpeta.glob("agent-*.jsonl"):
-        cuando = mtime(jsonl)
-        if ahora - cuando > SUBAGENTE_QUIETO_S or _acabado(_ultima_linea(jsonl)):
-            continue
-        try:
-            meta = json.loads(jsonl.with_suffix(".meta.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            meta = {}
-        vivos.append((cuando, {"id": jsonl.stem.removeprefix("agent-"),
-                               "tipo": str(meta.get("agentType") or ""),
-                               "que": " ".join(str(meta.get("description") or "").split())[:80]}))
-    return [v for _, v in sorted(vivos, key=lambda x: -x[0])]
+
+def _ficha_de_subagente(jsonl: Path) -> dict[str, Any]:
+    try:
+        meta = json.loads(jsonl.with_suffix(".meta.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        meta = {}
+    return {"id": jsonl.stem.removeprefix("agent-"), "tipo": str(meta.get("agentType") or ""),
+            "que": " ".join(str(meta.get("description") or "").split())[:80]}
+
+
+def _inicio_de(jsonl: Path) -> float | None:
+    """Cuándo empezó: la hora de su primera línea."""
+    try:
+        with jsonl.open("rb") as f:
+            dato = json.loads(f.readline())
+        return datetime.fromisoformat(str(dato["timestamp"]).replace("Z", "+00:00")).timestamp()
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _contexto_de(dato: dict[str, Any] | None) -> int | None:
+    uso = ((dato or {}).get("message") or {}).get("usage") if isinstance((dato or {}).get("message"), dict) else None
+    if not isinstance(uso, dict):
+        return None
+    partes = [uso.get(k) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens",
+                                   "output_tokens")]
+    return sum(p for p in partes if isinstance(p, int)) or None
 
 
 # --------------------------------------------------------------------------- #

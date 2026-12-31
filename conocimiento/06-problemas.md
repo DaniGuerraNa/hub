@@ -203,12 +203,73 @@ la pantalla lo dice: al pulsar «Abrir en GitHub» se copia, y allí lo pegas en
 su campo. «Copiar» necesita https o estar en la propia máquina; si el
 navegador no deja, el texto queda seleccionado para copiarlo con Ctrl+C.
 
+## Cuánta memoria puede usar el hub
+
+Cada servicio del hub tiene un tope, para que un fallo suyo no deje sin memoria
+a lo demás que corra en la máquina: **la cuarta parte de la memoria** cada uno,
+y **la mitad** `hub-secretario`, porque dentro de él corren los Claude con que
+contesta. No gastan de la memoria de intercambio (swap).
+
+Si uno llega a su tope, se cierra sólo el programa que se pasó. Si es algo que
+el servicio había lanzado, el servicio sigue; si es el propio servicio, vuelve
+solo en unos segundos. Cuando es `hub-web`, la página deja de contestar ese
+momento y se cortan las terminales abiertas en el navegador; **tus sesiones de
+tmux siguen**. Para saber si ha pasado:
+
+```bash
+journalctl --user -u hub-web --no-pager | grep "OOM killer"
+systemctl --user show hub-web -p MemoryMax,MemoryCurrent   # el tope y lo usado, en bytes
+```
+
+Lo usado cuenta también los archivos que el sistema guarda en memoria por si
+acaso, que se sueltan solos: que esté cerca del tope no es, por sí mismo, un
+problema.
+
+**Pasar audios a texto no cuenta para ese tope**: Whisper corre aparte. Pero
+ocupa alrededor de 1 GB mientras trabaja, así que esa memoria tiene que estar
+libre en la máquina. Si no la hay, el sistema lo cierra y sale «el transcriptor
+salió con código -9».
+
+Para cambiarlo, no toques el archivo del servicio, que se rehace en cada
+actualización. Pon lo tuyo aparte, en un archivo junto a él; aquí, 2 GB para la
+web:
+
+```bash
+mkdir -p ~/.config/systemd/user/hub-web.service.d
+printf '[Service]\nMemoryMax=2G\n' > ~/.config/systemd/user/hub-web.service.d/memoria.conf
+systemctl --user daemon-reload
+systemctl --user restart hub-web
+```
+
+Vale igual para `hub-snapshotter`, `hub-canal`, `hub-encargos` y
+`hub-secretario`, cada uno en su carpeta. Admite una cantidad (`512M`, `2G`), un
+porcentaje (`40%`) o `infinity`, que lo deja sin tope. Para volver a lo de
+fábrica, borra ese archivo y repite las dos últimas órdenes.
+
+Ese archivo es tuyo: actualizar lo respeta y **desinstalar no lo quita**, así
+que si reinstalas sigue valiendo. Si no lo quieres, borra la carpeta
+`hub-web.service.d`.
+
+**Cuándo no hay tope:**
+
+- **Sin systemd.** Si arrancas el hub con `scripts/arrancar.sh` (un contenedor,
+  un Linux sin systemd de usuario), estos límites no existen: ponlos donde lo
+  ejecutes, por ejemplo en el contenedor.
+- **Con systemd, pero en un sistema con los grupos de control antiguos**
+  (cgroup v1 o mixto). El servicio arranca igual y el límite no se aplica. Para
+  saberlo, `stat -fc %T /sys/fs/cgroup`: con `cgroup2fs` sí hay tope; con
+  cualquier otra cosa, no.
+
 ## Desinstalar
 
 ```bash
 bash scripts/desinstalar.sh           # servicios fuera, datos intactos
 bash scripts/desinstalar.sh --datos   # además borra la carpeta de datos del servicio instalado (te dice antes todo lo que se va)
 ```
+
+Si cambiaste la memoria de algún servicio, su carpeta
+(`~/.config/systemd/user/hub-….service.d`) se queda: bórrala tú si ya no la
+quieres.
 
 Si preparaste el Puente KVM, antes quita su servicio, que no es del hub y
 `desinstalar.sh` no toca: `bash scripts/servicio.sh quitar` en

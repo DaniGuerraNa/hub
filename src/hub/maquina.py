@@ -32,13 +32,14 @@ import os
 import shutil
 import sqlite3
 import subprocess
+import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import config
-from .reloj import ahora
+from .reloj import ahora, instante
 
 
 class MaquinaNoMedida(Exception):
@@ -138,7 +139,8 @@ def _salida(comando: list[str]) -> str:
         raise NoHay(f"no hay {comando[0]} en esta máquina")
     return subprocess.run(
         [programa, *comando[1:]],
-        capture_output=True, text=True, timeout=ESPERA, check=True,
+        # Un acento en otra página de códigos no puede tirar la medida entera.
+        capture_output=True, encoding="utf-8", errors="replace", timeout=ESPERA, check=True,
     ).stdout.strip()
 
 
@@ -166,13 +168,15 @@ def gpu_memoria() -> tuple[int, int] | None:
     """Memoria de la GPU en uso y total, en MB, medida al momento (C-0313), o
     None si no hay GPU NVIDIA o el driver no contesta. Cuesta ~0,3 s: sólo bajo
     demanda (el menú del modelo del dictado), nunca en un sondeo."""
-    try:
-        crudo = _salida(["nvidia-smi.exe", "--query-gpu=memory.used,memory.total",
-                         "--format=csv,noheader,nounits"])
-        usada, total = [int(float(c.strip())) for c in crudo.splitlines()[0].split(",")]
-    except (NoHay, OSError, ValueError, IndexError, subprocess.SubprocessError):
-        return None
-    return usada, total
+    # El de Linux, para el hub en una máquina sin Windows (549).
+    for programa in ("nvidia-smi.exe", "nvidia-smi"):
+        try:
+            crudo = _salida([programa, "--query-gpu=memory.used,memory.total", "--format=csv,noheader,nounits"])
+            usada, total = [int(float(c.strip())) for c in crudo.splitlines()[0].split(",")]
+        except (NoHay, OSError, ValueError, IndexError, subprocess.SubprocessError):
+            continue
+        return usada, total
+    return None
 
 
 def _discos() -> list[Medida]:
@@ -186,18 +190,34 @@ def _discos() -> list[Medida]:
     return medidas
 
 
-def _memoria_y_carga() -> list[Medida]:
-    """De la VM de WSL, que es donde corre el hub.
+def en_wsl() -> bool:
+    return "microsoft" in os.uname().release.lower()
 
-    No de Windows: lo que deja al hub sin memoria es lo que pase **dentro** de
-    la VM, y mezclar las dos cifras en una pantalla es pedir que alguien lea la
-    que no era.
-    """
+
+def _meminfo() -> dict[str, float]:
+    """`/proc/meminfo` en GB."""
     campos = {}
     with open("/proc/meminfo", encoding="utf-8") as f:
         for linea in f:
             clave, _, resto = linea.partition(":")
             campos[clave] = float(resto.strip().split()[0]) / 1024**2  # kB → GB
+    return campos
+
+
+def linux_mb() -> tuple[int, int]:
+    """`(total, libre)` de donde corre el hub, en MB, de ahora mismo."""
+    m = _meminfo()
+    return round(m["MemTotal"] * 1024), round(m["MemAvailable"] * 1024)
+
+
+def memoria_y_carga() -> list[Medida]:
+    """De la VM de WSL, que es donde corre el hub.
+
+    No de Windows: lo que deja al hub sin memoria es lo que pase **dentro** de
+    la VM, y mezclar las dos cifras en una pantalla es pedir que alguien lea la
+    que no era. Las dos juntas y cada una por su nombre, en `memoria_pc`.
+    """
+    campos = _meminfo()
     disponible = campos.get("MemAvailable", 0.0)
     total = campos.get("MemTotal", 0.0) or 1.0
     return [
@@ -267,17 +287,70 @@ if ($b) {
     Write-Output ("minutos=" + $b.EstimatedRunTime)
   }
 }
+# La memoria va detrás y en su `try`: el SAI no puede depender de ella. Lo de
+# `vmmem` es lo que Windows le tiene dada a Linux, la use o no.
+try {
+  $o = Get-CimInstance Win32_OperatingSystem
+  $v = Get-Process -Name 'vmmem*' -ErrorAction SilentlyContinue | Measure-Object WorkingSet64 -Sum
+  if ($v.Sum) {
+    Write-Output ("ram_total=" + [int64]($o.TotalVisibleMemorySize / 1KB))
+    Write-Output ("ram_libre=" + [int64]($o.FreePhysicalMemory / 1KB))
+    Write-Output ("ram_vm=" + [int64]($v.Sum / 1MB))
+  }
+} catch { }
 """
 
+#: Sólo con «Voy a jugar» encendido (538), detrás de todo y en su `try`: si sigue
+#: abierto el que se seguía —mismo número y mismo arranque— o, si no, quién usa la
+#: gráfica. `juego_fin` dice que se pudo mirar: sin él no se sabe, que no es lo
+#: mismo que no haber ninguno.
+_PS_JUEGO = """
+try {
+  function Arranque($p) { try { [int64]($p.StartTime.ToUniversalTime() - [datetime]'1970-01-01').TotalSeconds } catch { 0 } }
+  function Uno($p) { Write-Output ("juego=" + $p.Id + "|" + (Arranque $p) + "|" + [int64]($p.WorkingSet64 / 1MB) + "|" + $p.ProcessName) }
+  $s = if (%PID%) { Get-Process -Id %PID% -ErrorAction SilentlyContinue }
+  if ($s -and (Arranque $s) -eq %ARRANQUE%) { Uno $s; Write-Output "juego_fin=1"; exit 0 }
+  Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine -Filter "UtilizationPercentage >= 5" -OperationTimeoutSec 4 |
+    Where-Object { $_.Name -like '*engtype_3D' } | Group-Object { $_.Name -replace '^pid_(\\d+)_.*', '$1' } |
+    ForEach-Object { [pscustomobject]@{ Id = [int]$_.Name; Uso = ($_.Group | Measure-Object UtilizationPercentage -Sum).Sum } } |
+    Where-Object { $_.Uso -ge 15 } | Sort-Object Uso -Descending | Select-Object -First 5 |
+    ForEach-Object { $p = Get-Process -Id $_.Id -ErrorAction SilentlyContinue; if ($p) { Uno $p } }
+  Write-Output "juego_fin=1"
+} catch { }
+"""
+#: Antes de escribir nada, o no hace efecto: sin marca de orden, que rompería la primera línea.
+_PS_ACENTOS = "\ntry { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch { }\n"
+#: Usan la gráfica y no son un juego: el escritorio, navegadores, vídeo, chats y tiendas.
+_NO_ES_JUEGO = frozenset((
+    "dwm|explorer|csrss|applicationframehost|searchhost|shellexperiencehost|startmenuexperiencehost|systemsettings|chrome|"
+    "msedge|msedgewebview2|firefox|opera|brave|vivaldi|vmmem|vmmemwsl|vmconnect|mstsc|windowsterminal|code|claude|discord|"
+    "ms-teams|teams|whatsapp|whatsapp.root|telegram|slack|zoom|spotify|vlc|mpc-hc64|obs64|wallpaper32|wallpaper64|"
+    "nvidia overlay|nvidia app|gamebar|steam|steamwebhelper|epicgameslauncher|curseforge|leagueclientux|riotclientux|"
+    "riot client|battle.net|streaming_client|parsecd|pythonw").split("|"))
 
-def _ups() -> list[Medida]:
-    """El SAI, si está conectado por USB. Sin él, esto no devuelve nada.
+
+def _ups(juego: tuple[int, int] | None = None) -> list[Medida]:
+    """El SAI, si está conectado por USB, y la memoria de Windows (537).
 
     `EstimatedRunTime` vale 71582788 —el «desconocido» de WMI— cuando no hay
     estimación; dejarlo pasar pintaría «quedan 136 años de batería».
+
+    `juego`: None no mira la gráfica; `(0, 0)` busca uno; otro, el proceso que se
+    sigue y su arranque.
     """
-    crudo = _salida(["powershell.exe", "-NoProfile", "-Command", _PS_UPS])
+    orden = _PS_UPS if juego is None else _PS_ACENTOS + _PS_UPS + _PS_JUEGO.replace("%PID%", str(int(juego[0]))).replace("%ARRANQUE%", str(int(juego[1])))
+    # 🔴 Si lo último falla en su `catch`, PowerShell sale con 1 y se tiraría
+    # también lo del SAI, que ya estaba dicho.
+    orden += "\nexit 0\n"
+    try:
+        crudo = _salida(["powershell.exe", "-NoProfile", "-Command", orden])
+    except subprocess.TimeoutExpired as exc:
+        # Lo del SAI sale primero: que lo de después se atasque no lo pierde.
+        crudo = exc.stdout.decode(errors="replace") if isinstance(exc.stdout, bytes) else exc.stdout or ""
+        if "=" not in crudo:
+            raise
     medidas: list[Medida] = []
+    juegos: list[tuple[int, str]] = []
     for linea in crudo.replace("\r", "").splitlines():
         clave, _, valor = linea.partition("=")
         if not valor:
@@ -290,7 +363,43 @@ def _ups() -> list[Medida]:
             medidas.append(Medida("ups.carga", float(valor), unidad="%"))
         elif clave == "minutos":
             medidas.append(Medida("ups.minutos", float(valor), unidad="min"))
+        elif clave in ("ram_total", "ram_libre", "ram_vm"):
+            medidas.append(Medida(f"win.{clave}", float(valor), unidad="MB"))
+        elif clave == "juego" and valor.count("|") >= 3:
+            pid, datos = valor.split("|", 1)
+            if juego and (pid, datos.split("|")[0]) == (str(juego[0]), str(juego[1])) or datos.split("|", 2)[2].strip().lower() not in _NO_ES_JUEGO:
+                juegos.append((int(pid), datos))
+        elif clave == "juego_fin":
+            # 0: se miró y no hay ninguno. El que se seguía va primero si sigue abierto.
+            pid, datos = juegos[0] if juegos else (0, "")
+            medidas.append(Medida("win.juego", float(pid), texto=datos))
     return medidas
+
+
+#: Una medida de Windows más vieja que esto no dice cómo está ahora.
+VALE_S = 180
+
+
+def memoria_pc(con: sqlite3.Connection) -> dict | None:
+    """La memoria de la PC entera, en MB (C-0614, decisión 537): `total`,
+    `windows`, `linux` (lo que usa de verdad), `reservada` (la que Windows le
+    tiene dada a Linux y nadie usa), `libre`, `disponible` y `medido_en`.
+
+    Lo de Windows es de hace un minuto como mucho; lo de Linux, de ahora mismo.
+    `disponible` va sin recortar: libre + dada a Linux − usada por Linux.
+
+    None si no hay Windows debajo, si la medida falta o es vieja, o si no cuadra.
+    Sin lo de `vmmem` tampoco: todo Linux contaría como Windows."""
+    filas = [ultimas(con).get(f"win.{c}") for c in ("ram_total", "ram_libre", "ram_vm")]
+    if not all(f and f["valor"] and f["medido_en"] == filas[0]["medido_en"] for f in filas):
+        return None
+    total, libre, vm = (int(f["valor"]) for f in filas)
+    if not 0 <= time.time() - instante(filas[0]["medido_en"]).timestamp() <= VALE_S or libre + vm > total:
+        return None
+    m = _meminfo()
+    linux = int((m["MemTotal"] - m["MemAvailable"]) * 1024)
+    return {"total": total, "windows": total - libre - vm, "linux": linux, "reservada": max(0, vm - linux), "libre": libre,
+            "dada": vm, "disponible": libre + vm - linux, "linux_total": int(m["MemTotal"] * 1024), "medido_en": filas[0]["medido_en"]}
 
 
 # ── Lo que hace falta para que vuelva sola (C-0214) ─────────────────────────
@@ -531,7 +640,7 @@ def medir(sai: bool = True) -> list[Medida]:
     """
     medidas: list[Medida] = []
     fallos = 0
-    fuentes = (_gpu, _discos, _memoria_y_carga, _windows, _ups, _tailscale, _arranque, _encendido)
+    fuentes = (_gpu, _discos, memoria_y_carga, _windows, _ups, _tailscale, _arranque, _encendido)
     for fuente in fuentes if sai else tuple(f for f in fuentes if f is not _ups):
         try:
             medidas.extend(fuente())
@@ -548,20 +657,22 @@ def medir(sai: bool = True) -> list[Medida]:
     return medidas
 
 
-def escanear_ups(con: sqlite3.Connection) -> int:
+def escanear_ups(con: sqlite3.Connection, juego: tuple[int, int] | None = None) -> int:
     """Sólo el SAI, para poder mirarlo más a menudo que lo demás.
 
     🔴 La cadencia es la mitad del valor de este aviso. El ciclo lento pasa cada
     diez minutos y el SAI aguanta ~22: enterarse del corte a los diez habría
     gastado casi la mitad del margen en esperar. Medir sólo esto cuesta un
     `powershell` —0,4 s— así que cabe cada minuto sin volver lento el latido,
-    que es lo que la regla dura 14 protege.
+    que es lo que la regla dura 14 protege. `juego`, como en `_ups` (538).
     """
     try:
-        medidas = _ups()
+        medidas = _ups(juego)
     except NoHay as exc:
         _decir_que_falta(exc)
         return 0
+    if juego is None:       # a qué jugó no se queda apuntado
+        con.execute("DELETE FROM maquina WHERE clave = 'win.juego'")
     return _guardar(con, medidas)
 
 

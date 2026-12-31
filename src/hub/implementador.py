@@ -27,7 +27,7 @@ import shutil
 import sqlite3
 from pathlib import Path
 
-from . import constructor, encargos, entrevistador
+from . import constructor, encargos, entrevistador, mensajeria
 
 MODO = entrevistador.MODO
 CARPETA_APP = "app"
@@ -196,7 +196,7 @@ def acotar(carpeta: Path) -> None:
     conf.mkdir(parents=True, exist_ok=True)
     patron = "//" + str(carpeta).lstrip("/").rstrip("/") + "/**"
     (conf / "settings.json").write_text(
-        json.dumps({
+        json.dumps(mensajeria.cerrar({
             "permissions": {
                 "allow": [
                     f"Edit({patron})", f"Read({patron})",
@@ -207,7 +207,7 @@ def acotar(carpeta: Path) -> None:
                     "Bash(grep:*)", "Bash(rg:*)", "Bash(find:*)", "Bash(curl:*)", "Bash(wget:*)",
                 ],
             }
-        }, ensure_ascii=False, indent=2) + "\n",
+        }), ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
     agentes.confiar(carpeta)

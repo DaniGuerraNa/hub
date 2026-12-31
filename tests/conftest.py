@@ -111,12 +111,32 @@ def _sin_preguntar_a_claude(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _con_un_claude_code_al_dia(monkeypatch):
+    """Antes de poner sus hooks el hub mira qué Claude Code hay (547): la suite no
+    lanza el de quien la corre."""
+    from hub import ajustes_claude
+    monkeypatch.setattr(ajustes_claude, "_claude", lambda: ((2, 1, 354), "2.1.354"))
+
+
+@pytest.fixture(autouse=True)
 def _secretario_apagado(monkeypatch):
     """El aviso de «secretario caído» mira `systemctl` de quien corre la suite:
     en la máquina del dueño está habilitado y en la de otro no. Por omisión,
     apagado; sus pruebas ponen el latido que quieren (decisión 329)."""
     from hub import avisos
     monkeypatch.setattr(avisos, "latido_secretario", lambda: (False, None))
+
+
+@pytest.fixture(autouse=True)
+def _sin_mover_procesos(monkeypatch):
+    """🔴 La suite no mete en otro grupo a las sesiones de Claude de quien la
+    corre, ni a sí misma: el latido lo hace (540), y hay pruebas que lo llaman.
+    Ni les cambia los límites: una prueba de «Voy a jugar» que daba una vuelta
+    del latido dejó a las del dueño en 16 hilos (C-0617, 23-dic)."""
+    from hub import procesos
+    monkeypatch.setattr(procesos, "limitar", lambda *_a, **_k: False)
+    monkeypatch.setattr(procesos, "agrupar", lambda *_a, **_k: False)
+    monkeypatch.setattr(procesos, "abrir_grupo", lambda *_a, **_k: False)
 
 
 @pytest.fixture(autouse=True)
@@ -199,7 +219,7 @@ def _datos_aparte(tmp_path, monkeypatch):
     # orquestador lo consulta en cada espera, y en la máquina de quien ejecuta
     # la suite hay sesiones reales en paneles `%5` de verdad.
     from hub import orquestador
-    monkeypatch.setattr(orquestador, "_sesiones_de_claude",
+    monkeypatch.setattr(orquestador, "sesiones_de_claude",
                         lambda: tmp_path / "sesiones-que-no-existen")
     # 🔴 Y la consulta de versión nueva (decisión 286): el ciclo lento hace un
     # `git ls-remote` al repo publicado. La suite no sale a internet; los tests

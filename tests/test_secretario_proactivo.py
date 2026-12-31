@@ -151,7 +151,7 @@ def test_la_agenda_se_consulta_cada_pocos_minutos_no_en_cada_vuelta(con, antes_d
 
 def _latido(monkeypatch, **datos):
     from hub import reuniones
-    monkeypatch.setattr(reuniones, "agente", lambda: {"vivo": True, "grabando": None, "apps": [], **datos})
+    monkeypatch.setattr(reuniones, "agente", lambda *_: {"vivo": True, "grabando": None, "apps": [], **datos})
 
 
 def test_teams_sonando_cuenta_como_reunion_aunque_no_se_grabe(monkeypatch):
@@ -173,7 +173,7 @@ def test_las_apps_de_llamada_se_amplian_en_ajustes(monkeypatch):
 
 def test_sin_agente_vivo_no_hay_reunion(monkeypatch):
     from hub import reuniones
-    monkeypatch.setattr(reuniones, "agente", lambda: {"vivo": False, "grabando": "x"})
+    monkeypatch.setattr(reuniones, "agente", lambda *_: {"vivo": False, "grabando": "x"})
     assert disparadores.en_reunion() is False
 
 
@@ -235,7 +235,7 @@ def test_un_pedido_de_hace_mas_de_un_minuto_ya_no_se_abre(monkeypatch):
 
 def test_sin_agente_conectado_abrir_en_la_pc_lo_dice(con, monkeypatch):
     from hub import reuniones
-    monkeypatch.setattr(reuniones, "agente", lambda: {"vivo": False})
+    monkeypatch.setattr(reuniones, "agente", lambda *_: {"vivo": False})
     r = herramientas.usar_accion(con, piezas.acciones()["abrir_en_pc"], {"ruta": "/trabajo"})
     assert r["hecho"] is False and "agente de Windows no está conectado" in r["error"]
 
@@ -243,7 +243,7 @@ def test_sin_agente_conectado_abrir_en_la_pc_lo_dice(con, monkeypatch):
 def test_abrir_en_la_pc_espera_a_que_el_agente_confirme(con, monkeypatch):
     import threading
     from hub import reuniones
-    monkeypatch.setattr(reuniones, "agente", lambda: {"vivo": True})
+    monkeypatch.setattr(reuniones, "agente", lambda *_: {"vivo": True})
 
     def agente_de_windows():
         # Lo que haría el agente en su siguiente latido: recoger y confirmar.
@@ -268,12 +268,12 @@ def _agente(grabando=False, apps=()):
 
 def test_grabar_repite_lo_de_la_ultima_vez_y_prefiere_la_llamada_que_suena(con, monkeypatch):
     from hub import reuniones
-    reuniones._escribir(reuniones.carpeta() / "orden.json",
+    reuniones.escribir(reuniones.carpeta() / "orden.json",
                         {"grabar": False, "monitor": 3, "app": "chrome.exe", "micro": "49"})
     estado = {"grabando": False}
     apps = [{"nombre": "chrome.exe", "pid": 1, "activa": False}, {"nombre": "ms-teams.exe", "pid": 2, "activa": True}]
 
-    def agente():
+    def agente(*_):
         a = _agente(estado["grabando"], apps)
         estado["grabando"] = bool(reuniones.orden().get("grabar"))   # el agente empieza al leer la orden
         return a
@@ -294,12 +294,12 @@ def test_grabar_reconoce_la_app_de_llamada_que_el_dueno_anadio_en_ajustes(con, m
     grababa la app de la última vez en vez de la que sonaba."""
     from hub import reuniones
     (memoria.carpeta() / "secretario.yml").write_text("apps_de_llamada: [Discord.exe]\n", encoding="utf-8")
-    reuniones._escribir(reuniones.carpeta() / "orden.json",
+    reuniones.escribir(reuniones.carpeta() / "orden.json",
                         {"grabar": False, "monitor": 3, "app": "chrome.exe", "micro": "49"})
     estado = {"grabando": False}
     apps = [{"nombre": "chrome.exe", "pid": 1, "activa": False}, {"nombre": "Discord.exe", "pid": 2, "activa": True}]
 
-    def agente():
+    def agente(*_):
         a = _agente(estado["grabando"], apps)
         estado["grabando"] = bool(reuniones.orden().get("grabar"))
         return a
@@ -311,7 +311,7 @@ def test_grabar_reconoce_la_app_de_llamada_que_el_dueno_anadio_en_ajustes(con, m
 
 def test_grabar_sin_una_grabacion_anterior_dice_que_la_primera_va_por_la_pantalla(con, monkeypatch):
     from hub import reuniones
-    monkeypatch.setattr(reuniones, "agente", lambda: _agente())
+    monkeypatch.setattr(reuniones, "agente", lambda *_: _agente())
     with pytest.raises(RuntimeError, match="la primera"):
         piezas.acciones()["grabar_reunion"].ejecutar(con, {})
 
@@ -322,7 +322,7 @@ def test_grabar_la_primera_vez_con_una_llamada_sonando_sigue_su_ventana(con, mon
     from hub import reuniones
     estado = {"grabando": False}
 
-    def agente():
+    def agente(*_):
         a = {**_agente(estado["grabando"], [{"nombre": "ms-teams.exe", "pid": 2, "activa": True}]),
              "agente": estado["version"]}
         estado["grabando"] = bool(reuniones.orden().get("grabar"))

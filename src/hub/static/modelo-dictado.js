@@ -261,7 +261,10 @@
     rotulo.className = 'rotulo-menu';
     rotulo.textContent = 'Palabras que dictas mucho';
     caja.appendChild(rotulo);
-    for (const c of hay) caja.appendChild(fila(c));
+    const porRevisar = document.createElement('div');
+    porRevisar.dataset.mdPorRevisar = '';
+    for (const c of hay) porRevisar.appendChild(fila(c));
+    caja.appendChild(porRevisar);
     if (datos.aprendido === false) caja.appendChild(accion('Contar también lo que has escrito a Claude', 'Contar', 'aprender', '1'));
     if (conJuez) {
       caja.appendChild(juez.encendido ? accion('Claude revisa esta lista', 'Apagar', 'juez', '0')
@@ -298,55 +301,110 @@
 
   const CAMPO = { juez: 'encendido', deshacer: 'id', aprender: 'si' };
 
-  async function hacer(menu, b) {
-    if (menu.dataset.decidiendo === '1') return;
-    menu.dataset.decidiendo = '1';
-    const que = b.dataset.mdHace;
-    const pie = menu.querySelector('[data-md-vocabulario] .md-nota');
-    const botones = menu.querySelectorAll('[data-md-hace], [data-md-decide]');
-    for (const otro of botones) otro.disabled = true;
-    if (que === 'aprender' && pie) pie.textContent = 'Leyendo tus conversaciones… (unos segundos)';
-    try {
-      const r = await fetch('/api/voz/vocabulario/' + que, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({ [CAMPO[que]]: b.dataset.mdValor }).toString(),
-      });
-      const datos = await r.json();
-      pintarVocabulario(menu, datos, datos.ok ? datos.dicho : 'No se hizo: ' + (datos.error || 'sin motivo') + '.');
-    } catch (e) {
-      for (const otro of botones) otro.disabled = false;
-      if (pie) pie.textContent = 'No se hizo: el hub no contestó.';
-    } finally {
-      setTimeout(() => { menu.dataset.decidiendo = ''; }, PAUSA_MS);
-    }
+  /* Decidir varias seguidas (C-0634): cada una se marca en su fila y lo demás no
+     se mueve. Repintar la lista a cada clic cerraba el plegable, subía el menú
+     arriba y dejaba otra palabra bajo el dedo. Lo decidido se va al reabrirlo. */
+  const colas = new WeakMap();   // de una en una: la base admite a uno escribiendo
+  function enCola(menu, tarea) {
+    const p = (colas.get(menu) || Promise.resolve()).then(tarea);
+    colas.set(menu, p);
+    return p;
   }
 
-  async function decidir(menu, b) {
-    if (menu.dataset.decidiendo === '1') return;
-    menu.dataset.decidiendo = '1';
+  async function mandar(ruta, campos) {
+    const r = await fetch('/api/voz/vocabulario' + ruta, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams(campos).toString(),
+    });
+    return r.json();
+  }
+
+  function decir(menu, texto) {
+    const pie = menu.querySelector('[data-md-vocabulario] > .md-nota');
+    if (pie && texto) pie.textContent = texto;
+  }
+
+  // Lo que crece por encima de `f` no puede correrla de debajo del dedo.
+  function sinMoverla(f, cambiar) {
+    const caja = f.closest('.menu-pop');
+    const antes = f.getBoundingClientRect().top;
+    cambiar();
+    if (caja) caja.scrollTop += f.getBoundingClientRect().top - antes;
+  }
+
+  // Las que ahora entran en la lista, detrás de las que ya se ven.
+  function sumar(menu, candidatos) {
+    const caja = menu.querySelector('[data-md-por-revisar]');
+    if (!caja) return;
+    const clave = (p, q) => p + '\n' + (q || '');
+    const vistas = new Set(Array.from(caja.querySelectorAll('.md-palabra:not(.hecha) [data-md-decide]'))
+      .map((b) => clave(b.dataset.mdPalabra, b.dataset.mdPropuesta)));
+    for (const c of candidatos || []) if (!vistas.has(clave(c.palabra, c.propuesta))) caja.appendChild(fila(c));
+  }
+
+  async function enSuFila(menu, b, ruta, campos, hecho, fallo, dicho) {
+    const f = b.closest('.md-palabra');
+    const botones = f.querySelectorAll('button');
+    for (const x of botones) x.disabled = true;   // sólo los suyos: las demás se pueden ir pulsando
+    const vieja = menu.querySelector('[data-md-fallo]');
+    if (vieja) sinMoverla(f, () => vieja.remove());
+    await enCola(menu, async () => {
+      let datos;
+      try { datos = await mandar(ruta, campos); } catch (e) { datos = { error: 'el hub no contestó' }; }
+      if (datos.ok) {
+        f.classList.add('hecha');
+        b.textContent = hecho;
+        for (const x of botones) if (x !== b) x.style.visibility = 'hidden';
+        sinMoverla(f, () => sumar(menu, datos.candidatos));
+        decir(menu, dicho(datos));
+        return;
+      }
+      for (const x of botones) x.disabled = false;
+      // Junto a la palabra y no al pie: ahí no se veía, y el botón parecía trabado.
+      const otra = menu.querySelector('[data-md-fallo]');
+      const nota = document.createElement('p');
+      nota.className = 'md-nota md-fallo';
+      nota.dataset.mdFallo = '';
+      nota.setAttribute('role', 'alert');
+      nota.textContent = fallo + (datos.error || 'sin motivo') + '.';
+      sinMoverla(f, () => { if (otra) otra.remove(); f.after(nota); });
+    });
+  }
+
+  function decidir(menu, b) {
     const d = b.dataset;
     const que = d.mdPropuesta ? d.mdPalabra + ' → ' + d.mdPropuesta : d.mdPalabra;
-    for (const otro of menu.querySelectorAll('[data-md-decide]')) otro.disabled = true;
-    try {
-      const r = await fetch('/api/voz/vocabulario', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({ palabra: d.mdPalabra, propuesta: d.mdPropuesta, que: d.mdDecide }).toString(),
-      });
-      const datos = await r.json();
-      const hecho = d.mdDecide === 'aceptada' ? 'Aceptada: ' + que + '. Vale desde el próximo dictado.'
-        : 'Descartada: ' + que + '. No vuelve a salir.';
-      pintarVocabulario(menu, datos, datos.ok ? hecho + (datos.aviso ? ' ' + datos.aviso : '')
-        : 'No se guardó: ' + (datos.error || 'sin motivo') + '.');
-    } catch (e) {
-      for (const otro of menu.querySelectorAll('[data-md-decide]')) otro.disabled = false;
-      const pie = menu.querySelector('[data-md-vocabulario] .md-nota');
-      if (pie) pie.textContent = 'No se guardó: el hub no contestó.';
-    } finally {
-      // Al repintar, la siguiente palabra queda bajo el dedo: un doble toque la decidiría sin leerla.
-      setTimeout(() => { menu.dataset.decidiendo = ''; }, PAUSA_MS);
+    const si = d.mdDecide === 'aceptada';
+    return enSuFila(menu, b, '', { palabra: d.mdPalabra, propuesta: d.mdPropuesta, que: d.mdDecide },
+      si ? 'Aceptada' : 'Descartada', 'No se guardó: ',
+      (datos) => (si ? 'Aceptada: ' + que + '. Vale desde el próximo dictado.' : 'Descartada: ' + que + '. No vuelve a salir.')
+        + (datos.aviso ? ' ' + datos.aviso : ''));
+  }
+
+  async function hacer(menu, b) {
+    const que = b.dataset.mdHace;
+    const campos = { [CAMPO[que]]: b.dataset.mdValor };
+    if (que === 'deshacer') {
+      return enSuFila(menu, b, '/deshacer', campos, b.textContent === 'Recuperar' ? 'Recuperada' : 'Deshecho',
+        'No se hizo: ', (datos) => datos.dicho);
     }
+    // Encender o apagar al juez, y contar, sí cambian el menú entero.
+    if (menu.dataset.decidiendo === '1') return;
+    menu.dataset.decidiendo = '1';
+    const botones = menu.querySelectorAll('[data-md-hace], [data-md-decide]');
+    for (const otro of botones) otro.disabled = true;
+    if (que === 'aprender') decir(menu, 'Leyendo tus conversaciones… (unos segundos)');
+    await enCola(menu, async () => {
+      try {
+        const datos = await mandar('/' + que, campos);
+        pintarVocabulario(menu, datos, datos.ok ? datos.dicho : 'No se hizo: ' + (datos.error || 'sin motivo') + '.');
+      } catch (e) {
+        for (const otro of botones) otro.disabled = false;
+        decir(menu, 'No se hizo: el hub no contestó.');
+      }
+    });
+    setTimeout(() => { menu.dataset.decidiendo = ''; }, PAUSA_MS);
   }
 
   async function elegir(menu, modelo) {

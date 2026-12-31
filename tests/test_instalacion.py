@@ -147,6 +147,120 @@ def test_todos_los_servicios_saben_en_que_puerto_esta_la_web(nombre):
 
 # ── el registro ──────────────────────────────────────────────────────────────
 
+# ── un tope de memoria por servicio (C-0637, decisión 546) ──────────────────
+
+def _ajuste(nombre: str, clave: str) -> list[str]:
+    texto = (RAIZ / "scripts" / f"{nombre}.service.plantilla").read_text(encoding="utf-8")
+    return re.findall(rf"^{clave}=(.*)$", texto.split("[Service]")[1].split("[Install]")[0], re.M)
+
+
+@pytest.mark.parametrize("nombre", SERVICIOS)
+def test_cada_servicio_tiene_un_tope_de_memoria_proporcional_a_la_maquina(nombre):
+    """Una fuga del hub no se lleva la memoria de una máquina con otras cosas.
+    El secretario tiene más: sus `claude` corren dentro de él."""
+    assert _ajuste(nombre, "MemoryMax") == ["50%" if nombre == "hub-secretario" else "25%"]
+    assert _ajuste(nombre, "MemorySwapMax") == ["0"], "sin esto, el tope se llena y sigue por la swap"
+
+
+@pytest.mark.parametrize("nombre", SERVICIOS)
+def test_quedarse_sin_memoria_corta_y_vuelve_pero_no_deja_el_servicio_sordo(nombre):
+    """`continue`: muere el hijo que se pasó y el servicio sigue. Sin
+    `MemoryHigh`, que no mata y deja un servicio vivo que ya no contesta
+    (regla dura 2). Y si muere el principal, `Restart=always` lo trae."""
+    assert _ajuste(nombre, "OOMPolicy") == ["continue"]
+    assert _ajuste(nombre, "MemoryHigh") == []
+    assert _ajuste(nombre, "Restart") == ["always"]
+
+
+def _systemd(*args: str) -> str:
+    return subprocess.run(["systemctl", "--user", *args], capture_output=True, text=True, timeout=20).stdout.strip()
+
+
+def _hasta(condicion, segundos: float = 15.0):
+    import time
+    limite = time.monotonic() + segundos
+    while time.monotonic() < limite:
+        if valor := condicion():
+            return valor
+        time.sleep(0.1)
+    return condicion()
+
+
+@pytest.fixture
+def servicio_con_tope(tmp_path):
+    """Un servicio temporal, con nombre propio, con los ajustes de memoria de la
+    plantilla de la web salvo el tamaño, que aquí son 64 MB."""
+    from hub import procesos
+    if not procesos.puede_desasir():
+        pytest.skip("sin systemd de usuario no hay servicio que limitar")
+    if "memory" not in Path(f"/sys/fs/cgroup{_systemd('show', '-p', 'ControlGroup', '--value')}/cgroup.controllers").read_text().split():
+        pytest.skip("aquí systemd de usuario no puede limitar memoria")
+    unidad = f"prueba-tope-memoria-{os.getpid()}.service"
+
+    def arrancar(guion: str) -> str:
+        programa = tmp_path / "programa.py"
+        programa.write_text(guion, encoding="utf-8")
+        ajustes = [f"{c}={_ajuste('hub-web', c)[0]}" for c in ("MemorySwapMax", "OOMPolicy", "Restart")]
+        r = subprocess.run(["systemd-run", "--user", "--quiet", "--collect", f"--unit={unidad}",
+                            *(x for a in [*ajustes, "MemoryMax=64M", "RestartSec=1"] for x in ("-p", a)),
+                            sys.executable, "-I", str(programa), str(tmp_path / "salida")],
+                           capture_output=True, text=True, timeout=20)
+        assert r.returncode == 0, r.stderr
+        return unidad
+
+    yield arrancar
+    _systemd("stop", unidad)
+    _systemd("reset-failed", unidad)
+
+
+def test_si_un_hijo_se_pasa_del_tope_muere_el_y_el_servicio_sigue(servicio_con_tope, tmp_path):
+    """🔴 Con el `stop` de omisión, la muerte de un hijo para el servicio entero."""
+    unidad = servicio_con_tope(
+        "import subprocess, sys, time\n"
+        "r = subprocess.run([sys.executable, '-I', '-c', 'x = bytearray(300_000_000)'])\n"
+        "open(sys.argv[1], 'a').write(f'{r.returncode}\\n')\n"
+        "time.sleep(60)\n")
+    principal = _systemd("show", "-p", "MainPID", "--value", unidad)
+    salida = tmp_path / "salida"
+    assert _hasta(lambda: salida.exists() and salida.read_text()) == "-9\n", "al hijo lo mata el kernel"
+    import time
+    time.sleep(1)   # lo que tardaría systemd en parar el servicio
+    assert _systemd("show", "-p", "ActiveState", "--value", unidad) == "active"
+    assert _systemd("show", "-p", "MainPID", "--value", unidad) == principal, "el mismo proceso, sin reinicio"
+
+
+def test_transcribir_en_frio_no_cuenta_para_el_tope_del_servicio(servicio_con_tope, tmp_path):
+    """🔴 Whisper `small` en frío ocupa ~1 GB: dentro del servicio, el 25 % de
+    una máquina de 4 GB lo mataba y el audio se quedaba sin transcribir."""
+    transcriptor = tmp_path / "whisper-de-mentira.py"
+    transcriptor.write_text("x = bytearray(b'x') * 300_000_000\nprint('hola desde fuera')\n")
+    (tmp_path / "audio.oga").write_bytes(b"x")
+    servicio_con_tope(
+        "import sys, time\n"
+        "from pathlib import Path\n"
+        "from hub import transcribir\n"
+        f"comando = {[sys.executable, str(transcriptor), '{audio}']!r}\n"
+        "try: texto = transcribir.transcribir(Path(sys.argv[1]).with_name('audio.oga'), {'transcripcion': {'comando': comando}})\n"
+        "except transcribir.SinTranscriptor as exc: texto = str(exc)\n"
+        "open(sys.argv[1], 'w').write(texto)\n"
+        "time.sleep(60)\n")
+    salida = tmp_path / "salida"
+    assert _hasta(lambda: salida.exists() and salida.read_text()) == "hola desde fuera"
+
+
+def test_si_es_el_servicio_quien_se_pasa_del_tope_vuelve_solo(servicio_con_tope, tmp_path):
+    unidad = servicio_con_tope(
+        "import os, sys, time\n"
+        "primera = not os.path.exists(sys.argv[1])\n"
+        "open(sys.argv[1], 'a').write('arranca\\n')\n"
+        "x = bytearray(300_000_000) if primera else None\n"
+        "time.sleep(60)\n")
+    salida = tmp_path / "salida"
+    assert _hasta(lambda: salida.exists() and salida.read_text() == "arranca\n" * 2), "no volvió"
+    assert _hasta(lambda: _systemd("show", "-p", "ActiveState", "--value", unidad) == "active")
+    assert _systemd("show", "-p", "NRestarts", "--value", unidad) == "1"
+
+
 def test_el_instalador_no_pisa_un_registro_existente():
     """Lo dice el código, y es la línea que protege los datos de quien actualiza."""
     texto = INSTALAR.read_text(encoding="utf-8")
@@ -405,6 +519,101 @@ def test_parar_espera_a_que_la_web_suelte_el_puerto(tmp_path):
         web.wait()
 
 
+# ── que quien contesta es el hub, con la portada que sea (C-0638) ────────────
+
+#: Lo que pesa la portada de quien ya tiene datos. La marca va en el `<head>`:
+#: con `curl | grep -q`, `grep` sale al verla y `curl` muere a media página.
+_MARCA = '<meta name="apple-mobile-web-app-title" content="Hub">'
+
+
+def _programa(ruta: Path, texto: str) -> None:
+    ruta.write_text(texto, encoding="utf-8")
+    ruta.chmod(0o755)
+
+
+def _hub_de_mentira(tmp_path: Path, marca: str) -> tuple[Path, int]:
+    """Una carpeta de programas donde `uv run uvicorn` y `systemctl restart`
+    levantan un servidor con una portada de 200 KB. Lo demás de `uv` no hace nada."""
+    s, puerto = _puerto_ocupado()
+    s.close()
+    servidor = tmp_path / "servidor.py"
+    servidor.write_text(
+        "import http.server\n"
+        # En renglones: `grep` decide por líneas, y una sola la leería hasta el final.
+        f"PORTADA = ('<html><head>\\n{marca}\\n</head><body>\\n' + ('x' * 99 + '\\n') * 2000).encode()\n"
+        "class P(http.server.BaseHTTPRequestHandler):\n"
+        "    def do_GET(self):\n"
+        "        self.send_response(200); self.send_header('Content-Length', str(len(PORTADA))); self.end_headers()\n"
+        "        try: self.wfile.write(PORTADA)\n"
+        "        except OSError: pass\n"
+        "    def log_message(self, *_): pass\n"
+        f"http.server.ThreadingHTTPServer(('127.0.0.1', {puerto}), P).serve_forever()\n",
+        encoding="utf-8")
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    _programa(bin_ / "uv", f"""#!/bin/sh
+case "$*" in *uvicorn*) exec '{sys.executable}' '{servidor}' ;; esac
+""")
+    _programa(bin_ / "systemctl", f"""#!/bin/sh
+case "$*" in *restart*) '{sys.executable}' '{servidor}' >/dev/null 2>&1 & echo $! > '{tmp_path}/servidor.pid' ;; esac
+""")
+    _programa(bin_ / "loginctl", "#!/bin/sh\necho yes\n")
+    return bin_, puerto
+
+
+@pytest.mark.parametrize("es_el_hub", [True, False], ids=["con-marca", "sin-marca"])
+def test_arrancar_reconoce_al_hub_aunque_la_portada_sea_grande(tmp_path, es_el_hub):
+    """🔴 `curl … | grep -q` con `pipefail`: `grep` sale en cuanto encuentra la
+    marca, `curl` falla al escribir en una tubería cerrada, y el acierto contaba
+    como error. Con la portada de una instalación con datos, siempre."""
+    bin_, puerto = _hub_de_mentira(tmp_path, _MARCA if es_el_hub else "")
+    if not es_el_hub:   # las 30 vueltas de espera, más cortas
+        _programa(bin_ / "sleep", f"#!/bin/sh\nexec {shutil.which('sleep')} 0.2\n")
+    entorno = {"HOME": str(tmp_path), "HUB_HOME": str(tmp_path / "datos"), "HUB_PORT": str(puerto),
+               "PATH": f"{bin_}:{os.environ['PATH']}"}
+    guion = RAIZ / "scripts" / "arrancar.sh"
+    try:
+        r = _correr(guion, entorno)
+        assert (r.returncode == 0) is es_el_hub, r.stdout + r.stderr
+        assert ("la web no contesta" in r.stderr) is not es_el_hub
+    finally:
+        _correr(guion, entorno, "--parar")
+
+
+@pytest.mark.parametrize("es_el_hub", [True, False], ids=["con-marca", "sin-marca"])
+def test_instalar_reconoce_al_hub_aunque_la_portada_sea_grande(tmp_path, es_el_hub):
+    """El instalador entero, con `systemctl` y `uv` de mentira: con la portada
+    grande decía «contesta algo, pero no es el hub» y salía antes de registrar
+    la versión. Y si de verdad es otro programa, lo tiene que seguir diciendo."""
+    bin_, puerto = _hub_de_mentira(tmp_path, _MARCA if es_el_hub else "")
+    clon = tmp_path / "clon"
+    shutil.copytree(RAIZ / "scripts", clon / "scripts")
+    shutil.copy(RAIZ / "projects.ejemplo.yml", clon)
+    _programa(clon / "scripts" / "doctor.sh", "#!/bin/sh\nexit 0\n")   # con su propia prueba arriba
+    try:
+        r = _correr(clon / "scripts" / "instalar.sh",
+                    {"HOME": str(tmp_path), "XDG_CONFIG_HOME": str(tmp_path / "config"),
+                     "HUB_HOME": str(tmp_path / "datos"), "HUB_PORT": str(puerto),
+                     "PATH": f"{bin_}:{os.environ['PATH']}"})
+        assert (r.returncode == 0) is es_el_hub, r.stdout + r.stderr
+        assert ("no es el hub" in r.stderr) is not es_el_hub
+        assert ("Listo. El hub está en" in r.stdout) is es_el_hub
+    finally:
+        os.kill(int((tmp_path / "servidor.pid").read_text()), 9)
+
+
+def test_ningun_guion_busca_en_la_salida_de_curl_con_una_tuberia():
+    """La respuesta se guarda y se busca después. `| grep -q` cierra la tubería
+    al primer acierto y, con `pipefail`, que falle depende de lo que pese la página."""
+    malos = []
+    for guion in sorted((RAIZ / "scripts").rglob("*.sh")):
+        texto = re.sub(r"\\\n\s*", " ", guion.read_text(encoding="utf-8"))
+        malos += [f"{guion.name}: {linea.strip()}" for linea in texto.splitlines()
+                  if not linea.lstrip().startswith("#")
+                  and re.search(r"\bcurl\b.*\|\s*grep\s+(-\w*q|.*--quiet)", linea)]
+    assert not malos, malos
+
+
 def test_el_doctor_ve_el_puerto_ocupado():
     s, puerto = _puerto_ocupado()
     try:
@@ -493,7 +702,7 @@ def _desinstalar_con_datos(tmp_path, entorno_hub_home: str, respuesta: str, resp
     (bin_ / "systemctl").write_text("#!/bin/sh\nexit 0\n")
     (bin_ / "systemctl").chmod(0o755)
     unidades = casa / ".config" / "systemd" / "user"
-    unidades.mkdir(parents=True)
+    unidades.mkdir(parents=True, exist_ok=True)
     datos = tmp_path / "datos-de-verdad"
     (datos / "respaldos").mkdir(parents=True)
     (datos / "respaldos" / "hub-20261105.db").write_bytes(b"x")
@@ -526,6 +735,27 @@ def test_desinstalar_datos_borra_el_hub_home_del_servicio_y_no_uno_supuesto(tmp_
     assert r.returncode == 0, r.stdout + r.stderr
     assert not datos.exists()
     assert (supuesto / "algo").exists()
+
+
+def test_desinstalar_no_quita_los_ajustes_propios_de_un_servicio(tmp_path):
+    """Lo que dice la documentación (C-0637): el archivo con su memoria es suyo."""
+    ajuste = tmp_path / "casa/.config/systemd/user/hub-web.service.d/memoria.conf"
+    ajuste.parent.mkdir(parents=True)
+    ajuste.write_text("[Service]\nMemoryMax=2G\n")
+    r, _ = _desinstalar_con_datos(tmp_path, "", "no")
+    assert not (ajuste.parents[1] / "hub-web.service").exists(), r.stdout + r.stderr
+    assert ajuste.read_text() == "[Service]\nMemoryMax=2G\n"
+
+
+def test_desinstalar_suelta_el_tope_de_claude_antes_de_nada_mas(tmp_path):
+    """Si no, seguiría frenando a sus sesiones hasta reiniciar, sin pantalla que lo diga (547)."""
+    r, datos = _desinstalar_con_datos(tmp_path, "", "no")
+    assert r.returncode == 0 and "Traceback" not in r.stdout + r.stderr
+    texto = (RAIZ / "scripts" / "desinstalar.sh").read_text(encoding="utf-8")
+    assert texto.index("disable --now $SERVICIOS_HUB") < texto.index("-m hub.reparto soltar") < texto.index('= "--datos" ]')
+    if (RAIZ / ".venv" / "bin" / "python").exists():
+        assert "tope de Claude: No había ningún tope puesto." in r.stdout
+        assert (datos / "hub.db").read_bytes().startswith(b"SQLite format 3"), "miró la base del servicio, no otra"
 
 
 def test_desinstalar_datos_dice_todo_lo_que_se_va_antes_de_pedir_borrar(tmp_path):

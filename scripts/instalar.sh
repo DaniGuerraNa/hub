@@ -180,7 +180,11 @@ fi
 
 # Que conteste 200 no basta: tiene que ser EL HUB quien contesta. Con el
 # puerto ocupado por otro servidor, la portada daba 200 y el resto 404.
-if ! curl -s "$url/" | grep -q 'apple-mobile-web-app-title" content="Hub"'; then
+# 🔴 La portada se guarda y se busca después (C-0638): `curl … | grep -q` cierra
+# la tubería al primer acierto, `curl` falla al seguir escribiendo y, con
+# `pipefail`, una portada grande —la de quien ya tiene datos— no era «el hub».
+portada=$(curl -s "$url/" || true)
+if ! grep -q 'apple-mobile-web-app-title" content="Hub"' <<<"$portada"; then
   mal "en $url contesta algo, pero no es el hub"
   printf '    journalctl --user -u hub-web -n 40 --no-pager
 ' >&2
@@ -197,6 +201,13 @@ if [ "$fallos" -ne 0 ]; then
   exit 1
 fi
 bien "las pantallas responden"
+# Lo que cada sesión de Claude sabe de serie (decisión 535): se dice y, si no se
+# puede, se instala igual.
+if puesto=$(cd "$RAIZ" && HUB_HOME="$HUB_HOME" uv run --frozen --quiet python -m hub.ajustes_claude estrenar 2>&1); then
+  [ -z "$puesto" ] || bien "$puesto"
+else
+  printf '  · no se añadió a tu Claude Code lo de la semana, los subagentes y la memoria: %s\n' "${puesto:-sin motivo}"
+fi
 # La versión instalada, apuntada al TERMINAR (decisión 286): es lo que
 # `actualizar.sh` usa para saber qué pasos de versión le tocan a esta máquina.
 fase registrar

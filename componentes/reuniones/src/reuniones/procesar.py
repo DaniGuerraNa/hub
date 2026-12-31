@@ -5,11 +5,12 @@ cuota) la transcripción ya está y no se repite. `procesado.json` dice en qué
 etapa va, para que el hub lo enseñe mientras corre.
 """
 import argparse
+import os
 import sys
 import time
 from pathlib import Path
 
-from . import carpeta, resumir, tasa, transcribir, voces
+from . import carpeta, resumir, tasa, tomas, transcribir, voces
 
 
 def _estado(c: Path, **cambios):
@@ -20,6 +21,16 @@ def _estado(c: Path, **cambios):
         else:
             e[k] = v
     carpeta.escribir(c / "procesado.json", e)
+
+
+def _este_proceso() -> dict | None:
+    """Pid y arranque (campo 22 de /proc/<pid>/stat), como `procesos.huella` del
+    hub: con eso sabe si un «procesando» sigue vivo, lo lanzara quien lo lanzara."""
+    try:
+        campos = Path("/proc/self/stat").read_text().rsplit(")", 1)[1].split()
+        return {"pid": os.getpid(), "arranque": campos[19]}
+    except (OSError, IndexError):
+        return None
 
 
 def fotos(c: Path) -> list[dict]:
@@ -62,25 +73,37 @@ def resumen_md(r: dict) -> str:
     return "\n".join(l)
 
 
+def _transcribir(c: Path, pista: str) -> list[dict]:
+    """Una pista entera, con sus tomas unidas: cada una, en su segundo."""
+    return [{**s, "ini": round(s["ini"] + desfase, 2), "fin": round(s["fin"] + desfase, 2)}
+            for ruta, desfase in tomas.de(c, pista) for s in transcribir.pista(ruta)]
+
+
 def procesar(c: Path, resumen: bool = True, separar: bool = True) -> dict:
     meta = carpeta.leer(c / "meta.json") or {"id": c.name}
-    _estado(c, inicio=time.time(), estado="procesando", error=None)
+    _estado(c, inicio=time.time(), estado="procesando", error=None, proceso=_este_proceso())
+    if resumen and resumir.reserva() and not (c / "resumen.json").exists():
+        # Antes de empezar, y no se quita nunca: aunque el modelo local falle, o
+        # aunque luego la resuma Claude, el hub no la da a leer por su cuenta.
+        _estado(c, reservada=True)
     try:
         if not (c / "transcripcion.json").exists():
             # Antes de nada: una pista con la frecuencia mal declarada se
             # transcribe como ruido (2-nov, audífonos a 96 kHz). Ver `tasa`.
-            hecho = tasa.corregir(c)
-            if hecho:
-                _estado(c, etapa=("frecuencia", f"{hecho.get('de')} → {hecho.get('a')} Hz" if hecho["corregida"]
-                                  else f"sin corregir: {hecho['motivo']}"))
+            hechos = [h for h in (tasa.corregir(c, n) for n in tomas.nombres(c, "reunion")) if h]
+            if hechos:
+                _estado(c, etapa=("frecuencia", " · ".join(
+                    f"{h.get('de')} → {h.get('a')} Hz" if h["corregida"] else f"sin corregir: {h['motivo']}"
+                    for h in hechos)))
             _estado(c, etapa=("transcribir", "en-curso"))
             t0 = time.time()
-            from .comprimir import audio
-            vacia = c / "no-existe.wav"
-            segs = transcribir.fusionar(transcribir.pista(audio(c, "reunion") or vacia),
-                                        transcribir.pista(audio(c, "micro") or vacia))
+            segs = transcribir.fusionar(_transcribir(c, "reunion"), _transcribir(c, "micro"))
             carpeta.escribir(c / "transcripcion.json", segs)
-            _estado(c, etapa=("transcribir", f"hecho en {time.time() - t0:.0f} s"))
+            segundos = time.time() - t0
+            _estado(c, etapa=("transcribir", f"hecho en {segundos:.0f} s"))
+            if (usado := transcribir.usado()):
+                # De aquí saca el hub cuánto tarda cada modelo en esta máquina.
+                _estado(c, whisper={**usado, "segundos": round(segundos - transcribir.carga(), 1)})
         segs = carpeta.leer(c / "transcripcion.json") or []
         # Las voces de la reunión, una vez: si ya hay «Persona N», está hecho.
         # Si no se puede (sin token, sin modelo), se sigue con «Reunión» y se
@@ -98,9 +121,16 @@ def procesar(c: Path, resumen: bool = True, separar: bool = True) -> dict:
         segs = voces.con_nombres(segs, voces.nombres(c))
         md = markdown(segs, fotos(c), meta)
         (c / "transcripcion.md").write_text(md, encoding="utf-8")
-        if resumen and not (c / "resumen.json").exists():
+        falta = resumen and not (c / "resumen.json").exists()
+        if falta and resumir.modo() == "no":
+            _estado(c, etapa=("resumir", "no se hizo, como elegiste"), resumido={"con": "nadie"})
+        elif falta:
             _estado(c, etapa=("resumir", "en-curso"))
-            r = resumir.con_claude(md)
+            if resumir.modo() == "local":     # quiere la misma GPU
+                transcribir.soltar_modelo()
+                voces.soltar()
+            r, hecho_con = resumir.hacer(md)
+            _estado(c, resumido=hecho_con)
             carpeta.escribir(c / "resumen.json", r)
             (c / "resumen.md").write_text(resumen_md(r), encoding="utf-8")
             _estado(c, etapa=("resumir", "hecho"))
@@ -156,11 +186,14 @@ def main():
                              [{**x, "quien": "Yo" if x.get("quien") == "Yo" else "Reunión"} for x in segs])
         else:
             voces.poner_nombres(c, dict(par.split("=", 1) for par in args.pares if "=" in par))
-        if args.resumen:
+        # Sin resumen elegido, rehacerlo sería quitar el que había.
+        if args.resumen and resumir.modo() != "no":
             for n in ("resumen.json", "resumen.md"):
                 (c / n).unlink(missing_ok=True)
         try:
-            e = procesar(c, resumen=True, separar=args.cmd == "voces")
+            # Sin pedirlo no: una que no tiene resumen porque se eligió así
+            # saldría a Claude por ponerle un nombre.
+            e = procesar(c, resumen=args.resumen, separar=args.cmd == "voces")
         except Exception as exc:
             sys.exit(f"✗ {exc}")
         print(f"✓ {c}  {e.get('etapas')}")

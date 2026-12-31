@@ -5,10 +5,13 @@ eres tú. Así quién dijo qué no se adivina (no hace falta diarización para l
 que más importa: separar tus compromisos de los de los demás).
 """
 import os
+import time
 from difflib import SequenceMatcher
 from pathlib import Path
 
 _MODELO = None
+_USADO = None
+_CARGA_S = 0.0
 
 
 def _cargar_cuda():
@@ -30,16 +33,32 @@ def _cargar_cuda():
                     pass
 
 
+def usado() -> dict | None:
+    """Con qué se transcribió en este proceso: `{"modelo", "en"}`, o None si no
+    hizo falta cargar ninguno. La GPU puede fallar y acabar en la CPU: se
+    apunta lo que pasó, no lo que se pidió."""
+    return _USADO
+
+
+def carga() -> float:
+    """Lo que tardó en cargarse, descarga incluida: no es transcribir."""
+    return _CARGA_S
+
+
 def modelo():
-    global _MODELO
+    global _MODELO, _USADO, _CARGA_S
     if _MODELO is None:
+        t0 = time.monotonic()
         from faster_whisper import WhisperModel
         nombre = os.environ.get("REUNIONES_WHISPER", "large-v3")
         try:
             _cargar_cuda()
             _MODELO = WhisperModel(nombre, device="cuda", compute_type="float16")
+            _USADO = {"modelo": nombre, "en": "gpu"}
         except Exception:
             _MODELO = WhisperModel(nombre, device="cpu", compute_type="int8")
+            _USADO = {"modelo": nombre, "en": "cpu"}
+        _CARGA_S = time.monotonic() - t0
     return _MODELO
 
 

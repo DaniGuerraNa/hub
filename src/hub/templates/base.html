@@ -136,6 +136,10 @@
      violeta que era el acento viejo y desentonaban con el cian. */
   --t-agente:    #7aa2f7;
   --t-skill:     #5ec8ad;
+  /* Un color por equipo en el organigrama (531): distintos entre sí y del verde
+     y el ámbar, que ahí dicen quién trabaja y quién te espera. */
+  --equipo-0:#6aaef5; --equipo-1:#f0876b; --equipo-2:#b792f2; --equipo-3:#4ec5c1;
+  --equipo-4:#ee86b7; --equipo-5:#b9cc5c; --equipo-6:#d0aa88; --equipo-7:#8b97fa;
   --t-metodo:    #b48ce8;
   --t-script:    #dfa95f;
   --t-plantilla: #6fb2d2;
@@ -712,6 +716,9 @@ button.icono-solo:hover { background: var(--superficie2); color: var(--texto); }
 .md-vocabulario { border-top: 1px solid var(--borde); margin-top: 4px; padding-top: 2px; }
 .md-palabra { display: flex; align-items: center; gap: 4px; padding: 2px 6px 2px 10px; }
 .md-palabra > span { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: var(--letra-3); color: var(--texto); }
+.md-palabra.hecha > span { color: var(--texto-3); }
+.modelo-dictado .md-palabra.hecha > button { color: var(--texto-3); background: none; }
+.modelo-dictado .md-fallo { color: var(--riesgo); }
 .md-seccion .md-palabra { flex-wrap: wrap; }          /* 250 px: la palabra arriba y sus botones debajo */
 .md-seccion .md-palabra > span { flex-basis: 100%; }
 .modelo-dictado .md-palabra > button { width: auto; flex: none; padding: 5px 9px; font-size: var(--letra-2); }
@@ -1231,6 +1238,7 @@ dialog.paleta li .detalle {
   {% set grupos_rail = [
       ('Agentes', 'agente', rail.navegante_pendientes or 0, [
         ('/orquestador', 'orquestador', 'Orquestador', 'agente'),
+        ('/equipos', 'equipos', 'Equipos', 'enlace'),
         ('/talleres', 'talleres', 'Talleres', 'rejilla'),
         ('/navegante', 'navegante', 'Navegante', 'navegador'),
         ('/reuniones', 'reuniones', 'Reuniones', 'reunion')]
@@ -1404,6 +1412,8 @@ if (window.matchMedia && matchMedia('(max-width: 860px)').matches) {
 {# Siempre, y no sólo con `?aviso=`: `sin-recarga.js` pinta avisos sin recargar. #}
 <script src="/static/aviso-fugaz.js"></script>
 <script src="/static/sin-recarga.js"></script>
+{# En todas: si la ventanita de «Agentes» estaba abierta, vuelve al cambiar de página (529). #}
+<script src="/static/ventanita.js"></script>
 <script src="/static/paleta.js"></script>
 {% if rail.voz == 'asistente' %}<script src="/static/formato-chat.js"></script>
 <script src="/static/asistente.js"></script>{% endif %}

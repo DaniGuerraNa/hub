@@ -121,3 +121,59 @@ def test_rehacer_borra_lo_procesado_pero_no_lo_que_la_persona_compartio(tmp_path
     monkeypatch.setattr(sys, "argv", ["reuniones", "procesar", c.name, "--rehacer"])
     procesar.main()
     assert vistos == [["compartida.json"]]
+
+
+def _sin_whisper(monkeypatch, falla_gpu=False):
+    import sys
+    import types
+
+    class Modelo:
+        def __init__(self, nombre, device, compute_type):
+            if device == "cuda" and falla_gpu:
+                raise RuntimeError("no hay CUDA")
+
+        def transcribe(self, *_, **__):
+            return iter([types.SimpleNamespace(start=0, end=1, text="hola")]), None
+    monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=Modelo))
+    monkeypatch.setattr(transcribir, "_MODELO", None)
+    monkeypatch.setattr(transcribir, "_USADO", None)
+    monkeypatch.setattr(transcribir, "_cargar_cuda", lambda: None)
+    monkeypatch.setattr(procesar.tasa, "corregir", lambda *a: None)
+
+
+@pytest.mark.parametrize("falla_gpu, en", [(False, "gpu"), (True, "cpu")])
+def test_queda_apuntado_con_que_modelo_y_donde_se_transcribio_de_verdad(tmp_path, monkeypatch, falla_gpu, en):
+    """El hub da el tiempo de cada modelo con esto: si la GPU falla y acaba en
+    la CPU, tiene que decir CPU."""
+    _sin_whisper(monkeypatch, falla_gpu)
+    monkeypatch.setenv("REUNIONES_WHISPER", "small")
+    (tmp_path / "micro.wav").write_bytes(b"0" * 5000)
+    procesar.procesar(tmp_path, resumen=False, separar=False)
+    w = json.loads((tmp_path / "procesado.json").read_text())["whisper"]
+    assert (w["modelo"], w["en"]) == ("small", en) and w["segundos"] >= 0
+
+
+def test_sin_nada_que_transcribir_no_se_apunta_ningun_modelo(tmp_path, monkeypatch):
+    _sin_whisper(monkeypatch)
+    procesar.procesar(tmp_path, resumen=False, separar=False)
+    assert "whisper" not in json.loads((tmp_path / "procesado.json").read_text())
+
+
+def test_el_tiempo_apuntado_no_cuenta_descargar_ni_cargar_el_modelo(tmp_path, monkeypatch):
+    """La primera vez se descargan 3 GB: la pantalla daba esa cifra como lo que
+    tarda aquí una hora de reunión."""
+    import sys
+    import time
+    import types
+    _sin_whisper(monkeypatch)
+    Rapido = sys.modules["faster_whisper"].WhisperModel
+
+    class Lento(Rapido):
+        def __init__(self, *a, **k):
+            time.sleep(1)
+            super().__init__(*a, **k)
+    monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=Lento))
+    (tmp_path / "micro.wav").write_bytes(b"0" * 5000)
+    procesar.procesar(tmp_path, resumen=False, separar=False)
+    e = json.loads((tmp_path / "procesado.json").read_text())
+    assert e["whisper"]["segundos"] < 0.5 and e["etapas"]["transcribir"] == "hecho en 1 s"

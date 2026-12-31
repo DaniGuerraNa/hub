@@ -41,6 +41,19 @@ for servicio in $SERVICIOS_HUB; do rm -f "$UNIDADES/$servicio.service"; done
 systemctl --user daemon-reload
 printf '  ✓ servicios detenidos y eliminados\n'
 
+# El hook y la regla que el hub añade a Claude Code (decisión 528): un hook que
+# apunta a algo que ya no está se vería en todas las sesiones.
+if [ -x "$RAIZ/.venv/bin/python" ]; then
+  printf '  · tope de Claude: '      # si no, seguiría puesto hasta reiniciar, sin pantalla que lo enseñe
+  HUB_HOME="$HUB_HOME" "$RAIZ/.venv/bin/python" -P -m hub.reparto soltar 2>&1 || true
+  printf '  · hook y regla de Claude Code: '
+  HUB_HOME="$HUB_HOME" "$RAIZ/.venv/bin/python" -P -m hub.ajustes_claude quitar 2>&1 || true
+  rm -f "$HUB_HOME/encendido/estrenadas.json"   # si se reinstala, vienen otra vez
+elif grep -q 'hub/ganchos/' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json" 2>/dev/null; then
+  printf '  · quita a mano las entradas «ganchos/encendido.py», «ganchos/esquema.py», «ganchos/semana.py», «ganchos/cupo.py» y «ganchos/ram.py», y «crossSessionInbound» si dice «accept», de %s; y borra %s\n' \
+    "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/rules/hub.md"
+fi
+
 # El enlace de `hub` que puso `sembrar-asistente.sh` (decisión 278), sólo si es
 # el suyo: un `hub` que apunte a otro sitio no lo creó el hub y no se toca.
 ENLACE=${HUB_BIN:-$HOME/.local/bin}/hub

@@ -65,8 +65,11 @@ HUB_HOME="$HUB_HOME" nohup uv run --frozen python -m hub.snapshotter \
 # Arrancar no es funcionar: se espera a que la web conteste de verdad.
 url="http://$HUB_HOST:$HUB_PORT"
 for _ in $(seq 1 30); do
-  # Que sea EL HUB quien contesta, no sólo que algo dé 200.
-  codigo=$(curl -s "$url/" | grep -q 'apple-mobile-web-app-title" content="Hub"' && echo 200 || echo no)
+  # Que sea EL HUB quien contesta, no sólo que algo dé 200. Guardada y buscada
+  # después, sin tubería: el porqué, en instalar.sh (C-0638).
+  portada=$(curl -s "$url/" || true)
+  codigo=no
+  grep -q 'apple-mobile-web-app-title" content="Hub"' <<<"$portada" && codigo=200
   [ "$codigo" = "200" ] && break
   sleep 0.5
 done

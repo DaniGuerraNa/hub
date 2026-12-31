@@ -5,6 +5,7 @@
 {# El terminal es la pantalla: el título sólo se oye (C-0347). #}
 <h1 class="solo-lector">Trabajo</h1>
 <link rel="stylesheet" href="/static/xterm.css">
+<link rel="stylesheet" href="/static/agentes.css">
 
 <style>
   .taller {
@@ -25,7 +26,7 @@
   .taller.sin-nota { grid-template-columns: var(--w-rail) 5px 1fr; }
   .taller.sin-rail.sin-nota { grid-template-columns: 1fr; }
   /* Plegar y desplegar el panel derecho desde el propio panel. */
-  .pest-lado .plegar-lado { margin-left:auto; padding:2px 8px; color:var(--texto-3); }
+  .pest-lado .plegar-lado { flex:none; margin-left:auto; padding:2px 6px; color:var(--texto-3); }
   .desplegar-lado { display:none; position:absolute; right:0; top:50%;
     transform:translateY(-50%); writing-mode:vertical-rl; padding:12px 5px;
     border-radius:var(--r-boton) 0 0 var(--r-boton); background:var(--superficie);
@@ -470,10 +471,12 @@
   /* Nota y lienzos comparten el lado. `min-height:0` en la hoja no es adorno:
      sin él, el `flex:1` del textarea y de la lista no puede encoger dentro de
      un contenedor flex y el panel se desborda en vez de hacer scroll. */
-  .pest-lado { display:flex; gap:2px; margin:-2px 0 10px; border-bottom:1px solid var(--borde); }
+  /* Cinco hojas en los 300 px del panel: se reparten el ancho en vez de
+     llevar un relleno fijo, que empujaba el panel entero (C-0604). */
+  .pest-lado { display:flex; margin:-2px 0 10px; border-bottom:1px solid var(--borde); }
   .pest-lado button { background:none; border:0; border-bottom:2px solid transparent;
-    color:var(--texto-4); padding:5px 11px 7px; font:inherit; font-size:13px;
-    cursor:pointer; border-radius:0; }
+    color:var(--texto-4); padding:5px 2px 7px; font:inherit; font-size:var(--letra-2);
+    flex:1 1 auto; text-align:center; white-space:nowrap; cursor:pointer; border-radius:0; }
   .pest-lado button:hover { color:var(--texto-2); }
   .pest-lado button.on { color:var(--acento); border-bottom-color:var(--acento); font-weight:600; }
   .hoja { flex:1; min-height:0; display:flex; flex-direction:column; }
@@ -1178,7 +1181,7 @@ if (document.documentElement.dataset.barra === 'plegada') document.getElementByI
     <div id="copiado" aria-live="polite"></div>
     {# Con el panel plegado, por dónde se vuelve: en el borde, donde estaba. #}
     <button type="button" class="desplegar-lado" id="desplegar-lado"
-            title="Abrir el panel de nota, lienzos, consultas y programados">‹ Nota</button>
+            title="Abrir el panel de nota, lienzos, consultas, programados y agentes">‹ Nota</button>
   </div>
 
   <div class="tirador der" data-lado="nota"></div>
@@ -1198,7 +1201,10 @@ if (document.documentElement.dataset.barra === 'plegada') document.getElementByI
       {# Programados aparte de las consultas aunque las dos acaben en el panel:
          una consulta la hace Claude y espera respuesta de fuera; esto lo
          escribe él para su propio Claude. Mismo destino, origen opuesto. #}
-      <button type="button" data-hoja="programados">Programados</button>
+      <button type="button" data-hoja="programados" title="Mensajes programados">Program.</button>
+      {# Qué hace cada sesión y qué dejó encendido (C-0604). Lo pinta
+         `agentes.js`, que sólo pregunta mientras esta hoja está abierta. #}
+      <button type="button" data-hoja="agentes">Agentes</button>
       {# Plegar desde el propio panel: el «Nota» de la cabecera ya lo hacía,
          pero estaba lejos y no se intuía (22-oct). #}
       <button type="button" class="plegar-lado" id="plegar-lado"
@@ -1423,6 +1429,10 @@ if (document.documentElement.dataset.barra === 'plegada') document.getElementByI
         mensaje. Dale un slot en la pestaña «Nota».
       </p>
       <div id="programados-lista" style="margin-top:12px"></div>
+    </div>
+
+    <div class="hoja" data-hoja="agentes" hidden>
+      <div id="agentes" data-tmux="{{ session or '' }}"></div>
     </div>
   </aside>
 </div>
@@ -2065,7 +2075,7 @@ if (document.documentElement.dataset.barra === 'plegada') document.getElementByI
   }
   document.addEventListener('hub:barra', () => { ponerRail(); reajustar(); });
 
-  /* `conFuente` distingue ELEGIR un preset de RESTAURARLO al cargar, y esa
+  /* `elegido` distingue ELEGIR un preset de RESTAURARLO al cargar, y esa
    * distinción es todo el arreglo.
    *
    * 🔴 Al arrancar, esto se llamaba igual que al hacer clic, así que
@@ -2077,21 +2087,25 @@ if (document.documentElement.dataset.barra === 'plegada') document.getElementByI
    *
    * En un teléfono es donde se nota: ahí se toca el tamaño casi siempre.
    * Elegir un preset SÍ pone el suyo, y eso es lo que deja siempre una salida
-   * de un tamaño ilegible sin tener que acertar cuántas veces dar a «+». */
-  function aplicarPreset(nombre, conFuente = true) {
+   * de un tamaño ilegible sin tener que acertar cuántas veces dar a «+».
+   *
+   * El panel de la nota, igual (C-0636): al restaurar manda cómo se dejó, y el
+   * preset sólo si no hay nada guardado. */
+  function aplicarPreset(nombre, elegido = true) {
     const p = PRESETS[nombre]; if (!p) return;
+    const sinNota = elegido ? !p.nota : guardado.get('sinNota', !p.nota);
     preset = nombre;
     ponerRail();
-    taller.classList.toggle('sin-nota', !p.nota);
+    taller.classList.toggle('sin-nota', sinNota);
     estirarSinNota();
     guardado.set('preset', nombre);
-    guardado.set('sinNota', !p.nota);
+    guardado.set('sinNota', sinNota);
     document.querySelectorAll('[data-preset]').forEach(b =>
       b.classList.toggle('on', b.dataset.preset === nombre));
     // Cerrar el menú de ajustes al elegir: el efecto se ve en la pantalla de
     // detrás, y dejarlo abierto lo tapa justo cuando hay que juzgarlo.
     document.querySelectorAll('details.menu[open]').forEach(m => { m.open = false; });
-    fuente(conFuente ? p.fuente : guardado.get('fuente', p.fuente));
+    fuente(elegido ? p.fuente : guardado.get('fuente', p.fuente));
   }
 
   document.querySelectorAll('[data-preset]').forEach(b =>
@@ -2190,7 +2204,6 @@ if (document.documentElement.dataset.barra === 'plegada') document.getElementByI
   });
 
   aplicarPreset(guardado.get('preset', 'comodo'), false);
-  if (guardado.get('sinNota', false)) taller.classList.add('sin-nota');
   // Y otra vez con todo cargado: las hojas y fuentes cambian lo que mide lo
   // de encima de la terminal.
   estirarSinNota();
@@ -2358,7 +2371,12 @@ if (document.documentElement.dataset.barra === 'plegada') document.getElementByI
    * pegado con la ruta de una imagen y la adjunta, y si la app no pidió
    * pegado entre corchetes, xterm lo manda tal cual. Entre comillas si lleva
    * espacios. Sin Enter: el mensaje lo envías tú. */
+  // `intercambio.LIMITE`. Se mira antes de mandar: el hub contesta en el acto
+  // que no cabe, pero el navegador no lo enseña hasta acabar de subir (C-0637).
+  const LIMITE_SUBIDA = 64 * 1024 * 1024;
   async function adjuntar(archivos, pegado) {
+    const noCaben = archivos.filter(a => a.size > LIMITE_SUBIDA);
+    archivos = archivos.filter(a => !(a.size > LIMITE_SUBIDA));
     for (const archivo of archivos) {
       estado.textContent = `subiendo ${archivo.name || 'imagen'}…`;
       const datos = new FormData();
@@ -2379,6 +2397,11 @@ if (document.documentElement.dataset.barra === 'plegada') document.getElementByI
       } catch (e) {
         estado.textContent = 'no se adjuntó: el hub no contesta';
       }
+    }
+    // Al final: los que sí caben escriben en el mismo sitio.
+    if (noCaben.length) {
+      estado.textContent = `no se adjuntó ${noCaben.map(a => a.name || 'la imagen').join(', ')}: `
+        + `pasa del límite de ${LIMITE_SUBIDA >> 20} MB`;
     }
     term.focus();
   }
@@ -3041,4 +3064,5 @@ addEventListener('load', function () {
 <script src="/static/lienzos.js"></script>
 <script src="/static/consultas.js"></script>
 <script src="/static/programados.js"></script>
+<script src="/static/agentes.js"></script>
 {% endblock %}

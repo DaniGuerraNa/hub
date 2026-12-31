@@ -33,6 +33,33 @@ Se maneja desde la pantalla **Reuniones** del hub.
 - **Capturas**: 1 por segundo, pero sólo se guarda la que difiere de la última
   guardada (umbral `REUNIONES_UMBRAL`, 4 sobre 255 de diferencia media).
 
+### Con el hub en otra máquina
+
+El mismo agente, en el Windows donde ves la reunión (decisión 545 del hub). Se
+descarga de la pantalla Reuniones en un `.zip` que ya trae la dirección del hub
+en `iniciar.cmd` y su llave en `token`. Lo que cambia:
+
+- **Sube lo grabado al terminar**, por partes y con el SHA-256 de cada archivo
+  (`/api/reuniones/subida/…`). Tras un corte sigue donde iba. Mientras se graba
+  no sube nada.
+- **Lo decide el hub, no el agente:** sube sólo si el latido contesta
+  `subir: true`. En el mismo Windows que el hub, o con un hub anterior, la
+  grabación se queda en su carpeta como siempre.
+- **Nunca borra su copia.** `subida.json`, junto a cada grabación, dice si está
+  `pendiente`, `subida` o `rechazada` (con el motivo; se vuelve a intentar al
+  arrancar el agente). Sin ese archivo no se sube.
+- Si la PC se apagó a mitad de una reunión y ya nadie la está pidiendo, la cierra
+  donde acaba su audio (`cortada` en `meta.json`) y la sube.
+- Si en el hub quitan ese Windows mientras graba, deja de grabar a los cinco
+  minutos.
+
+- **Manda una captura cuando el hub la pide** (desde la 0.6.0): la última que
+  guardó, para que el hub sepa si la reunión sigue en pantalla y pare la que
+  empezó sola. Nunca por su cuenta.
+
+🔴 El audio y las capturas viajan sólo entre máquinas de la misma persona, por
+su red privada. A nadie más.
+
 ## Espacio
 
 Grabando: ~1 GB por hora (WAV de la aplicación 690 MB/h + micro 345 MB/h) más
@@ -63,9 +90,14 @@ paso. A mano:
 
 **Actualizarlo o reiniciarlo:** copia el `agente.py` nuevo, cierra el
 `pythonw.exe` del agente (Administrador de tareas) y vuelve a abrir
-`instalar.cmd`. Ojo: `iniciar.cmd` intenta no lanzar dos agentes, pero lo
-comprueba por el título de ventana, que `pythonw` no tiene. Ciérralo antes de
-relanzar.
+`instalar.cmd`. Desde la 0.5.0 sólo corre uno por sesión de Windows: si abres
+otro sin cerrar el primero, el nuevo lo dice en el log y no arranca. Un agente
+anterior a la 0.5.0 no lo comprueba, así que ése ciérralo tú antes.
+
+**Nunca a mitad de una reunión.** Si aun así se reinicia mientras graba (o se
+cae), la 0.5.0 retoma la misma reunión en archivos nuevos (`reunion-2.wav`,
+`micro-2.wav`) y el procesado une las partes, cada una en su segundo. Las
+anteriores volvían a abrir los mismos y se perdía lo grabado hasta ahí.
 
 ## Requisitos del lado WSL
 
@@ -109,7 +141,7 @@ Si algo falla, la reunión se procesa igual, con todos los demás como
 falta el paso 2 o el 4.
 
 La telemetría de pyannote, que manda métricas de uso a `otel.pyannote.ai`, va
-**apagada** (`voces.py`). El audio no sale de la máquina en ningún caso.
+**apagada** (`voces.py`). El audio no sale de tus máquinas en ningún caso.
 
 Desde la línea de comandos:
 
@@ -127,9 +159,12 @@ uv run reuniones nombres 20261021-192505 "Persona 1=Ana" --resumen
 | `REUNIONES_TOKEN` | agente | — | La llave en claro; si no está, se lee el archivo |
 | `REUNIONES_TOKEN_ARCHIVO` | agente | `token` junto a `agente.py` | Dónde está la llave |
 | `REUNIONES_LOG` | agente | `<base>\agente.log` | Log del agente |
+| `REUNIONES_CANDADO` | agente | `reuniones-agente` | Nombre del candado de «uno por sesión de Windows»: con otro, se puede probar un segundo agente al lado |
 | `REUNIONES_UMBRAL` | agente | `4.0` | Diferencia media (0-255) para guardar una captura |
-| `REUNIONES_WHISPER` | WSL | `large-v3` | Modelo de faster-whisper |
+| `REUNIONES_WHISPER` | WSL | `large-v3` | Modelo de faster-whisper. El hub la pone si se elige otro en su pantalla; `procesado.json` dice cuál se usó, si fue en GPU o CPU y cuánto tardó (`whisper`) |
 | `REUNIONES_MODELO` | WSL | `sonnet` | Modelo de `claude -p` para el resumen |
+| `REUNIONES_RESUMEN` | WSL | `claude` | Quién resume: `claude`, `local` (Ollama en `127.0.0.1:11434`, sin proxy y nunca un modelo de su nube) o `no`. La pone el hub según lo elegido en su pantalla. Si el local falla, el resumen falla: no va a Claude. Con `local` o `no`, `procesado.json` queda con `reservada`, para siempre: el hub no la da a leer por su cuenta |
+| `REUNIONES_OLLAMA_MODELO` | WSL | — | El modelo de Ollama, con `local` |
 | `REUNIONES_DIARIZADOR` | WSL | `pyannote/speaker-diarization-community-1` | Modelo para separar las voces |
 
 ## La carpeta de una reunión
@@ -137,8 +172,10 @@ uv run reuniones nombres 20261021-192505 "Persona 1=Ana" --resumen
 El contrato completo está en `src/reuniones/carpeta.py`. Esto es lo que contiene:
 
 - `meta.json`: lo escribe el agente.
-- `reunion.wav` y `micro.wav`, que pasan a `.opus` si se comprimen.
+- `reunion.wav` y `micro.wav`, que pasan a `.opus` si se comprimen. Si el agente
+  se reinició mientras grababa, también `reunion-2.wav`, `micro-2.wav`…
 - `fotos/<s>.jpg`.
+- `subida.json`: sólo en el Windows de un hub en otra máquina; si ya se subió.
 - Lo que deja el procesado: `transcripcion.*`, `resumen.*` y `procesado.json`.
 - `nombres.json`: el nombre de cada voz (`{"Persona 1": "Ana"}`), si se pusieron.
 - Lo que deja la compresión: `comprimido.json` y la marca `comprimiendo` mientras dura.

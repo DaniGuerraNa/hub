@@ -17,7 +17,7 @@ import subprocess
 
 import pytest
 
-from hub import tmux
+from hub import procesos, tmux
 
 
 @pytest.fixture
@@ -37,8 +37,8 @@ def ordenes(monkeypatch):
 def test_crear_una_sesion_le_da_al_servidor_su_propio_cgroup(ordenes):
     tmux._correr(["new-session", "-d", "-s", "demo"])
 
-    corte = len(tmux._PREFIJO_DESASIR)
-    assert ordenes[0][:corte] == tmux._PREFIJO_DESASIR
+    corte = len(procesos.prefijo_scope())
+    assert ordenes[0][:corte] == procesos.prefijo_scope()
     assert ordenes[0][corte:] == [*tmux.orden_base(), "new-session", "-d", "-s", "demo"]
 
 

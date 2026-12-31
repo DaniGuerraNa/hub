@@ -84,6 +84,8 @@ de la pantalla **Actualizaciones** (`/actualizaciones`), que hace lo mismo que
 3. **Nada automático.** No archiva, no expira y no hace push. Mide y muestra;
    la acción es del usuario. La única excepción son unos pocos avisos por
    Telegram de una lista cerrada, y sólo si el usuario activa el canal.
+   Y una más: si el usuario enciende «Cerrar» en Equipos, el hub cierra lo que
+   abrió una sesión de Claude que se pasa de memoria. Viene en «Avisarle».
    Lo que sugiere el secretario no es un aviso: espera en su pantalla hasta que
    el usuario lo abre. Y lo que lleva 14 días sin uso sólo se ofrece cerrar en
    un plegable de Trabajo, con su botón y su confirmación: nunca un aviso, una

@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{# La ventanita de «Agentes» (C-0604, decisión 529): la hoja de Trabajo a
+   solas, para ir dentro de la ventana flotante que abre `ventanita.js`. En una
+   pestaña normal se ve igual, a pantalla completa. Hereda de la base por los
+   colores y los diálogos; `agentes.css` esconde el resto del marco. #}
+{% block navegacion %}{% endblock %}
+{% block clase_cuerpo %}ventanita{% endblock %}
+{% block cabeza %}<link rel="stylesheet" href="/static/agentes.css">{% endblock %}
+{% block contenido %}
+<div id="agentes" data-vista="ventanita"></div>
+<script src="/static/agentes.js"></script>
+{% endblock %}

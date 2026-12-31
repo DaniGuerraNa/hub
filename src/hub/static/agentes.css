@@ -1,0 +1,125 @@
+/* El panel «Agentes» de Trabajo (C-0604, decisión 525).
+ * Las mismas piezas sirven para la lista de sesiones, el detalle de una y el
+ * inventario: cabecera, medidores, secciones que se pliegan y filas. */
+#agentes { flex:1; min-height:0; display:flex; flex-direction:column; container-type:inline-size;
+  font-size:var(--letra-2); color:var(--texto-3); }
+#agentes button { font:inherit; color:inherit; background:none; border:0; padding:0; text-align:left; cursor:pointer; }
+#agentes :focus-visible { outline:2px solid var(--acento); outline-offset:2px; }
+#agentes b { font-weight:550; color:var(--texto); }
+#agentes small { font-size:var(--letra-1); color:var(--texto-3); }
+.ag-corta { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ag-n { color:var(--texto-3); text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums; }
+
+.ag-cab { display:flex; align-items:center; gap:9px; min-height:34px; padding:0 2px 8px; }
+.ag-cab h3 { margin:0; font-size:var(--letra-4); font-weight:600; color:var(--texto); }
+.ag-cab a { margin-left:auto; }
+.ag-cab p { margin:0 0 0 auto; white-space:nowrap; }
+.ag-cab p b { color:var(--espera) !important; }
+#agentes .ag-ic { width:28px; height:28px; flex:none; display:grid; place-items:center;
+  border-radius:var(--r-boton); color:var(--texto-3); }
+#agentes .ag-ic:hover { background:var(--superficie2); color:var(--texto); }
+#agentes svg { fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; }
+.ag-ic svg, .ag-todas svg { width:15px; height:15px; }
+.ag-cab p + .ag-ic { margin-left:-3px; }
+#agentes .ag-todas { flex:none; display:flex; align-items:center; gap:3px; min-height:28px; padding:0 9px 0 4px;
+  border-radius:var(--r-boton); background:var(--superficie2); color:var(--texto-2); }
+#agentes .ag-todas:hover { background:var(--elevado); color:var(--texto); }
+
+.ag-mini { display:grid; grid-auto-flow:column; grid-auto-columns:1fr; gap:14px; padding:0 2px 10px;
+  font-size:var(--letra-1); }
+#agentes .ag-mini b { float:right; font-weight:550; color:var(--texto-2); font-variant-numeric:tabular-nums; }
+.ag-disco { display:flex; gap:12px; padding:0 2px 10px; font-size:var(--letra-1); font-variant-numeric:tabular-nums; }
+.ag-disco > span:first-of-type { margin-left:auto; }
+.ag-disco b { font-weight:550; color:var(--texto-2); }
+.ag-barra { height:5px; margin-top:5px; border-radius:var(--r-pildora); background:var(--elevado); overflow:hidden; }
+.ag-barra i { display:block; height:100%; background:var(--texto-3); }
+
+#agentes .ag-disco button { color:var(--acento); }
+.ag-deja { margin:0 2px 10px; padding:10px 12px; border-radius:var(--r-input); background:var(--superficie2); }
+.ag-deja p { margin:0 0 8px; }
+.ag-deja .ojo { color:var(--espera); }
+.ag-paso { display:flex; align-items:center; gap:4px; margin-bottom:6px; color:var(--texto-2); }
+.ag-paso > span { margin-right:auto; }
+#agentes .ag-paso button { width:30px; height:30px; justify-content:center; font-size:var(--letra-4); border-radius:var(--r-boton); background:var(--elevado); color:var(--texto); }
+.ag-paso output { min-width:74px; text-align:center; font-weight:550; color:var(--texto); font-variant-numeric:tabular-nums; }
+
+.ag-tabs { display:flex; gap:3px; padding:3px; margin-bottom:8px; background:var(--lienzo); border-radius:var(--r-input); }
+#agentes .ag-tabs button { flex:1; display:block; padding:6px; text-align:center; border-radius:var(--r-boton); }
+#agentes .ag-tabs button[aria-selected=true] { background:var(--elevado); color:var(--texto); }
+.ag-tabs i { font-style:normal; color:var(--espera); margin-left:5px; }
+#agentes .ag-bus { width:100%; margin-bottom:6px; font-size:var(--letra-2); }
+
+.ag-cuerpo { flex:1; min-height:0; overflow:auto; scrollbar-width:thin; }
+#agentes .ag-sec { display:flex; width:100%; align-items:center; gap:7px; padding:8px 8px 6px; font-weight:500; }
+#agentes .ag-sec:hover { color:var(--texto); }
+.ag-sec svg { width:10px; height:10px; flex:none; stroke-width:2; transition:transform .12s; }
+[aria-expanded=true] > svg { transform:rotate(90deg); }
+.ag-sec > span { margin-left:auto; font-weight:400; font-variant-numeric:tabular-nums; }
+
+/* Filas: el punto o el icono, el nombre, y a la derecha lo que se compara */
+#agentes .ag-r { display:grid; grid-template-columns:16px minmax(0,1fr) auto 52px 46px; gap:2px 9px; align-items:center;
+  width:100%; min-height:34px; padding:6px 8px; border-radius:var(--r-input); }
+#agentes .ag-r.sesion { grid-template-columns:16px minmax(0,1fr) auto 46px; }
+#agentes .ag-r.sub { grid-template-columns:16px minmax(0,1fr) auto; }
+#agentes button.ag-r:hover { background:var(--superficie2); }
+#agentes .ag-r.on { background:var(--elevado); }
+.ag-r b { font-size:var(--letra-3); }
+.ag-r .ag-corta small { margin-left:7px; }
+.ag-r .ag-bajo { grid-column:2/-1; }
+#agentes .ag-r.espera { background:color-mix(in srgb, var(--espera) 12%, var(--superficie)); margin-bottom:3px; }
+.ag-r.espera .ag-bajo { color:var(--texto); }
+#agentes .ag-r.acabado b { color:var(--texto-3); }
+#agentes .ag-r.revisar .ag-bajo { color:var(--espera); }
+.ag-r > svg { width:15px; height:15px; color:var(--texto-3); }
+.ag-pto { font-family:ui-monospace,Consolas,monospace; font-size:var(--letra-1); padding:2px 6px;
+  border-radius:var(--r-boton); background:var(--acento-suave); color:var(--acento); }
+.ag-estrecho { display:none; }
+@container (max-width:330px) { #agentes .ag-r { grid-template-columns:16px minmax(0,1fr) auto 46px; }
+  #agentes .ag-r.propia { grid-template-columns:16px minmax(0,1fr) auto 46px 28px; } .ag-ram { display:none; } .ag-estrecho { display:inline; } }
+
+/* Apagar: el botón en su fila, y la pregunta debajo, en el mismo sitio. */
+#agentes .ag-r.propia { grid-template-columns:16px minmax(0,1fr) auto 52px 46px 28px; }
+#agentes .ag-off { height:26px; color:var(--texto-4); }
+#agentes .ag-off:hover { color:var(--riesgo); }
+.ag-seguro { grid-column:1/-1; display:flex; flex-wrap:wrap; gap:7px; padding:4px 0 6px; }
+.ag-seguro p { flex:1 0 100%; margin:0; color:var(--texto); }
+#agentes .ag-seguro button { padding:6px 12px; border-radius:var(--r-boton); border:1px solid var(--borde);
+  background:var(--superficie); color:var(--texto); }
+#agentes .ag-seguro button:hover { background:var(--superficie2); }
+#agentes .ag-seguro .peligro { color:var(--riesgo); }
+.ag-cuerpo > .ag-seguro { margin:0 8px; }
+
+/* Trabaja gira, espera es un rombo, de fondo es un punto en su aro y libre está hueco: se distinguen sin el color. */
+.ag-pt { position:relative; display:inline-block; flex:none; width:11px; height:11px; justify-self:center; border-radius:50%; }
+.ag-pt.trabaja { background:var(--ok); }
+.ag-pt.trabaja::after { content:""; position:absolute; inset:-3px; border-radius:50%; border:1.5px solid transparent;
+  border-top-color:var(--ok); animation:ag-gira 1.4s linear infinite; }
+.ag-pt.espera { background:var(--espera); border-radius:2px; transform:rotate(45deg) scale(.88); }
+.ag-pt.fondo { border:2px solid var(--ok); }
+.ag-pt.fondo::after { content:""; position:absolute; inset:2px; border-radius:50%; background:var(--ok); }
+.ag-pt.libre { border:2px solid var(--texto-4); }
+@keyframes ag-gira { to { transform:rotate(1turn); } }
+
+.ag-ficha { display:grid; grid-template-columns:auto 1fr; gap:7px 16px; margin:4px 8px 14px; }
+.ag-ficha dd { margin:0; color:var(--texto); }
+.ag-nada { margin:6px 8px; }
+.ag-pie { border-top:1px solid var(--borde); padding:8px 2px 0; font-size:var(--letra-1); color:var(--texto-3); }
+@media (prefers-reduced-motion:reduce) { .ag-pt::after { animation:none !important; } .ag-sec svg { transition:none; } }
+
+/* La ventanita: la misma pantalla a solas (decisión 529). Arrastra lo del marco
+ * de siempre —atajos, colores— y enseña sólo lo suyo. */
+.ventanita { overflow:hidden; background:var(--superficie); }
+.ventanita > :not(.principal-col):not(dialog):not(script) { display:none !important; }
+.ventanita header, .ventanita .aviso-accion { display:none !important; }
+.ventanita .principal-col, .ventanita .envoltura, .ventanita main { all:unset; display:block; }
+.ventanita #agentes { position:fixed; inset:0; padding:12px 14px; background:var(--superficie); }
+.ag-dos { flex:1; min-height:0; display:grid; grid-template-columns:1fr 1fr; gap:26px; }
+.ag-dos > section { min-width:0; min-height:0; display:flex; flex-direction:column; container-type:inline-size; }
+.ag-dos .ag-cab > .ag-ic:first-child, .ag-dos .ag-cab h3 ~ .ag-ic:nth-of-type(1) { margin-left:auto; }
+.ag-chico { flex:1; display:flex; align-items:center; gap:12px; white-space:nowrap; font-variant-numeric:tabular-nums; font-size:var(--letra-1); }
+.ag-chico > span { display:flex; align-items:center; gap:5px; }
+.ag-chico > i { width:1px; height:16px; background:var(--borde); }
+.ag-subs svg { width:13px; height:13px; fill:none; stroke:currentColor; stroke-width:1.4; }
+.ag-chico .espera b { color:var(--espera) !important; }
+.ag-chico .ag-ic { margin-left:auto; }
+.ag-chico .ag-ic + .ag-ic { margin-left:-10px; }

@@ -115,7 +115,7 @@ def test_seguir_la_ventana_sin_aplicacion_se_rechaza_en_vez_de_grabar_cualquier_
 
 
 def test_la_reserva_es_donde_el_agente_vio_la_ventana_la_ultima_vez(cliente, raiz):
-    reuniones._escribir(reuniones.carpeta() / "orden.json", {"grabar": False, "monitor": 1})
+    reuniones.escribir(reuniones.carpeta() / "orden.json", {"grabar": False, "monitor": 1})
     cliente.post("/api/reuniones/latido", json=INVENTARIO_03)
     cliente.post("/api/reuniones/latido", json={"agente": "0.3.0", "grabando": {
         "id": "20261118-094651", "segundos": 5, "fotos": 1, "errores": [], "monitor": 3,
@@ -506,7 +506,7 @@ def test_un_procesado_cuyo_proceso_murio_se_ve_cortado_y_se_puede_reintentar(cli
     muerto = subprocess.Popen(["true"])
     huella = procesos.huella(muerto.pid)
     muerto.wait()
-    reuniones._escribir(reuniones._lanzados(crear=True) / f"{d.name}-procesar.json", {**huella, "desde": time.time()})
+    reuniones.escribir(reuniones._lanzados(crear=True) / f"{d.name}-procesar.json", {**huella, "desde": time.time()})
     assert reuniones.lista()[0]["estado"] == "se cortó"
     html = cliente.get(f"/reuniones/{d.name}").text
     assert "se cortó" in html and "Reintentar" in html and "resumir: en-curso" in html
@@ -522,7 +522,7 @@ def test_lo_que_sigue_vivo_o_lo_que_lanzo_otro_sigue_procesando(cliente, raiz):
     assert reuniones.lista()[0]["estado"] == "procesando", "sin registro no se sabe: lo lanzó otro"
     vivo = subprocess.Popen(["sleep", "30"])
     try:
-        reuniones._escribir(reuniones._lanzados(crear=True) / f"{d.name}-procesar.json",
+        reuniones.escribir(reuniones._lanzados(crear=True) / f"{d.name}-procesar.json",
                             {**procesos.huella(vivo.pid), "desde": time.time()})
         assert reuniones.lista()[0]["estado"] == "procesando"
     finally:
@@ -543,7 +543,7 @@ def test_una_compresion_cortada_deja_de_bloquear(raiz):
     muerto = subprocess.Popen(["true"])
     huella = procesos.huella(muerto.pid)
     muerto.wait()
-    reuniones._escribir(reuniones._lanzados(crear=True) / f"{d.name}-comprimir.json", {**huella, "desde": time.time()})
+    reuniones.escribir(reuniones._lanzados(crear=True) / f"{d.name}-comprimir.json", {**huella, "desde": time.time()})
     assert reuniones.sin_comprimir() == [d.name]
 
 
@@ -553,7 +553,7 @@ def test_al_lanzar_se_apunta_la_huella_de_lo_lanzado(raiz, monkeypatch):
     monkeypatch.setattr(procesos, "desasir", lambda orden, **kw: ordenes.append(orden) or lanzado)
     try:
         reuniones._lanzar("procesar", "20261020-090000", raiz=raiz[0], ids=("20261020-090000",))
-        h = reuniones._leer(reuniones._lanzados() / "20261020-090000-procesar.json")
+        h = reuniones.leer(reuniones._lanzados() / "20261020-090000-procesar.json")
         assert h["pid"] == lanzado.pid and procesos.vivo(h)
         assert ordenes[0][-2:] == ["procesar", "20261020-090000"]
     finally:
@@ -589,7 +589,7 @@ def test_una_compresion_de_varias_marca_tarde_y_aun_asi_se_ve_cortada(raiz):
     muerto = subprocess.Popen(["true"])
     huella = procesos.huella(muerto.pid)
     muerto.wait()
-    reuniones._escribir(reuniones._lanzados(crear=True) / f"{d.name}-comprimir.json",
+    reuniones.escribir(reuniones._lanzados(crear=True) / f"{d.name}-comprimir.json",
                         {**huella, "desde": time.time() - 3600})
     assert reuniones.sin_comprimir() == [d.name], "marcada una hora después de lanzarse"
 
@@ -811,3 +811,33 @@ def test_cuanto_hace_que_el_agente_dio_senales_se_lee_en_su_unidad(cliente, raiz
     html = cliente.get("/reuniones").text
 
     assert "dio señales hace 2 h." in html and "7230 s" not in html
+
+
+# ── C-0583: reiniciar el agente a mitad de una reunión ───────────────────────
+
+
+def test_copiar_el_agente_mientras_graba_avisa_de_que_no_lo_reinicies(cliente, raiz, monkeypatch):
+    from urllib.parse import unquote
+    _version(reuniones.proyecto() / "agente", "0.5.0")
+    monkeypatch.setattr(reuniones, "copiar_agente", lambda: {"windows": r"C:\reuniones\agente"})
+    cliente.post("/api/reuniones/latido", json=INVENTARIO)
+    assert "Ahora mismo está grabando" not in _tarjeta_version(cliente.get("/reuniones").text)
+    r = cliente.post("/reuniones/copiar-agente", follow_redirects=False)
+    assert "doble clic" in unquote(r.headers["location"])
+    reuniones.grabar("1", "", "")
+    r = cliente.post("/reuniones/copiar-agente", follow_redirects=False)
+    assert "párala antes de cerrar el agente" in unquote(r.headers["location"])
+    assert "Ahora mismo está grabando" in _tarjeta_version(cliente.get("/reuniones").text)
+
+
+def test_una_reunion_con_dos_tomas_no_esta_comprimida_mientras_quede_un_wav(raiz):
+    r, _ = raiz
+    d = r / "20261214-130535"
+    d.mkdir()
+    (d / "meta.json").write_text(json.dumps({"id": d.name, "inicio": 0, "fin": 60, "tomas": [
+        {"n": 1, "inicio": 0, "fin": 20}, {"n": 2, "inicio": 30, "fin": 60}]}))
+    for n in ("reunion.opus", "reunion-2.wav"):
+        (d / n).write_bytes(b"x")
+    assert reuniones.lista()[0]["comprimida"] is False and reuniones.sin_comprimir() == [d.name]
+    (d / "reunion-2.wav").unlink()
+    assert reuniones.lista()[0]["comprimida"] is True

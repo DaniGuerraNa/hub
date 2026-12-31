@@ -14,7 +14,7 @@ import struct
 import wave
 from pathlib import Path
 
-from . import carpeta
+from . import carpeta, tomas
 
 ESTANDAR = (16000, 22050, 24000, 32000, 44100, 48000, 88200, 96000, 176400, 192000)
 #: Margen para dar por buena la duración (el relleno de silencio la mueve un poco).
@@ -22,12 +22,15 @@ TOLERANCIA = 0.05
 
 
 def corregir(c: Path, pista: str = "reunion") -> dict | None:
-    """Corrige la cabecera si la duración no cuadra. Devuelve qué hizo, o None."""
+    """Corrige la cabecera si la duración no cuadra. Devuelve qué hizo, o None.
+
+    `pista` puede ser de otra toma (`reunion-2`): se compara con lo que duró ésa."""
     wav = c / f"{pista}.wav"
     meta = carpeta.leer(c / "meta.json") or {}
-    if not wav.exists() or not meta.get("inicio") or not meta.get("fin"):
+    inicio, fin = tomas.cuando(c).get(int(pista.partition("-")[2] or 1), (None, None))
+    if not wav.exists() or not inicio or not fin:
         return None
-    real = float(meta["fin"]) - float(meta["inicio"])
+    real = float(fin) - float(inicio)
     with wave.open(str(wav), "rb") as w:
         declarada, n = w.getframerate(), w.getnframes()
     if real <= 0 or n == 0:
@@ -48,5 +51,5 @@ def corregir(c: Path, pista: str = "reunion") -> dict | None:
         f.seek(24)
         f.write(struct.pack("<II", nueva, nueva * canales * bits // 8))
     hecho = {"pista": pista, "corregida": True, "de": declarada, "a": nueva}
-    carpeta.escribir(c / "meta.json", {**meta, "tasa_corregida": hecho})
+    carpeta.escribir(c / "meta.json", {**meta, "tasa_corregida" + pista.removeprefix("reunion"): hecho})
     return hecho

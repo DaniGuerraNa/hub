@@ -22,7 +22,7 @@ import json
 import sqlite3
 from pathlib import Path
 
-from . import config, encargos
+from . import config, encargos, mensajeria
 
 INSTRUCCIONES = """\
 # Eres quien entrevista para el encargo «{encargo}»
@@ -388,7 +388,7 @@ def acotar(carpeta: Path) -> None:
     conf.mkdir(parents=True, exist_ok=True)
     patron = "//" + str(carpeta).lstrip("/").rstrip("/") + "/**"
     (conf / "settings.json").write_text(
-        json.dumps({
+        json.dumps(mensajeria.cerrar({
             "permissions": {
                 "allow": [
                     # Su ficha y su informe. Nada más, y nada fuera de aquí.
@@ -419,7 +419,7 @@ def acotar(carpeta: Path) -> None:
                     "Bash(grep:*)", "Bash(rg:*)", "Bash(find:*)",
                 ],
             }
-        }, ensure_ascii=False, indent=2) + "\n",
+        }), ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
     agentes.confiar(carpeta)

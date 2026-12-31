@@ -22,8 +22,15 @@ Hay dos escritores, y cada uno deja sus carpetas en su sitio:
                          puente, lo que el Mac manda a la salida USB del JetKVM
       micro.wav          tu micrófono, aparte (no lo hay en las del puente)
                          (reunion.opus / micro.opus si se comprimió: comprimir.py)
+      reunion-2.wav, micro-2.wav…  otra toma: el agente (desde la 0.5.0) se reinició mientras
+                         grababa y siguió aparte. meta.json lleva entonces `tomas`
+                         ([{n, inicio, fin}]); el procesado las une en su segundo (tomas.py)
       fotos/%06d.jpg     fotogramas que cambiaron; el número = segundos desde el
                          inicio, con seis cifras (000042.jpg)
+      ── con el hub en otra máquina (decisión 545 del hub) ──
+      subida.json        en el Windows que grabó: pendiente, subida o rechazada; no viaja
+      recibida.json      en el hub: de qué agente llegó y cuándo. No hay `cortada` sin `fin`:
+                         si la PC se apagó a medias, el agente la cierra antes de subirla
       ── lo que deja el procesado ──
       transcripcion.json / .md
       resumen.json / .md

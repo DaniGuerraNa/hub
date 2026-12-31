@@ -16,10 +16,12 @@ import contextlib
 import html
 import json
 import os
+import re
 import shlex
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from typing import get_args
@@ -27,23 +29,26 @@ from typing import get_args
 import jinja2
 from fastapi import FastAPI, File, Form, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse,
-                               PlainTextResponse, RedirectResponse)
+                               PlainTextResponse, RedirectResponse, Response)
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from fastapi.exception_handlers import http_exception_handler
 from markupsafe import Markup
+from starlette import formparsers
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES, GZipMiddleware
 
 from . import consumo as _consumo_mod
-from . import (acceso, agentes, api, asistente, busqueda, canal, catalogo, colores,
-               comandos, config, conversaciones, db, encargos, entrega, entrevistador, extensiones, gestor,
+from . import (acceso, agentes, ajustes_claude, api, asistente, busqueda, canal, catalogo, colores, cupo,
+               comandos, config, conversaciones, db, encargos, entrega, entrevistador, equipos, extensiones, gestor,
                ideas, informes, insignias,
-               interfaz, intercambio, lienzos, maquetas, navegacion, navegador, opcionales, orquestador,
-               programados, registry, restauracion, rele, rele_encargos, salud, servicios,
+               interfaz, intercambio, juego, lienzos, maquetas, mensajeria, navegacion, navegador, nombre_sesion, opcionales, orquestador,
+               programados, recursos, registry, reparto, restauracion, rele, rele_encargos, salud, semana, servicios,
                slots, snapshotter, terminal, tiempos, tmux, transcripts)
+from . import agente_windows
 from . import conexiones as conexiones_mod
+from . import reuniones as reuniones_mod
 from .models import Guardrail
 from . import repos as repos_git
 
@@ -154,6 +159,23 @@ SIN_PUERTA = ("/acceso/alta/", "/static/")
 SOLO_MIRAN = frozenset({"GET", "HEAD"})
 
 
+# 🔴 Lo único que un agente de Reuniones de otra máquina puede pedir sin ser un
+# aparato dado de alta (decisión 545). Las rutas exactas y enteras, nunca el
+# prefijo `/api/reuniones/`: ahí viven también las del puente, y un prefijo
+# ancho ya abrió un agujero (183).
+_RUTAS_DEL_AGENTE = re.compile(
+    r"/api/reuniones/(?:latido|miniatura/[1-9]|subida/[0-9]{8}-[0-9]{6}/(?:plan|parte|cerrar))")
+
+
+def _es_un_agente(request: Request) -> bool:
+    """Un agente de otro Windows, en una de sus rutas y con su llave. La del de
+    este equipo no cuenta: vive aquí y entra por casa. La ruta se mira en
+    `scope`, que es la que ve el enrutador, y no en `request.url`, que la
+    corta en un `?` que venga codificado dentro."""
+    return (request.method == "POST" and _RUTAS_DEL_AGENTE.fullmatch(request.scope["path"]) is not None
+            and agente_windows.reconocer(request.headers.get(reuniones_mod.CABECERA)) is not None)
+
+
 def origen_permitido(origen: str | None, host: str | None = None) -> bool:
     """Se conserva el nombre porque lo usa el resto del módulo; la lista ahora
     es dinámica. El porqué entero está en `acceso.origen_permitido`."""
@@ -249,6 +271,111 @@ class _RegistroDeAcceso:
             if not dicho:
                 apuntar(500, f" (excepción {type(exc).__name__})")
             raise
+
+
+# ── Una subida que no cabe no se recibe (C-0637) ──────────────────────────────
+#
+# Desde que `hub-web` tiene un tope de memoria (546), leer entero un archivo
+# para decir que no cabe tumbaba la web con sus terminales. Donde va UN archivo
+# se rechaza con lo que declara `Content-Length`, sin recibir nada; y si no lo
+# dice o miente, se deja de recibir al pasarse. No están aquí, y a propósito:
+# las que llevan varios (`/intercambio/subir`, `/archivos/subir`, el tablero),
+# donde el que no cabe no impide los demás, y `/api/voz`, que guarda el dictado
+# antes de rechazarlo (C-0621). Ésas reciben en disco —Starlette sólo deja en
+# memoria el primer MB de cada archivo— y nunca lo leen entero de vuelta.
+
+
+class _EnDisco(tempfile.SpooledTemporaryFile):
+    """El temporal de Starlette, en `HUB_HOME/recibiendo/` y no en `/tmp`: en
+    Ubuntu desde la 24.10, Fedora o Arch `/tmp` es memoria, que cuenta para el
+    tope del servicio, y recibir 400 MB tumbaba la web.
+
+    🔴 No con `TMPDIR` en la plantilla del servicio, que lo heredarían tmux y las
+    sesiones, ni con `tempfile.tempdir`, que movería también los temporales con
+    nombre. Éstos no lo tienen: desaparecen al cerrarse o si el proceso muere."""
+
+    def __init__(self, max_size=0, **kw):
+        carpeta = config.HUB_HOME / "recibiendo"
+        carpeta.mkdir(mode=0o700, parents=True, exist_ok=True)
+        super().__init__(max_size, dir=carpeta, **kw)
+
+
+# Starlette no deja elegir la carpeta. Si al subirla de versión dejara de
+# llamarlo así, lo dice `tests/test_subidas.py`, que mira dónde cae el archivo.
+formparsers.SpooledTemporaryFile = _EnDisco
+
+#: Lo que pesa el formulario además del archivo: cabeceras y campos de texto.
+MARGEN_FORMULARIO = 1024 * 1024
+
+
+def _tope_de(ruta: str):
+    """`(límite en bytes, código, cuerpo de la respuesta)` de una ruta que
+    recibe un solo archivo, o None. El cuerpo es función de los bytes que
+    llegaban, con el mensaje que da la propia ruta al archivo que no le cabe."""
+    from . import banco_dictado, transcribir
+
+    if ruta == "/api/terminal/adjuntar":
+        return intercambio.LIMITE, 400, lambda n: {"ok": False, "error": intercambio.no_cabe(n)}
+    if ruta == "/api/secretario/adjuntar":
+        return intercambio.LIMITE, 400, lambda n: {"ok": False, "error": _pasa_del_limite()}
+    if ruta in ("/api/intercambio/puente", "/api/intercambio/puente/para-claude"):
+        return intercambio.LIMITE, 413, lambda n: {"error": _pasa_del_limite()}
+    if ruta == "/orquestador/audio":
+        return orquestador.LIMITE_AUDIO, 200, lambda n: {"ok": False, "error": orquestador.AUDIO_LARGO}
+    if ruta == "/api/voz/banco":
+        return transcribir.LIMITE_AUDIO, 200, lambda n: {"ok": False, "error": banco_dictado.AUDIO_LARGO}
+    return None
+
+
+def _pasa_del_limite() -> str:
+    return f"pasa del límite de {intercambio.tamano(intercambio.LIMITE)}"
+
+
+class _TopeDeSubida:
+    """ASGI puro, como el registro: tiene que ver los trozos según llegan."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, recibir, enviar):
+        tope = _tope_de(scope["path"]) if scope["type"] == "http" and scope["method"] == "POST" else None
+        if tope is None:
+            await self.app(scope, recibir, enviar)
+            return
+        limite, estado, cuerpo = tope
+        maximo = limite + MARGEN_FORMULARIO
+        declarado = dict(scope["headers"]).get(b"content-length", b"")
+        if declarado.isdigit() and int(declarado) > maximo:
+            # uvicorn tira lo que siga llegando, así que quien sube recibe esto
+            # y no una conexión cortada.
+            await JSONResponse(cuerpo(int(declarado)), status_code=estado)(scope, recibir, enviar)
+            return
+        leido, cortada = 0, False
+
+        async def recibir_contando():
+            nonlocal leido, cortada
+            if cortada:
+                return {"type": "http.disconnect"}
+            mensaje = await recibir()
+            leido += len(mensaje.get("body", b""))
+            cortada = leido > maximo
+            # Para la ruta es como si se hubiera ido: cierra sus temporales.
+            return {"type": "http.disconnect"} if cortada else mensaje
+
+        async def enviar_si_sigue(mensaje):
+            if not cortada:   # lo que diga del formulario a medias no le sirve a nadie
+                await enviar(mensaje)
+
+        try:
+            await self.app(scope, recibir_contando, enviar_si_sigue)
+        except Exception:
+            if not cortada:
+                raise
+        if cortada:
+            await JSONResponse(cuerpo(leido), status_code=estado)(scope, recibir, enviar)
+
+
+app.add_middleware(_TopeDeSubida)   # la primera, o sea la de más adentro: ya pasó la puerta
 
 
 # ── Comprimir lo que viaja (C-0278) ───────────────────────────────────────────
@@ -393,6 +520,8 @@ def _puerta_de_dispositivo(request: Request):
     dispositivo = acceso.reconocer(request.cookies.get(acceso.COOKIE))
     if dispositivo:
         acceso.marcar_uso(str(dispositivo.get("id")))
+        return None
+    if _es_un_agente(request):
         return None
     # «La máquina del hub» y no «la de casa»: puede ser una sin monitor a la que
     # sólo se llega por SSH desde la PC de trabajo, y ahí no hay QR que
@@ -1033,12 +1162,17 @@ def _enlace_de_alta(request: Request, codigo: str, puerto: int | None = None) ->
     ya entró, el nombre por el que entró, que para dar de alta otro es el
     correcto.
     """
+    base = _direccion_de_fuera(request, puerto)
+    return f"{base}/acceso/alta/{codigo}" if base else None
+
+
+def _direccion_de_fuera(request: Request, puerto: int | None = None) -> str | None:
+    """El hub visto desde otra máquina, sin ruta: para el QR de un aparato y
+    para el agente de Reuniones de otro Windows (decisión 545)."""
     anfitrion = request.headers.get("host") or ""
     de_casa = _es_de_casa(anfitrion, _ip(request))
     destino = acceso.destino_de_alta(anfitrion, de_casa, puerto)
-    if not destino:
-        return None
-    return f"{'https' if de_casa else _esquema(request)}://{destino}/acceso/alta/{codigo}"
+    return f"{'https' if de_casa else _esquema(request)}://{destino}" if destino else None
 
 
 @app.get("/acceso")
@@ -1264,14 +1398,14 @@ async def _adjuntar_subidos(con, idea_id: int, formulario) -> list[str]:
             fallos.append(f"{archivo.filename}: una idea lleva hasta {ideas.MAX_ADJUNTOS} adjuntos")
             continue
         if (archivo.size or 0) > intercambio.LIMITE:
-            fallos.append(f"{archivo.filename}: pasa del límite de {intercambio.tamano(intercambio.LIMITE)}")
+            fallos.append(f"{archivo.filename}: {_pasa_del_limite()}")
             continue
         hueco -= 1
         nombre = archivo.filename
         if nombre.lower() in ("image.png", "blob"):
             nombre = intercambio.nombre_de_pegado(nombre)
         try:
-            ideas.adjuntar(con, idea_id, nombre, await archivo.read())
+            ideas.adjuntar(con, idea_id, nombre, await archivo.read(intercambio.LIMITE + 1))
         except ValueError as exc:
             fallos.append(f"{archivo.filename}: {exc}")
     return fallos
@@ -1676,7 +1810,7 @@ def archivos_subir(request: Request, archivo: list[UploadFile] = File(...), carp
         for uno in archivo:
             nombre = uno.filename or "archivo"
             try:
-                subidos.append(gestor.subir(con, carpeta, nombre, uno.file.read(), de_casa=de_casa,
+                subidos.append(gestor.subir(con, carpeta, nombre, uno.file.read(gestor.LIMITE + 1), de_casa=de_casa,
                                             aparato=aparato, pegado=bool(pegado)).name)
             except gestor.Apagado as exc:
                 return _gestor_fallo(request, exc, _carpeta_de(carpeta))
@@ -1872,6 +2006,14 @@ def intercambio_vista(request: Request, aviso: str = "", por: str = "proyecto", 
         con.close()
 
 
+def _leer(archivo: UploadFile) -> bytes:
+    """Los bytes de lo subido, si caben. Lo que no cabe se queda en el disco,
+    donde lo dejó Starlette, y se dice cuánto pesa (C-0637)."""
+    if (archivo.size or 0) > intercambio.LIMITE:
+        raise ValueError(intercambio.no_cabe(archivo.size))
+    return archivo.file.read(intercambio.LIMITE + 1)
+
+
 @app.post("/intercambio/subir")
 def intercambio_subir(archivo: list[UploadFile] = File(...), destino: str = Form("")):
     """Lo que llega del móvil aterriza en la carpeta del hub y en ningún otro sitio.
@@ -1895,7 +2037,7 @@ def intercambio_subir(archivo: list[UploadFile] = File(...), destino: str = Form
     for uno in archivo:
         nombre = uno.filename or "archivo"
         try:
-            subidos.append(intercambio.guardar(nombre, uno.file.read(), dentro).name)
+            subidos.append(intercambio.guardar(nombre, _leer(uno), dentro).name)
         except ValueError as exc:
             fallos.append(f"«{nombre}»: {exc}")
     if len(subidos) == 1:
@@ -1939,7 +2081,7 @@ async def terminal_adjuntar(archivo: UploadFile = File(...), pegado: str = Form(
     finally:
         con.close()
     try:
-        datos = await archivo.read()
+        datos = await run_in_threadpool(_leer, archivo)
         nombre = archivo.filename or "archivo"
         if pegado:
             nombre = intercambio.nombre_de_pegado(nombre)
@@ -2248,9 +2390,12 @@ def reuniones_vista(request: Request, aviso: str = ""):
 
 
 @app.get("/reuniones/miniatura/{n}")
-def reuniones_miniatura(n: int):
+def reuniones_miniatura(n: int, agente: str = reuniones_mod.ESTE):
     from . import reuniones
-    p = reuniones.miniatura(n)
+    try:
+        p = reuniones.miniatura(n, agente)
+    except ValueError:
+        p = None
     return FileResponse(p, media_type="image/jpeg") if p else PlainTextResponse("no hay", status_code=404)
 
 
@@ -2339,6 +2484,11 @@ def reuniones_copiar_agente():
         hecho = reuniones.copiar_agente()
     except (ValueError, OSError) as exc:
         return _volver("/reuniones", f"No se copió: {exc}")
+    if reuniones.orden().get("grabar"):
+        # Reiniciar el agente corta la grabación un momento, y uno anterior a
+        # la 0.5.0 la empezaba otra vez encima de lo grabado (C-0583).
+        return _volver("/reuniones", f"Agente copiado a {hecho['windows']}. Hay una grabación en marcha: párala "
+                                     "antes de cerrar el agente y abrir instalar.cmd.")
     return _volver("/reuniones", f"Agente copiado a {hecho['windows']}. Ahora, en Windows, doble clic en "
                                  "instalar.cmd dentro de esa carpeta.")
 
@@ -2568,6 +2718,35 @@ async def api_componentes_preparar(request: Request):
         return {"ok": False, "error": str(exc)}
 
 
+@app.post("/reuniones/agente")
+def reuniones_bajar_agente(request: Request, nombre: str = Form(""), id: str = Form("")):
+    """El agente para otro Windows, en un `.zip` con su llave (decisión 545).
+
+    POST y no un enlace: crea una llave. Sale en la respuesta y en ningún otro
+    sitio, así que nada puede guardarla (`no-store`)."""
+    from . import reuniones
+    de_casa = _es_de_casa(request.headers.get("host"), _ip(request))
+    red = api.acceso(de_casa=de_casa, al_momento=True)["red"] or {}
+    if not (url := _direccion_de_fuera(request, red.get("puerto"))):
+        return _volver("/reuniones", "No se bajó: el hub no tiene un nombre en tu red privada. Ponlo en Acceso.")
+    try:
+        hecho = reuniones.bajar_agente(url, nombre=nombre, id_=id)
+    except (ValueError, OSError) as exc:
+        return _volver("/reuniones", f"No se bajó: {exc}")
+    return Response(hecho["zip"], media_type="application/zip", headers={
+        "Content-Disposition": f'attachment; filename="{hecho["archivo"]}"', "Cache-Control": "no-store"})
+
+
+@app.post("/reuniones/agente/quitar")
+def reuniones_quitar_agente(id: str = Form("")):
+    from . import reuniones
+    try:
+        quitado = reuniones.quitar_agente(id)
+    except (ValueError, OSError) as exc:
+        return _volver("/reuniones", f"No se quitó: {exc}")
+    return _volver("/reuniones", "Quitado: su llave ya no vale." if quitado else "Ese ya no estaba.", fugaz=True)
+
+
 @app.post("/reuniones/accion")
 async def reuniones_accion(request: Request):
     from . import reuniones
@@ -2578,13 +2757,42 @@ async def reuniones_accion(request: Request):
             monitor = str(f.get("monitor") or "")
             seguir = monitor == "ventana"          # «Donde esté la ventana de la app» (C-0456)
             o = reuniones.grabar("" if seguir else monitor, str(f.get("app") or ""),
-                                 str(f.get("micro") or ""), str(f.get("titulo") or ""), seguir_app=seguir)
+                                 str(f.get("micro") or ""), str(f.get("titulo") or ""), seguir_app=seguir,
+                                 de=str(f.get("agente") or reuniones.ESTE))
             return _volver("/reuniones", f"Grabando ({o['id']}). El agente empieza en un segundo.", fugaz=True)
         if que == "parar":
             o = reuniones.parar()
             return _volver("/reuniones", "Parada. Cuando el agente cierre los archivos se procesa sola.", fugaz=True)
+        if que == "proceso":
+            from . import reuniones_proceso as rp
+            de_noche = str(f.get("cuando") or "") == "franja"
+            desde, hasta = (str(f.get(k) or "") if de_noche else "" for k in ("desde", "hasta"))
+            if de_noche and not (desde and hasta):
+                raise ValueError("pon a qué hora empieza y a qué hora acaba")
+            dicho = rp.guardar(str(f.get("whisper") or ""), str(f.get("resumen") or ""), str(f.get("ollama") or ""),
+                               secretario=str(f.get("secretario") or "") == "1", desde=desde, hasta=hasta)
+            # Lo que cambió para el secretario no se va solo: es lo que sale de aquí.
+            largo = "secretario" in dicho
+            return _volver("/reuniones", dicho, fugaz=not largo, hecho=largo)
+        if que == "secretario":
+            from . import reuniones_proceso as rp
+            id_, si = str(f.get("id") or ""), str(f.get("si") or "") == "1"
+            rp.permitir(id_, si)
+            return _volver(f"/reuniones/{id_}", "Permitido: el secretario puede leer ésta." if si else
+                           "Quitado: ya no puede leerla. Lo que hubiera leído se queda en su memoria.", fugaz=True)
+        if que == "elegir":
+            reuniones.elegir("graba", str(f.get("agente") or ""))
+            return _volver("/reuniones", "Hecho: se graba desde ahí.", fugaz=True)
+        if que == "abrir-en":
+            reuniones.elegir("abre", str(f.get("agente") or ""))
+            return _volver("/reuniones", "Hecho: las pantallas se abren ahí.", fugaz=True)
+        if que == "sola":
+            si = str(f.get("si") or "") == "1"
+            reuniones.poner_sola(str(f.get("agente") or ""), si)
+            return _volver("/reuniones", "Encendido: graba sola en sus llamadas." if si else
+                           "Apagado: ahí se graba sólo con el botón.", fugaz=True)
         if que == "miniaturas":
-            reuniones.pedir_miniaturas()
+            reuniones.pedir_miniaturas(str(f.get("agente") or reuniones.ESTE))
             return _volver("/reuniones", "Pedidas las miniaturas: llegan en un par de segundos.", fugaz=True)
         if que == "comprimir":
             id_ = str(f.get("id") or "")
@@ -2599,10 +2807,16 @@ async def reuniones_accion(request: Request):
         if que == "procesar":
             reuniones.lanzar_procesado(str(f.get("id") or ""))
             return _volver(f"/reuniones/{f.get('id')}", "Procesando: transcribir y resumir.", fugaz=True)
+        if que == "detener":
+            id_ = str(f.get("id") or "")
+            fuera = await run_in_threadpool(reuniones.detener_procesado, id_)
+            return _volver(f"/reuniones/{id_}", "Detenido. Puedes reintentarlo." if fuera else
+                           "Se le pidió que terminara y sigue en marcha: míralo otra vez en un minuto.", fugaz=fuera)
         if que == "voces":
             id_ = str(f.get("id") or "")
-            reuniones.lanzar_voces(id_)
-            return _volver(f"/reuniones/{id_}", "Separando las voces y rehaciendo el resumen.", fugaz=True)
+            rehace = reuniones.lanzar_voces(id_)
+            return _volver(f"/reuniones/{id_}", "Separando las voces" + (
+                " y rehaciendo el resumen." if rehace else ". El resumen se queda como está."), fugaz=True)
         if que == "nombres":
             id_ = str(f.get("id") or "")
             nombres = {k[len("voz:"):]: str(v) for k, v in f.items() if k.startswith("voz:")}
@@ -2614,30 +2828,68 @@ async def reuniones_accion(request: Request):
     return _volver("/reuniones", f"orden desconocida: {que}")
 
 
-def _llave_del_agente(request: Request):
+def _quien_es_el_agente(request: Request) -> tuple[str, JSONResponse | None]:
     """Los endpoints del agente exigen su llave, también desde casa: la puerta
-    de dispositivos se fía del `Host`, y eso se forja (decisión 280)."""
+    de dispositivos se fía del `Host`, y eso se forja (decisión 280). Devuelve
+    qué agente es, o la respuesta con que se le rechaza."""
     from . import reuniones
-    if reuniones.llave_valida(request.headers.get(reuniones.CABECERA)):
-        return None
+    if (de := reuniones.quien_llama(request.headers.get(reuniones.CABECERA))):
+        return de, None
     reuniones.llave_rechazada()
-    return JSONResponse({"error": "llave",
-                         "ayuda": "Falta la llave del agente o no vale. Genérala en /reuniones "
-                                  "(«Conectar el agente»)."}, status_code=401)
+    return "", JSONResponse({"error": "llave",
+                             "ayuda": "Falta la llave del agente o no vale. Genérala en /reuniones "
+                                      "(«Conectar el agente»)."}, status_code=401)
+
+
+class _Demasiado(Exception):
+    pass
+
+
+async def _cuerpo(request: Request, tope: int) -> bytes:
+    """El cuerpo, sin guardar nunca más de `tope`. Lo que dice ocupar de más se
+    rechaza sin leerlo, y a quien no lo dice (`chunked`) se le corta al pasarse."""
+    dice = request.headers.get("content-length")
+    if dice is not None and (not dice.isascii() or not dice.isdigit() or int(dice) > tope):
+        raise _Demasiado
+    trozos, van = [], 0
+    async for trozo in request.stream():
+        van += len(trozo)
+        if van > tope:
+            raise _Demasiado
+        trozos.append(trozo)
+    return b"".join(trozos)
+
+
+def _demasiado(tope: int) -> JSONResponse:
+    # Se cierra la conexión: queda cuerpo sin leer y la siguiente petición
+    # empezaría en medio de él.
+    return JSONResponse({"error": f"pasa del límite de {tope} bytes"}, status_code=413, headers={"connection": "close"})
+
+
+#: Un latido es un inventario corto: con decenas de apps no llega a 20 KB.
+#: Y uno por minuto, como mucho, lleva una captura (`reuniones.pedir_foto`, 548).
+TOPE_LATIDO = 1024 * 1024
 
 
 @app.post("/api/reuniones/latido")
 async def reuniones_latido(request: Request):
-    """El agente de Windows: cuenta qué ve y recibe la orden vigente. No hay
+    """Un agente de Windows: cuenta qué ve y recibe su orden vigente. No hay
     otra forma de hablar con él (no escucha puertos)."""
     from . import reuniones
-    if (rechazo := _llave_del_agente(request)) is not None:
+    de, rechazo = _quien_es_el_agente(request)
+    if rechazo is not None:
         return rechazo
     try:
-        datos = await request.json()
+        datos = reuniones.entender(await _cuerpo(request, TOPE_LATIDO))
+    except _Demasiado:
+        return _demasiado(TOPE_LATIDO)
     except ValueError:
         return JSONResponse({"error": "json"}, status_code=400)
-    return JSONResponse(reuniones.latido(datos if isinstance(datos, dict) else {}))
+    datos = datos if isinstance(datos, dict) else {}
+    if datos.get("terminada"):
+        # Mira qué se está procesando, y eso lee el disco de Windows.
+        return JSONResponse(await run_in_threadpool(reuniones.latido, datos, de))
+    return JSONResponse(reuniones.latido(datos, de))
 
 
 # ── Lo que el Claude del puente lee de una reunión (C-0546, decisión 494) ──
@@ -2735,9 +2987,9 @@ def _guardar_del_puente(request: Request, archivo: UploadFile, carpeta: str):
     if not opcionales.encendida("puente-kvm"):
         return JSONResponse({"error": "el Puente KVM está apagado en el hub"}, status_code=404)
     if (archivo.size or 0) > intercambio.LIMITE:
-        return JSONResponse({"error": f"pasa del límite de {intercambio.tamano(intercambio.LIMITE)}"}, status_code=413)
+        return JSONResponse({"error": _pasa_del_limite()}, status_code=413)
     try:
-        quedo = intercambio.guardar(archivo.filename or "archivo", archivo.file.read(), carpeta)
+        quedo = intercambio.guardar(archivo.filename or "archivo", _leer(archivo), carpeta)
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
     return {"nombre": quedo.name, "bytes": quedo.stat().st_size}
@@ -2746,13 +2998,60 @@ def _guardar_del_puente(request: Request, archivo: UploadFile, carpeta: str):
 @app.post("/api/reuniones/miniatura/{n}")
 async def reuniones_subir_miniatura(request: Request, n: int):
     from . import reuniones
-    if (rechazo := _llave_del_agente(request)) is not None:
+    de, rechazo = _quien_es_el_agente(request)
+    if rechazo is not None:
         return rechazo
     try:
-        reuniones.guardar_miniatura(n, await request.body())
+        reuniones.guardar_miniatura(n, await _cuerpo(request, reuniones.TOPE_MINIATURA), de)
+    except _Demasiado:
+        return _demasiado(reuniones.TOPE_MINIATURA)
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
     return JSONResponse({"ok": True})
+
+
+# ── Subir una grabación desde otra máquina (decisión 545) ──
+#
+# Sólo el agente que la grabó. La llave se mira antes de leer nada del cuerpo.
+
+
+async def _subir(request: Request, tope: int, hacer) -> JSONResponse:
+    from . import reuniones_subida as subida
+    de, rechazo = _quien_es_el_agente(request)
+    if rechazo is not None:
+        return rechazo
+    try:
+        cuerpo = await _cuerpo(request, tope)
+        # En su hilo: escribir y comprobar gigas pararía el bucle, terminal incluida.
+        return JSONResponse(await run_in_threadpool(hacer, subida, de, cuerpo))
+    except _Demasiado:
+        return _demasiado(tope)
+    except subida.Rechazo as exc:
+        return JSONResponse(exc.datos, status_code=exc.codigo)
+
+
+@app.post("/api/reuniones/subida/{id_}/plan")
+async def reuniones_subida_plan(request: Request, id_: str):
+    def hacer(subida, de, cuerpo):
+        try:
+            datos = reuniones_mod.entender(cuerpo)
+        except ValueError:
+            datos = None
+        return subida.plan(de, id_, datos.get("archivos") if isinstance(datos, dict) else None)
+    from . import reuniones_subida
+    return await _subir(request, reuniones_subida.TOPE_PLAN, hacer)
+
+
+@app.post("/api/reuniones/subida/{id_}/parte")
+async def reuniones_subida_parte(request: Request, id_: str, ruta: str = "", desde: int = 0):
+    from . import reuniones_subida
+    return await _subir(request, reuniones_subida.PARTE,
+                        lambda subida, de, cuerpo: subida.parte(de, id_, ruta, desde, cuerpo))
+
+
+@app.post("/api/reuniones/subida/{id_}/cerrar")
+async def reuniones_subida_cerrar(request: Request, id_: str):
+    return await _subir(request, 1024, lambda subida, de, _: subida.cerrar(de, id_))
 
 
 @app.get("/navegante")
@@ -2882,7 +3181,7 @@ def orquestador_audio(audio: UploadFile = File(...)):
     from . import transcribir
 
     try:
-        texto = orquestador.transcribir_audio(audio.file.read(), audio.filename or "audio.webm")
+        texto = orquestador.transcribir_audio(audio.file.read(orquestador.LIMITE_AUDIO + 1), audio.filename or "audio.webm")
     except (ValueError, transcribir.SinTranscriptor, transcribir.NoSeEntendio) as exc:
         return JSONResponse({"ok": False, "error": str(exc)})
     return JSONResponse({"ok": True, "texto": texto})
@@ -2906,7 +3205,8 @@ def api_voz(audio: UploadFile = File(...), idioma: str = Form("es"), origen: str
     medidas: dict = {"origen": transcribir.origen_valido(origen), "resultado": "fallo"}
     t0 = time.perf_counter()
     try:
-        texto = transcribir.dictado(audio.file.read(), audio.filename or "audio.webm", idioma, medidas)
+        # El archivo y no sus bytes: hasta 200 MB, que van de disco a disco.
+        texto = transcribir.dictado(audio.file, audio.filename or "audio.webm", idioma, medidas)
         medidas["resultado"] = "ok"
         medidas["caracteres"] = len(texto)
         respuesta = {"ok": True, "texto": texto}
@@ -2917,6 +3217,10 @@ def api_voz(audio: UploadFile = File(...), idioma: str = Form("es"), origen: str
             # No haber oído palabras (una tos, una puerta) no es un fallo: el
             # modo voz pregunta y sigue escuchando en vez de pausarse (C-0286).
             respuesta["nada"] = True
+        elif medidas.get("guardado"):
+            # Que sepa que no lo perdió y dónde está (C-0621).
+            respuesta["error"] += (f". Tu audio está guardado {transcribir.DICTADO_CADUCA_DIAS} días en "
+                                   f"{config.HUB_HOME / 'voz' / medidas['guardado']}")
     medidas["ms_total"] = round((time.perf_counter() - t0) * 1000)
     print(transcribir.linea_de_medidas(medidas), flush=True)
     return JSONResponse({**respuesta, "medidas": {k: v for k, v in medidas.items() if k != "caracteres"}})
@@ -4098,6 +4402,301 @@ def api_pulso_trabajo(notas: str = ""):
         con.close()
 
 
+@app.get("/ventanita")
+def ventanita(request: Request):
+    """«Agentes» a solas, para la ventana flotante (529). Lo pide todo por
+    `/api/agentes`, como la hoja de Trabajo."""
+    return _vista(request, "ventanita.html", {"titulo": "Agentes", "rail": {}})
+
+
+@app.get("/api/agentes")
+def api_agentes():
+    """El panel «Agentes» de Trabajo (C-0604). Lo pide mientras se mira."""
+    con = conexion()
+    try:
+        return api.agentes(con)
+    finally:
+        con.close()
+
+
+@app.get("/api/agentes/apagar")
+def api_agentes_plan(clave: str = ""):
+    """Qué caería al apagar una cosa: lo que se enseña antes de confirmar."""
+    try:
+        return {"ok": True, **recursos.plan_de_apagado(clave)}
+    except (recursos.NoSeApaga, recursos.NoSePuede, OSError) as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+@app.post("/api/agentes/apagar")
+async def api_agentes_apagar(request: Request):
+    """Apaga lo que el dueño vio y confirmó, y nada más (526)."""
+    cuerpo = await _objeto_json(request)
+    try:
+        # Fuera del bucle: espera hasta cuatro segundos a que se vaya.
+        return {"ok": True, **await run_in_threadpool(
+            recursos.apagar, str(cuerpo.get("clave") or ""), firma=str(cuerpo.get("firma") or ""),
+            todo=cuerpo.get("todo") is True)}
+    except (recursos.NoSeApaga, recursos.NoSePuede, OSError) as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+@app.post("/api/agentes/quedarse")
+async def api_agentes_quedarse(request: Request):
+    """«Que se quede», o que ya no (526)."""
+    cuerpo = await _objeto_json(request)
+    con = conexion()
+    try:
+        recursos.quedarse(con, str(cuerpo.get("clave") or ""), cuerpo.get("si") is not False)
+        return {"ok": True}
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
+    finally:
+        con.close()
+
+
+@app.post("/api/agentes/reparto")
+async def api_agentes_reparto(request: Request):
+    """Cuánta RAM y cuántos hilos les deja a sus sesiones de Claude (530)."""
+    cuerpo = await _objeto_json(request)
+
+    def entero(clave: str) -> int | None:
+        valor = cuerpo.get(clave)
+        if valor is not None and (not isinstance(valor, int) or isinstance(valor, bool)):
+            raise reparto.NoSePuede("Eso no es una cantidad.")
+        return valor
+
+    def hacer():
+        con = conexion()
+        try:
+            return reparto.poner(con, ram_mb=entero("ram_mb"), hilos=entero("hilos"), aunque=cuerpo.get("aunque") is True)
+        finally:
+            con.close()
+
+    try:
+        # systemd puede tardar unos segundos
+        return {"ok": True, "nota": await run_in_threadpool(hacer)}
+    except reparto.Apretado as exc:
+        return {"ok": False, "confirma": True, "error": str(exc)}
+    except reparto.NoSePuede as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+@app.get("/equipos")
+def pantalla_equipos(request: Request):
+    """El organigrama de las sesiones (531). Todo lo pide `equipos.js`."""
+    return _vista(request, "equipos.html", {"titulo": "Equipos", "seccion": "equipos", "ancho_completo": True})
+
+
+@app.get("/api/equipos")
+def api_equipos():
+    con = conexion()
+    try:
+        return api.organigrama(con)
+    finally:
+        con.close()
+
+
+@app.post("/api/equipos")
+async def api_equipos_guardar(request: Request):
+    """El organigrama entero, como lo dejó el dueño (531)."""
+    cuerpo = await _objeto_json(request)
+
+    def reflejar(con):
+        if nombre_sesion.proyectar(con):
+            _mirar_tmux(con, "poner los nombres")
+
+    def hacer():
+        con = conexion()
+        try:
+            d = reparto.guardar(con, cuerpo)
+            # Ya está guardado: si lo que sigue falla, lo repite el latido.
+            for paso in (mensajeria.publicar, reparto.pesar, semana.publicar, cupo.publicar, reflejar):
+                try:
+                    paso(con)
+                except Exception as exc:  # noqa: BLE001
+                    print(f"[web] tras guardar el organigrama: {exc}", flush=True)
+            return {"ok": True, "version": d["version"]}
+        except equipos.NoVale as exc:
+            return {"ok": False, "error": str(exc)}
+        finally:
+            con.close()
+
+    # `pesar` le habla a systemd, que puede tardar.
+    return await run_in_threadpool(hacer)
+
+
+@app.post("/api/equipos/cumplir")
+async def api_equipos_cumplir(request: Request):
+    """Si las sesiones hacen caso al organigrama: «no», «observa» o «aplica» (532).
+
+    🔴 Encenderlo, sólo desde la PC, igual que `declara`: es algo que corre en
+    todas sus sesiones, y al aplicar cambia qué mensajes aceptan."""
+    modo = (await _objeto_json(request)).get("modo")
+    if modo not in ("no", "observa", "aplica"):
+        return {"ok": False, "error": "Eso no se entiende."}
+    if modo != "no" and not _desde_casa(request):
+        return {"ok": False, "error": "Esto sólo se enciende desde la PC donde corre el hub."}
+
+    def hacer():
+        con = conexion()
+        try:
+            if modo == "no":
+                ajustes_claude.quitar("equipos")
+            else:
+                # Antes el archivo que el freno: sin él, aplicar lo niega todo.
+                mensajeria.publicar(con, estrena=True)
+                ajustes_claude.poner("equipos", aplica=modo == "aplica")
+            return {"ok": True}
+        except (ajustes_claude.NoSeEntiende, OSError) as exc:
+            return {"ok": False, "error": str(exc)}
+        finally:
+            con.close()
+
+    # Al encender se le pregunta la versión a `claude`, que puede no contestar.
+    return await run_in_threadpool(hacer)
+
+
+@app.post("/api/semana")
+async def api_semana(request: Request):
+    """El límite general de la semana de Claude, o si se les dice a sus sesiones (533).
+
+    🔴 Empezar a decírselo, sólo desde la PC, como `cumplir`: es un hook en
+    todas sus sesiones."""
+    cuerpo = await _objeto_json(request)
+    avisa = cuerpo.get("avisa")
+    if avisa is True and not _desde_casa(request):
+        return {"ok": False, "error": "Esto sólo se enciende desde la PC donde corre el hub."}
+
+    def hacer():
+        con = conexion()
+        try:
+            if isinstance(avisa, bool):
+                # Antes el archivo que el hook, para que no empiece callado.
+                semana.publicar(con)
+                ajustes_claude.poner("semana") if avisa else ajustes_claude.quitar("semana")
+            elif isinstance(cuerpo.get("parar"), bool):
+                semana.parar(con, cuerpo["parar"])
+                semana.publicar(con)
+            elif not {"blando", "duro"} <= cuerpo.keys():
+                return {"ok": False, "error": "Eso no se entiende."}
+            else:
+                semana.poner(con, semana.TODO, cuerpo["blando"], cuerpo["duro"])
+                semana.publicar(con)
+            return {"ok": True}
+        except (semana.NoVale, ajustes_claude.NoSeEntiende, OSError) as exc:
+            return {"ok": False, "error": str(exc)}
+        finally:
+            con.close()
+
+    # Al encender se le pregunta la versión a `claude`, que puede no contestar.
+    return await run_in_threadpool(hacer)
+
+
+@app.post("/api/cupo")
+async def api_cupo(request: Request):
+    """Si se frena al subagente que no cabe en la memoria (539). 🔴 Encenderlo,
+    sólo desde la PC, como `cumplir`."""
+    avisa = (await _objeto_json(request)).get("avisa")
+    if not isinstance(avisa, bool):
+        return {"ok": False, "error": "Eso no se entiende."}
+    if avisa and not _desde_casa(request):
+        return {"ok": False, "error": "Esto sólo se enciende desde la PC donde corre el hub."}
+
+    def hacer():
+        con = conexion()
+        try:
+            cupo.publicar(con)      # antes que el hook, para que no empiece callado
+            ajustes_claude.poner("cupo") if avisa else ajustes_claude.quitar("cupo")
+            return {"ok": True}
+        except (ajustes_claude.NoSeEntiende, OSError) as exc:
+            return {"ok": False, "error": str(exc)}
+        finally:
+            con.close()
+
+    # Al encender se le pregunta la versión a `claude`, que puede no contestar.
+    return await run_in_threadpool(hacer)
+
+
+@app.post("/api/juego")
+async def api_juego(request: Request):
+    """«Voy a jugar» y «Ya terminé» (538). Desde cualquier aparato suyo: no
+    cierra nada, y se quita solo."""
+    si = (await _objeto_json(request)).get("si")
+    if not isinstance(si, bool):
+        return {"ok": False, "error": "Eso no se entiende."}
+
+    def hacer():
+        con = conexion()
+        try:
+            juego.poner(con, si)
+            cupo.publicar(con)
+            try:
+                if si and not reparto.puede_hilos():
+                    return "Listo: aparto memoria para tu juego. El procesador no se le puede limitar aquí."
+                if si:
+                    reparto.asegurar_grupo()        # sin lanzador no existe, y los hilos no se limitarían (547)
+                reparto.cumplir(con, ya=True)
+                return ""
+            except reparto.NoSePuede:
+                return "Listo: aparto memoria para tu juego. El procesador no se le puede limitar aquí."
+            except OSError:     # lo repite el latido
+                return "Guardado. Lo del procesador se pone en cuanto conteste el sistema."
+        finally:
+            con.close()
+
+    try:
+        return {"ok": True, "nota": await run_in_threadpool(hacer)}
+    except juego.NoSePuede as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+@app.post("/api/vigilancia")
+async def api_vigilancia(request: Request):
+    """Qué hace el hub si una sesión se pasa de su RAM (536). 🔴 Subirlo, sólo
+    desde la PC; bajarlo o apagarlo, desde cualquier sitio."""
+    modo = (await _objeto_json(request)).get("modo")
+
+    def hacer():
+        con = conexion()
+        try:
+            orden = reparto.VIGILAR
+            sube = modo in orden and orden.index(modo) > orden.index(reparto.vigilancia(con))
+            if sube and not _desde_casa(request):
+                return {"ok": False, "error": "Esto sólo se enciende desde la PC donde corre el hub."}
+            # Al subir, primero lo que puede fallar: nunca cerrar sin poder decirlo.
+            # Al bajar, primero dejar de cerrar.
+            if sube:
+                ajustes_claude.poner("ram")
+            reparto.poner_vigilancia(con, modo)
+            if modo == "apagado":
+                ajustes_claude.quitar("ram")
+            return {"ok": True}
+        except (equipos.NoVale, ajustes_claude.NoSeEntiende, OSError) as exc:
+            return {"ok": False, "error": str(exc)}
+        finally:
+            con.close()
+
+    # Al encender se le pregunta la versión a `claude`, que puede no contestar.
+    return await run_in_threadpool(hacer)
+
+
+@app.post("/api/agentes/declara")
+async def api_agentes_declara(request: Request):
+    """Pone o quita el hook y la regla del hub en Claude Code (528).
+
+    🔴 Poner, sólo desde la PC: es añadir algo que corre en todas sus
+    sesiones. Quitar, desde cualquier sitio, como lo experimental (489)."""
+    si = (await _objeto_json(request)).get("si") is True
+    if si and not _desde_casa(request):
+        return {"ok": False, "error": "Esto sólo se pone desde la PC donde corre el hub."}
+    try:
+        limpio = ajustes_claude.poner() if si else ajustes_claude.quitar("encendido")
+        return {"ok": True, "aviso": "Tu hub.md se queda en las reglas de Claude Code: lo habías cambiado." if limpio is False else ""}
+    except (ajustes_claude.NoSeEntiende, OSError) as exc:
+        return {"ok": False, "error": str(exc)}
+
+
 @app.get("/api/sesion/{session}/ventanas")
 def api_ventanas(session: str, slot: int | None = None):
     """🔴 Pasa por `api.py` y ya no por `tmux` a pelo.
@@ -4250,10 +4849,28 @@ async def api_editar_ventana(session: str, indice: int, request: Request):
         return {"ok": True, "aviso": texto} if ok else {"ok": False, "error": texto}
     try:
         if cuerpo.get("nombre"):
-            tmux.renombrar_ventana(session, indice, cuerpo["nombre"])
+            await run_in_threadpool(_renombrar, session, indice, str(cuerpo["nombre"]))
     except (tmux.DestinoInvalido, RuntimeError) as exc:
         return {"ok": False, "error": str(exc)}
     return {"ok": True}
+
+
+def _renombrar(session: str, indice: int, nombre: str) -> None:
+    """La ventana y, si es de un Claude, su sesión (534). Y vuelve a mirar tmux,
+    para que el árbol no siga con el de antes hasta el siguiente latido."""
+    con = conexion()
+    try:
+        nombre_sesion.renombrar(con, session, indice, nombre)
+        _mirar_tmux(con, "renombrar")
+    finally:
+        con.close()
+
+
+def _mirar_tmux(con: sqlite3.Connection, tras: str) -> None:
+    try:
+        snapshotter.un_ciclo(con)
+    except Exception as exc:  # noqa: BLE001 — ya está hecho; lo que falla al mirar se dice (regla 21)
+        print(f"[web] tras {tras}, la muestra falló: {exc}", flush=True)
 
 
 # Código de cierre propio (4000-4999 es de la aplicación): el destino de la
@@ -4967,8 +5584,8 @@ def panel_accion(
                     None if accion == "ocultar_sesion" else panel["window_idx"],
                 )
         elif accion == "renombrar_ventana" and nombre.strip():
-            # Renombra la VENTANA de tmux, no el slot: en la bandeja todavía no
-            # hay slot al que ponerle nombre. Ya existía por JSON —el doble clic
+            # Renombra la ventana de tmux y, si es de un Claude, su sesión (534);
+            # nunca el slot, que en la bandeja todavía no hay. Ya existía por JSON —el doble clic
             # en las pestañas de /trabajo—, pero la edición en línea del
             # panorama es un formulario y necesita una entrada por POST.
             #
@@ -4979,9 +5596,8 @@ def panel_accion(
             if panel:
                 # Como cerrar: un tmux caído se dice, no es un 500 (C-0107).
                 try:
-                    tmux.renombrar_ventana(
-                        panel["session"], panel["window_idx"], nombre.strip()
-                    )
+                    nombre_sesion.renombrar(con, panel["session"], panel["window_idx"], nombre.strip())
+                    _mirar_tmux(con, "renombrar")
                 except (tmux.DestinoInvalido, RuntimeError) as exc:
                     return _volver(destino, f"No se pudo renombrar: {exc}")
     finally:
@@ -5520,10 +6136,9 @@ async def api_secretario_adjuntar(archivo: UploadFile = File(...), pegado: str =
 
     # Antes de leerlo a memoria: lo que no va a entrar no se lee.
     if (archivo.size or 0) > intercambio.LIMITE:
-        return JSONResponse({"ok": False, "error": f"pasa del límite de {intercambio.tamano(intercambio.LIMITE)}"},
-                            status_code=400)
+        return JSONResponse({"ok": False, "error": _pasa_del_limite()}, status_code=400)
     try:
-        r = conversacion.guardar_adjunto(archivo.filename or "archivo", await archivo.read(), pegado=bool(pegado))
+        r = conversacion.guardar_adjunto(archivo.filename or "archivo", await archivo.read(intercambio.LIMITE + 1), pegado=bool(pegado))
     except ValueError as exc:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
     return JSONResponse({"ok": True, **r})

@@ -25,7 +25,7 @@ import json
 import sqlite3
 from pathlib import Path
 
-from . import encargos, entrevistador, estilos
+from . import encargos, entrevistador, estilos, mensajeria
 
 # El mismo modo que el entrevistador, y por lo mismo: ver allí.
 MODO = entrevistador.MODO
@@ -190,7 +190,7 @@ def acotar(carpeta: Path) -> None:
     conf.mkdir(parents=True, exist_ok=True)
     patron = "//" + str(carpeta).lstrip("/").rstrip("/") + "/**"
     (conf / "settings.json").write_text(
-        json.dumps({
+        json.dumps(mensajeria.cerrar({
             "permissions": {
                 "allow": [
                     f"Edit({patron})",
@@ -215,7 +215,7 @@ def acotar(carpeta: Path) -> None:
                     "Bash(grep:*)", "Bash(rg:*)", "Bash(find:*)",
                 ],
             }
-        }, ensure_ascii=False, indent=2) + "\n",
+        }), ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
     agentes.confiar(carpeta)

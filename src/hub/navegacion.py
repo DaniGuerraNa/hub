@@ -55,6 +55,7 @@ SECCIONES: tuple[dict, ...] = (
     {"clave": "ideas", "nombre": "Ideas y tareas", "corto": "Ideas", "icono": "lapiz", "pantallas": (
         _p("/tablero", "tablero", "Tablero", "lapiz"),
         _p("/orquestador", "orquestador", "Orquestador", "agente"),
+        _p("/equipos", "equipos", "Equipos", "enlace"),
     )},
     {"clave": "salud", "nombre": "Salud", "icono": "escudo", "pantallas": (
         _p("/maquina", "maquina", "Máquina", "equipo"),

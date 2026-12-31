@@ -600,7 +600,7 @@ def _desatendido(medidas: dict[str, dict]) -> list[dict]:
     # desinstalado eso enseñaba su último «bien» justo cuando no se puede
     # entrar. El SAI se mide aparte, cada minuto: no marca la vuelta.
     vuelta = max((m.get("medido_en") or "" for k, m in medidas.items()
-                  if not k.startswith("ups.")), default="")
+                  if not k.startswith(("ups.", "win."))), default="")
 
     def vieja(clave: str) -> bool:
         m = medidas.get(clave)

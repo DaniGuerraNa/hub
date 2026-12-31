@@ -946,7 +946,7 @@ def pedir_relevo(con: sqlite3.Connection, texto: str, *, origen: str, enlace: st
         return i
     from .. import orquestador, reuniones
     try:
-        if reuniones.agente().get("vivo"):
+        if reuniones.agente_que_abre().get("vivo"):
             reuniones.pedir_abrir(orquestador.RUTA_RELEVO)
             resultado, ok = "pedido al agente de Windows que le abra sus asuntos en la PC", True
         else:

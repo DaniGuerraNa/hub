@@ -91,12 +91,14 @@ y abre `http://localhost:8787` en tu PC. Entras como si estuvieras delante,
 sin alta ni interruptor: no es un agujero, porque quien tiene SSH ya tiene una
 shell en esa máquina.
 
-## Lo que todavía no funciona entre dos máquinas
+## Lo que cambia entre dos máquinas
 
-- **Reuniones** necesita su agente de Windows en la misma máquina que el hub:
-  con el hub aparte no graba las llamadas de tu PC.
+- **Reuniones** graba las llamadas de tu PC con su agente instalado en ella y
+  las sube al hub («Grabar en otro Windows», en la guía de Reuniones). Que
+  empiece y pare sola hay que encenderlo ahí, en la fila de ese Windows.
 - **El relevo del secretario** —abrirte en la PC lo que sólo tú puedes hacer
-  ahí— se queda en «Te espera», dentro de su pantalla.
+  ahí— se queda en «Te espera» mientras no elijas ese Windows en Reuniones,
+  «Las pantallas que te abre el hub, en».
 - **El diagnóstico de Windows** del secretario («me salió una pantalla azul»)
   revisa la máquina del hub, no tu PC.
 - **Si la máquina entera se cae, nadie avisa**: el aviso de «hub callado» lo

@@ -1426,3 +1426,78 @@ def test_en_el_telefono_al_ocultar_la_nota_la_terminal_ocupa_su_hueco(chromium, 
     alto = pagina.evaluate("document.querySelector('.centro').getBoundingClientRect().height")
     assert alto == pytest.approx(m["alto"] * 0.6, abs=1), alto   # el 60vh de siempre, con la nota debajo
     contexto.close()
+
+
+@pytest.mark.parametrize("ancho", [390, 1200])
+@_con_tmux
+def test_el_panel_de_la_nota_se_queda_como_se_dejo_al_recargar(chromium, ancho):
+    """C-0636: se plegaba, se guardaba, y la carga siguiente —cambiar de
+    proyecto es una— lo volvía a abrir. Con los botones que hay en cada ancho:
+    en el teléfono, el del «⋯»."""
+    base, navegador = chromium
+    contexto = navegador.new_context(viewport={"width": ancho, "height": 844}, is_mobile=ancho < 700,
+                                     has_touch=ancho < 700, locale="es-ES")
+    pagina = contexto.new_page()
+    errores = []
+    pagina.on("pageerror", lambda e: errores.append(str(e)))
+    estado = """() => ({
+      seVe: !!document.querySelector('#taller > .nota').offsetParent,
+      guardada: localStorage.getItem('hub.sinNota'),
+      pulsados: [...document.querySelectorAll('[data-alternar-nota]')].map(b => b.getAttribute('aria-pressed')) })"""
+    alternar = "() => [...document.querySelectorAll('[data-alternar-nota]')].find(b => b.offsetParent).click()"
+
+    def cargar():
+        pagina.goto(base + "/trabajo", wait_until="load")
+        pagina.wait_for_selector("#marco .xterm-screen")
+        return pagina.evaluate(estado)
+
+    def bien(e, se_ve):
+        assert e["seVe"] is se_ve, e
+        assert e["guardada"] == ("false" if se_ve else "true"), e
+        assert set(e["pulsados"]) == {"true" if se_ve else "false"}, e
+
+    bien(cargar(), True)
+    pagina.evaluate(alternar)
+    bien(pagina.evaluate(estado), False)
+    bien(cargar(), False)
+    bien(cargar(), False)       # ni a la segunda
+    pagina.evaluate(alternar)
+    bien(cargar(), True)
+    assert not errores, errores
+    contexto.close()
+
+
+def test_un_archivo_que_no_cabe_se_rechaza_con_su_motivo_y_no_con_un_corte(chromium):
+    """C-0637: la web contesta sin recibirlo. El navegador, que aún lo está
+    mandando, tiene que leer el mensaje y no «no se pudo conectar»."""
+    base, navegador = chromium
+    pagina = navegador.new_page()
+    pagina.goto(base + "/guia", wait_until="load")
+    for _ in range(3):   # y la conexión queda en condiciones para lo siguiente
+        r = pagina.evaluate("""async () => {
+          const f = new FormData(); f.append('archivo', new File([new Uint8Array(90 * 1024 * 1024)], 'grande.bin'));
+          const r = await fetch('/api/terminal/adjuntar', { method: 'POST', body: f });
+          return [r.status, (await r.json()).error, (await fetch('/api/salud')).status];
+        }""")
+        assert r == [400, "son 90,0 MB y el límite son 64,0 MB", 200]
+
+
+@_con_tmux
+def test_en_la_terminal_lo_que_no_cabe_se_dice_sin_mandarlo(chromium):
+    """El navegador no enseña la respuesta hasta acabar de subir: por http, 80 MB
+    a 8 MB/s son diez segundos para oír que no cabía (C-0637)."""
+    base, navegador = chromium
+    pagina = navegador.new_page()
+    mandados = []
+    pagina.on("request", lambda r: mandados.append(r.url) if r.url.endswith("/adjuntar") else None)
+    pagina.goto(base + "/trabajo", wait_until="load")
+    # Con la terminal ya conectada: al abrirse limpia ese mismo aviso.
+    pagina.wait_for_function("(document.querySelector('#marco .xterm-rows')?.textContent || '').trim()", timeout=15_000)
+    pagina.evaluate("""() => {
+      const dt = new DataTransfer(); dt.items.add(new File([new Uint8Array(65 * 1024 * 1024)], 'grande.bin'));
+      const campo = document.getElementById('adjuntar-archivo');
+      campo.files = dt.files; campo.dispatchEvent(new Event('change'));
+    }""")
+    pagina.wait_for_function("document.getElementById('estado').textContent.includes('grande.bin')", timeout=5_000)
+    assert pagina.text_content("#estado") == "no se adjuntó grande.bin: pasa del límite de 64 MB"
+    assert not mandados, mandados

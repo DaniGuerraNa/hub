@@ -35,7 +35,8 @@ import time
 import traceback
 from datetime import datetime, timezone
 
-from .. import copia_base, reloj
+from .. import avisos as avisos_hub
+from .. import copia_base, db, reloj
 from ..db import transaccion
 from . import asuntos
 from . import avisos, consultas, conversacion, disparadores, memoria, motor, piezas, recordatorios, sesiones, triaje
@@ -395,6 +396,8 @@ def una_vuelta(con: sqlite3.Connection, parar: threading.Event | None = None) ->
     # Lo que su Claude dejó en el Intercambio (543): mirar una carpeta del hub.
     paso("archivo del puente", disparadores.por_archivo_del_puente)
     paso("consultas", consultas.atender)
+    # Lo que el relé deja para la app: una sesión que le pregunta (542).
+    paso("avisos del hub", avisos_del_hub)
     # Lo que dejaron sus proyectos en su cola (387): antes de la cuenta, para
     # que una pregunta suya salga en el globo en esta misma vuelta.
     paso("de proyectos", de_proyectos.recoger)
@@ -421,6 +424,29 @@ def una_vuelta(con: sqlite3.Connection, parar: threading.Event | None = None) ->
     # Lo que sólo vive aquí se copia una vez al día, como `hub.db` (regla dura 1).
     # Una vez por racha si falla (C-0417), no en cada vuelta.
     paso("copia", copia_diaria)
+
+
+def avisos_del_hub(con: sqlite3.Connection) -> None:
+    """Manda a la app lo que `hub-canal` dejó en su cola (C-0629, decisión 542).
+
+    La pregunta de una sesión ya salió por Telegram: aquí sólo la app, y sin
+    ningún aparato apuntado no es un fallo. La salud del equipo sale sólo por
+    aquí, así que lleva la cadena entera, con Telegram de respaldo."""
+    hub = db.conectar()
+    try:
+        for a in avisos_hub.cola_app(hub):
+            app = next((c for c in avisos.cadena() if c.id == "webpush"), None)
+            if not a["de_sesion"]:
+                salio = avisos.intentar(con, a["texto"], "aviso del hub", reintenta=True, titulo="Tu hub", enlace="/maquina")
+            elif app is None or app.disponible():
+                salio = "sin app"
+            else:
+                salio = avisos.intentar(con, a["texto"], "aviso del hub", reintenta=True, solo=("webpush",),
+                                        titulo="Una sesión te pregunta", enlace="/trabajo")
+            if salio:
+                avisos_hub.salio_app(hub, a["clave"], a["desde"])
+    finally:
+        hub.close()
 
 
 def aviso_de_prueba(con: sqlite3.Connection) -> str | None:

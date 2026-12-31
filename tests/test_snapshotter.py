@@ -292,7 +292,7 @@ def test_apunta_que_conversacion_de_claude_corre_en_cada_panel_si_el_proceso_viv
     for i, d in enumerate((vivo, muerto, raro)):
         (carpeta / f"{i}.json").write_text(json.dumps(d))
     (carpeta / "roto.json").write_text("{")
-    monkeypatch.setattr(orquestador, "_sesiones_de_claude", lambda: carpeta)
+    monkeypatch.setattr(orquestador, "sesiones_de_claude", lambda: carpeta)
 
     assert snapshotter.claude_por_panel() == {"%7": vivo["sessionId"]}
 
@@ -319,7 +319,7 @@ def test_un_panel_que_ensena_un_trabajo_en_segundo_plano_apunta_a_la_conversacio
     # El trabajo se escribe DESPUÉS de la ventana: el orden de lectura no decide.
     for nombre, d in (("a", ventana), ("b", huerfana), ("c", muerto), ("d", trabajo)):
         (carpeta / f"{nombre}.json").write_text(json.dumps(d))
-    monkeypatch.setattr(orquestador, "_sesiones_de_claude", lambda: carpeta)
+    monkeypatch.setattr(orquestador, "sesiones_de_claude", lambda: carpeta)
 
     assert snapshotter.claude_por_panel() == {"%1": trabajo["sessionId"],
                                               "%2": huerfana["sessionId"]}

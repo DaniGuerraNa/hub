@@ -23,8 +23,9 @@ _FORMATO = (
     "#{pane_current_path}\t#{pane_title}\t#{pane_current_command}\t#{pane_active}\t"
     # El nombre de la ventana y si lo puso alguien (C-0479): con ellos el
     # muestreo nombra la ventana igual que la pestaña (`etiqueta_de_ventana`).
-    # Al final, para no mover los de antes.
-    "#{window_name}\t#{automatic-rename}"
+    # Al final, para no mover los de antes. Delante, la marca de quien le puso
+    # el nombre de su sesión (`nombre_sesion`, C-0610).
+    "#{@hub_nombre}\t#{window_name}\t#{automatic-rename}"
 )
 
 # Claude Code antepone un glifo de estado al título ("⠂ Continuar con los
@@ -118,9 +119,6 @@ _PUEDEN_CREAR_SERVIDOR = {"new-session", "new"}
 # El cgroup propio lo da `procesos` (decisión 344, que generaliza ésta). Aquí
 # sólo se envuelve lo que puede crear el servidor, con `run` y no con `Popen`:
 # tmux vuelve en el acto y su salida hace falta.
-_PREFIJO_DESASIR = procesos.PREFIJO_SCOPE
-
-
 def _hay_donde_desasir() -> bool:
     return procesos.puede_desasir()
 
@@ -137,7 +135,7 @@ def _correr(args: list[str], entrada: str | None = None) -> str:
     # otra orden lo re-parenta.
     desasida = args and args[0] in _PUEDEN_CREAR_SERVIDOR and _hay_donde_desasir()
     if desasida:
-        orden = [*_PREFIJO_DESASIR, *orden]
+        orden = [*procesos.prefijo_scope(), *orden]
 
     try:
         salida = subprocess.run(
@@ -336,6 +334,7 @@ def listar_paneles(incluir_espejos: bool = False) -> list[dict]:
                 # principio (revisor de C-0479).
                 "nombre_ventana": campos[-2] if len(campos) > 9 else "",
                 "a_mano": len(campos) > 9 and campos[-1] == "0",
+                "marca": campos[-3] if len(campos) > 10 else "",
             }
         )
     return paneles
@@ -354,7 +353,7 @@ _FORMATO_VENTANA = (
     # El panel activo y el servidor: con ellos se cierra la ventana (396), y
     # salen de la misma llamada que el índice. Al final, para no mover los de
     # antes. El servidor es su época, la misma cadena que `servidor()` (C-0581).
-    "#{pane_id}\t" + _FORMATO_EPOCA
+    "#{pane_id}\t" + _FORMATO_EPOCA + "\t#{@hub_nombre}"
 )
 
 
@@ -371,7 +370,7 @@ _PREFIJOS_DEL_HUB = ("agente:", "mantenedor:")
 
 
 def etiqueta_de_ventana(nombre: str, a_mano: bool, titulo: str, cwd: str,
-                        comando: str, dados: Iterable[str] = ()) -> str:
+                        comando: str, dados: Iterable[str] = (), marcada: bool = False) -> str:
     """El nombre visible de una ventana: la única puerta (C-0479, decisión 454).
 
     Lo pone el dueño o nadie. Si la renombró él, manda su nombre; si no, el
@@ -390,11 +389,17 @@ def etiqueta_de_ventana(nombre: str, a_mano: bool, titulo: str, cwd: str,
     un nombre del dueño; los fijos de sus propias ventanas (`_NOMBRES_DEL_HUB`)
     van siempre. Sobra cuando ya no quede ninguna ventana abierta antes de
     C-0479. Un dueño que renombre una ventana justo con el nombre de
-    su slot verá el título: es el precio, y es raro.
+    su slot verá el título: es el precio, y es raro. `marcada` lo evita: el
+    nombre es el de su sesión y se sabe que lo puso él (C-0610).
     """
-    if a_mano and nombre and not _lo_puso_el_hub(nombre, dados):
+    if a_mano and nombre and (marcada or not _lo_puso_el_hub(nombre, dados)):
         return nombre
     return inferir_etiqueta(titulo, cwd, comando)
+
+
+def lo_puso_el(nombre: str, dados: Iterable[str] = ()) -> bool:
+    """Si ese nombre de ventana lo escribió el dueño, y no el hub ni un programa."""
+    return bool(nombre) and nombre not in SHELLS and not _lo_puso_el_hub(nombre, dados)
 
 
 def _lo_puso_el_hub(nombre: str, dados: Iterable[str] = ()) -> bool:
@@ -424,7 +429,8 @@ def listar_ventanas(session: str, dados: dict[int, Iterable[str]] | None = None)
         automatico = campos[7] != "0" if len(campos) > 7 else True
         idx = int(indice) if indice.isdigit() else 0
         suyos = {session, *((dados or {}).get(idx) or ())}
-        etiqueta = etiqueta_de_ventana(nombre, not automatico, titulo, cwd, comando, suyos)
+        marcada = len(campos) > 11 and bool(campos[11])
+        etiqueta = etiqueta_de_ventana(nombre, not automatico, titulo, cwd, comando, suyos, marcada)
         ventanas.append(
             {
                 "indice": idx,
@@ -438,7 +444,7 @@ def listar_ventanas(session: str, dados: dict[int, Iterable[str]] | None = None)
                 # reescribe cada pocos segundos. El renombrado funcionaba y
                 # parecía roto, que es la peor combinación.
                 "etiqueta": etiqueta,
-                "renombrada": not automatico and bool(nombre) and not _lo_puso_el_hub(nombre, suyos),
+                "renombrada": not automatico and bool(nombre) and (marcada or not _lo_puso_el_hub(nombre, suyos)),
                 "ancho": int(campos[8]) if len(campos) > 8 and campos[8].isdigit() else None,
                 "cwd": cwd,
                 "pane_id": campos[9] if len(campos) > 9 else "",
@@ -692,6 +698,34 @@ def panel_de_sesion(session: str) -> str:
 def renombrar_ventana(session: str, indice: int, nombre: str) -> None:
     validar_sesion(session)
     _correr(["rename-window", "-t", f"={session}:{int(indice)}", literal(nombre)])
+
+
+def poner_nombre(pane_id: str, nombre: str) -> str:
+    """El nombre de una sesión, en su ventana, y cómo le quedó: tmux escapa
+    algunos signos. Por el panel y no por el índice, que tmux reasigna."""
+    validar_panel(pane_id)
+    # `--`: un nombre que empieza por guion no es una opción.
+    _correr(["rename-window", "-t", pane_id, "--", literal(nombre)])
+    return _correr(["display-message", "-p", "-t", pane_id, "#{window_name}"]).rstrip("\n")
+
+
+def marcar_nombre(pane_id: str, marca: str) -> None:
+    """De qué sesión es el nombre que lleva la ventana (`nombre_sesion`)."""
+    validar_panel(pane_id)
+    _correr(["set-option", "-w", "-t", pane_id, "@hub_nombre", marca])
+
+
+def soltar_nombre(pane_id: str) -> None:
+    """La ventana vuelve a llamarse como diga lo que corre dentro."""
+    validar_panel(pane_id)
+    _correr(["set-option", "-w", "-t", pane_id, "automatic-rename", "on"])
+    quitar_marca(pane_id)
+
+
+def quitar_marca(pane_id: str) -> None:
+    """El nombre se queda, pero ya no es el de una sesión."""
+    validar_panel(pane_id)
+    _correr(["set-option", "-w", "-u", "-t", pane_id, "@hub_nombre"])
 
 
 class ServidorDistinto(RuntimeError):

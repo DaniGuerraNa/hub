@@ -216,7 +216,13 @@ pregunta. Las acciones que se pueden conceder son una lista cerrada
 **Avisos.** Con el canal en marcha, al dueño le llegan avisos cortos de una
 lista cerrada: una sesión parada preguntando, una sesión quieta, el hub sin
 latido y, en la salud del equipo, temperatura, disco y corte de luz. El aviso
-dice que pasa algo, **nunca el contenido**: eso se lee en el hub.
+dice que pasa algo, **nunca el contenido**: eso se lee en el hub. Una sesión que
+termina haciéndote una pregunta se dice como pregunta, no como «quieta».
+
+Si te llegan demasiados, pon `solo_preguntas: true` bajo `avisos:` en
+`canal.yml`: por Telegram sólo llega cuando una sesión te pregunta algo, y
+también a la app del hub si le diste permiso de avisar. La salud del equipo va
+a la app. Que el secretario se cayó sigue saliendo por Telegram.
 
 **Pánico.** Si no puedes entrar al hub, escribir `panico` al bot (sólo el
 dueño) reinicia `hub-web` y `hub-snapshotter`. Es lo único que se puede
@@ -261,6 +267,44 @@ ventana que estás mirando.
   vez**, y si pasan 30 minutos de la hora pedida (por ejemplo, la máquina
   estaba apagada) ya no se manda: se marca caducado con su motivo. Sólo
   funciona en ventanas que tienen slot.
+- **Agentes** — todas tus sesiones de Claude Code y Codex, y lo que dejaron
+  encendido. Se abre en la sesión de la ventana que miras; «Todas» las enseña
+  juntas, en grupos: te esperan, trabajando, con algo de fondo —Claude ya terminó su
+  turno, pero sigue corriendo algo que dejó— y libres. De cada una ves sus
+  subagentes, los que ya terminaron y cuánta memoria usa. Arriba, lo ocupado de
+  la memoria, el procesador y tu semana de Claude, y a qué velocidad se lee y se
+  escribe en el disco, en total y en cada sesión (en WSL, sólo el de Linux: lo
+  que mueve Windows no se ve). Con el ratón encima, lo libre. En **Encendido** está
+  todo por tipo —servidores, navegadores, scripts—, con su puerto y de quién
+  es. **Por revisar** es lo que ya no tiene quién responda: su sesión se cerró
+  o no se sabe quién lo abrió. Escribe un puerto en el buscador para saber
+  quién lo usa o si está **libre**. También salen los contenedores, las
+  **tareas programadas** (cron, los temporizadores del sistema y las de Windows
+  que alguien escribió, y lo que se abre al iniciar sesión en Windows; las de
+  programas instalados sólo se cuentan) y los
+  programas **de Windows** que usan un puerto, más los guiones que corren ahí
+  (Python, Node…) aunque no usen ninguno. Eso se mira cada diez minutos y
+  sólo se enseña: un contenedor se para en Servicios. De los puertos se miran
+  los TCP, no los UDP que usan algunos juegos.
+  **Apagar**: el botón de cada cosa, que pregunta antes. Le pide que termine y,
+  si no se va, lo dice: el hub no fuerza nada. Si un guion la sostiene, puede
+  volver a encenderla; por eso te deja apagarlo todo junto. No se apagan desde
+  aquí las sesiones de Claude, los servicios del sistema ni lo de un proyecto
+  con «no tocar nunca». **Que se quede** saca de «Por revisar» algo que quieres
+  dejar encendido, hasta que se apague.
+  **Que cada sesión diga para qué enciende cada cosa**: el botón «Ponerlo», al
+  final de «Encendido», sólo desde la PC del hub. Añade a tu Claude Code una
+  regla (`~/.claude/rules/hub.md`) y un apunte automático en `settings.json`,
+  del que guarda antes una copia. Se apunta la descripción de cada orden, sus
+  puertos y sus guiones, nunca la orden. Vale para las sesiones que abras
+  después. «Quitarlo» lo deja como estaba.
+  **Sacarla en una ventanita**: el botón de arriba a la derecha, estando en
+  «Todas». Flota sobre cualquier programa, sin instalar nada, en Chrome o Edge
+  de la computadora. Sus botones la dejan en barrita —las cifras, cuántas te esperan o
+  trabajan y cuántos subagentes corren entre todas—, en lista o en lista con
+  detalle, y también se estira a mano. El navegador la cierra cuando la página
+  del hub que la abrió cambia: vuelve sola con tu primer clic en la siguiente.
+  Si la cierras tú, no vuelve. Lo mismo, a página completa: `/ventanita`.
 
 ## Archivos y comandos preparados
 
@@ -359,6 +403,147 @@ pregunta; una terminal normal no cuenta).
 También se le puede
 pedir al secretario («trabaja la idea 3»): te deja la solicitud y, al
 aprobarla, vale como tu sí.
+
+## Equipos — quién lleva a quién entre tus sesiones
+
+**Dónde:** [Equipos](/equipos), en el grupo Agentes del menú.
+
+Un organigrama de tus sesiones de Claude Code. Tú arriba; debajo la
+**Coordinación**, que es el hub y no una sesión; y luego tus equipos, cada uno
+con su **líder** (la estrella) y los suyos.
+
+- **Formar equipos**: arrastra una sesión de «Sin equipo» a un equipo, o a un
+  hueco para crear otro con ella de líder. Desde el teléfono, tócala y elige.
+- **Quién le escribe a quién**: cada sesión habla con su líder, y nadie más.
+  Para que dos se hablen, arrastra el puntito de una hasta la otra. Empieza la
+  de donde sale la flecha y la otra puede contestar; al tocar la línea eliges que
+  puedan empezar las dos. También puedes conectarla con un equipo entero.
+- **Prioridad**: arrastra el equipo por su nombre a otra franja. «Va primero»
+  recibe más procesador cuando no alcanza para todas; si sobra, no se nota.
+- **Tocar un equipo o una sesión** abre lo suyo: nombre, líder, color, papel,
+  memoria y límites. Se le **dicen** a esa sesión; el hub no la para.
+- **Cambiarle el nombre a una sesión**: tócala y escribe encima del suyo. Es el mismo
+  en todo el hub, también en su pestaña y en el árbol de Trabajo, y lo conserva
+  aunque Claude cambie de título o la cierres y la reabras con `--resume`. Vale
+  igual renombrar la pestaña con doble clic o desde tmux. Claude Code lo toma en tu
+  siguiente mensaje a esa sesión, y si la llamas de otra forma con `/rename`, manda ése. Déjalo vacío para volver al de
+  Claude. Con `/clear` se conserva sólo si la Coordinación no está apagada.
+- **La memoria** la reparte el hub entre las que trabajan (abajo, «Un límite para
+  todas»). Si fijas una cantidad, va de arriba abajo: lo de Claude, entre los
+  equipos; lo de cada equipo, entre sus sesiones.
+- **Una sesión cerrada** conserva su sitio, a trazos: vuelve a él si la reabres
+  con `--resume`. Con `/clear`, la conversación nueva hereda el sitio.
+- **Deshacer** sale abajo tras cada cambio.
+
+**Que tus sesiones le hagan caso.** Viene apagado: sin encenderlo, tus sesiones no saben de equipos ni de papeles. La prioridad sí cuenta desde el principio: reparte la memoria.
+Por eso la caja puede decir «Repartiendo» con esto apagado: son dos cosas aparte.
+En el dibujo, «5,6 de 10 GB» es lo que usa una sesión y lo que le toca ahora; una
+parada dice sólo lo que usa, porque no entra al reparto hasta que trabaja.
+Toca «Coordinación» y elige, desde la PC del hub:
+
+- **Sólo avisar**: cada sesión sabe su equipo y con quién habla. No
+  se impide nada; en «Mensajes» queda quién le escribió a quién y si no tocaba,
+  sin el texto.
+- **Aplicar**: además, un mensaje entre dos que no conectaste no sale, y los que
+  sí llegan sin pedirte permiso. Como mucho doce por hora entre dos sesiones.
+  Una sesión habla siempre con sus propios subagentes.
+
+Vale al momento, también en las sesiones abiertas. Añade un apunte automático a
+tu `~/.claude/settings.json` y guarda antes una copia; «Apagado» lo deja como
+estaba. Las sesiones de Codex y los agentes que lanza el hub no salen aquí.
+
+**Un límite para todas, y el hub lo reparte.** En «Coordinación» pones cuánta
+memoria le dejas a Claude. Él lo divide entre las sesiones que están
+trabajando en ese momento, según la prioridad de su equipo: «Va primero» pesa 3,
+«Normal» 2 y «Puede esperar» 1. Una que trabaja sola se lo lleva todo. No es una
+sesión de Claude: es una regla fija, no gasta tu límite y no juzga qué tarea
+merece más. Si quieres que una lleve otra cosa, sube su prioridad o fíjale una
+cantidad al tocarla.
+
+Si tu hub corre en Windows (WSL), cuenta la PC entera: ahí mismo ves cuánta usa
+Windows, cuánta usa Linux de verdad, cuánta tiene reservada sin usar —que está
+libre, aunque el Administrador de tareas la enseñe como ocupada— y cuánta cabe
+para Claude. Al abrir un juego, las partes encogen solas, y al cerrarlo vuelven.
+Eso no cierra nada: por Windows sólo se cierra algo si le quedan menos de 2 GB en
+dos medidas seguidas, una por minuto. Lo que fijas a mano no encoge.
+
+**«Voy a jugar»**, ahí mismo y en la ventanita de Agentes: mientras dure, Claude no
+pasa de un tercio del procesador, se les pide a tus sesiones que no abran nada en Windows, y se apartan hasta 10 GB para tu juego antes de
+que lo abras. No cierra nada. Se quita con «Ya terminé», o solo: a los cinco minutos
+de cerrar el juego, o si en dos horas no se ve ninguno. La pantalla dice qué juego
+está siguiendo; si no es un juego, quítalo tú. Si a tu Linux le falta systemd de
+usuario, sólo se aparta la memoria: el procesador no se puede limitar, y lo dice. Sólo mientras está encendido mira el
+hub qué programa usa la tarjeta gráfica. Sale sólo si tu hub corre en Windows (WSL).
+
+En un Linux sin Windows debajo —un servidor, por ejemplo— cuenta lo que queda libre
+de verdad, con tus otros servicios encendidos: si una base de datos ocupa la mitad,
+a tus sesiones se les dice menos. En una máquina pequeña las partes van en décimas de GB.
+
+Cada sesión sabe lo que le toca **antes** de empezar, y puede preguntarlo con
+`python -P -m hub.cupo`.
+
+- **Subagentes**: no hay un número máximo. Lo que pesa es lo que abren, no ellos,
+  así que cada sesión lanza los que necesite. En «Coordinación» ves cuántos tiene
+  cada una y la memoria que usan. El siguiente no arranca, y se le dice por qué, en
+  dos casos: si la sesión ya se pasó de su memoria y no sobra (o de la que tú le
+  fijaste; con la vigilancia en *Nada* esto no se mira), o si a la máquina le queda
+  menos de un 10 % (o 1,5 GB, lo que sea más), o menos de 3 GB a la PC entera. En una
+  máquina pequeña piden menos: el 20 % de su memoria. Y el primero de una sesión
+  arranca siempre, para que nunca se quede sin poder trabajar. Los
+  agentes de dentro de un workflow no pasan por ese freno: van con el tope de
+  Claude Code, 16 a la vez. Se apaga con «¿Freno al
+  que no quepa en la memoria?» en No.
+- **Memoria**, en «Si una se pasa de su RAM»: *Nada*, *Avisarle* (viene así) o
+  *Cerrar*. Al 80 % de su parte se le dice, con lo que más ocupa. Con *Cerrar*, si se
+  pasa y falta para las demás, el hub cierra lo que más ocupe de lo suyo, y le dice
+  qué fue y por qué; si sobra, no pasa nada. Si lo sostiene un guion, cierra el
+  guion con todo lo suyo: si no, lo volvería a levantar. Por lo mismo, si marcas
+  «Que se quede» un servidor de un guion que abre varios, no cierra ninguno. La cantidad que le fijas tú a una sesión
+  o a un equipo se cierra al pasarla, sobre o no. Nunca cierra a Claude, ni un
+  servicio, ni lo que marcaste «Que se quede», ni lo de un proyecto con «no tocar
+  nunca» o de una sesión que trabaja en él; sí lo de uno con «preguntar antes»: encenderlo es tu sí. Ahí mismo
+  sale lo último que cerró. No cuenta la caché de archivos, que se suelta sola.
+
+**Hasta dónde llega tu semana de Claude**, también en «Coordinación»: un límite
+blando y uno duro, en porcentaje, para todas. Al tocar una sesión puedes ponerle
+otro, y si se lo dices en su chat («soft limit 60, hard limit 65») lo apunta ella
+misma y vale hasta que la semana se reinicie o hagas `/clear`. Manda lo último que dijiste.
+
+Con «¿Se lo digo a tus sesiones?» en **Sí** —viene así, aunque lo de los equipos
+esté apagado—, cada una sabe al empezar cuánto va y qué margen
+tiene, para planear con eso; y se le avisa cinco puntos antes de cada límite, al
+llegar y si se pasa del duro. Se le dice, no se le frena. Con el límite en **100 %** no
+hay aviso antes de tiempo: se les dice que sigan hasta el final. «Al reiniciarse la semana» elige si
+siguen con la nueva o **se paran**: lo saben desde ese momento, y a la hora guardan, detienen a sus
+subagentes y te dicen qué falta. Vale un día. La cifra es la mayor vista esta
+semana; si usas un reinicio gratis, el hub lo nota en cuanto una sesión que ya estaba abierta vuelve a contestar. Si pone «Sin cifra», nadie la está apuntando: hace falta una barra de
+estado que la guarde en `~/.claude/ultimo-uso.json`, como la del kit de
+orquestación. Si no la tienes, pídesela a Claude: «haz que mi barra de estado guarde en
+`~/.claude/ultimo-uso.json` todo lo que recibe». Mientras no la haya, el límite se guarda
+pero ninguna sesión se entera.
+
+**Cuánto le dejas a Claude**, en el mismo sitio o en la hoja Agentes: memoria e
+hilos para todas tus sesiones juntas. Viene sin tope. Al ponerlo, las que tienes
+abiertas entran solas a los pocos segundos, sin interrumpirse, y las que abras
+después también, desde un slot o a mano. De las que ya estaban no cuenta lo que
+ocupaban hasta entonces: sólo lo que pidan desde ahí. Al llegar al tope van todas más lentas; no
+se cierra nada. Si ya usan más de lo que pides, te lo dice y lo confirmas. Para
+quitarlo, súbelo hasta «Sin tope». Vuelve a ponerse solo tras reiniciar la máquina.
+Quedan fuera las del propio hub y las que abras con `CLAUDE_SIN_TECHO=1`.
+
+Hace falta un Linux con systemd de usuario, que es quien lo hace cumplir. Si el tuyo
+no lo tiene —un contenedor, o un WSL sin systemd—, ahí mismo te lo dice; el reparto
+y los avisos funcionan igual. En Ubuntu 22.04 y parecidos el sistema sólo deja limitar
+la memoria: los hilos no se ofrecen, y «Voy a jugar» sólo aparta memoria. En una
+máquina de 2 GB no se ofrece un tope de memoria: con menos, Claude no podría trabajar.
+Y las que abras por SSH no entran si lo tuyo se apaga al desconectarte (lo dice
+**Salud**, «Seguir vivo sin terminal»): se cerrarían contigo.
+
+**Lo que se añade a tu Claude Code.** Al instalar y al actualizar, el hub pone los
+apuntes de la semana, los subagentes y la memoria, una sola vez y diciéndotelo. Hacen
+falta `python3` y Claude Code 2.1.183 o más nuevo; «Aplicar» pide el 2.1.295. Si no
+están, no toca nada y te dice por qué: lo intenta otra vez en la siguiente
+actualización, o lo enciendes tú aquí. Tus otros ajustes se quedan como están.
 
 ## Talleres — ver trabajar a tus sesiones
 

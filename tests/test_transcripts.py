@@ -401,3 +401,25 @@ def test_sin_usage_la_ocupacion_es_none_en_vez_de_cero(tmp_path):
         _user("u1", "hola"),
     ])
     assert transcripts.ultima_ocupacion(ruta) is None
+
+
+@pytest.mark.parametrize("texto, pregunta", [
+    ("Quedó listo.\n\n¿Lo publico?", True),
+    ("¿Lo publico?\n\nNo corre prisa.", True),
+    ("¿Lo publico?\n\nUno.\n\nDos.\n\nTres.", False),
+    ("Quedó listo en https://x.example/?a=1 y en `si?no:x`.", False),
+    ("Corre esto:\n\n```\necho ¿qué?\n```", False),
+])
+def test_se_sabe_si_una_sesion_acabo_preguntando(tmp_path, texto, pregunta):
+    import json
+
+    def linea(contenido, **mas):
+        return json.dumps({"type": "assistant", "message": {"role": "assistant", "content": contenido, **mas}}) + "\n"
+
+    ruta = tmp_path / "s.jsonl"
+    ruta.write_text(linea([{"type": "text", "text": texto}], stop_reason="end_turn"), encoding="utf-8")
+    assert transcripts.acaba_preguntando(ruta) is pregunta
+    ruta.write_text(ruta.read_text(encoding="utf-8") + linea([{"type": "tool_use", "name": "Bash", "input": {}}], stop_reason="tool_use"), encoding="utf-8")
+    assert transcripts.acaba_preguntando(ruta) is False, "sigue trabajando"
+    ruta.write_text(linea([{"type": "tool_use", "name": "AskUserQuestion", "input": {}}], stop_reason="tool_use"), encoding="utf-8")
+    assert transcripts.acaba_preguntando(ruta) is True, "un menú sin contestar"

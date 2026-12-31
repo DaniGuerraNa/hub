@@ -102,7 +102,8 @@ if en_sala "cd '$CASA/hub' && bash scripts/arrancar.sh" > "$SALA/arrancar.log" 2
     codigo=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PUERTO$ruta" || true)
     [ "$codigo" = "200" ] && bien "$ruta → 200" || mal "$ruta → ${codigo:-sin respuesta}"
   done
-  curl -s "http://127.0.0.1:$PUERTO/guia" | grep -q 'id="informes-fallos"' && bien "la Guía enseña «Informes de fallos»" \
+  guia=$(curl -s "http://127.0.0.1:$PUERTO/guia" || true)   # guardada antes, sin tubería (C-0638)
+  grep -q 'id="informes-fallos"' <<<"$guia" && bien "la Guía enseña «Informes de fallos»" \
     || mal "la Guía no enseña «Informes de fallos»"
   en_sala "cd '$CASA/hub' && bash scripts/arrancar.sh --parar" >/dev/null 2>&1 && bien "parado"
 else

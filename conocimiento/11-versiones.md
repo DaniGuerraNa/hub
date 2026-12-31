@@ -127,7 +127,8 @@ dice cómo.)
 🔴 **Las copias de tus bases no las pone en su sitio nunca**: hacerlo
 pisaría lo que hayas escrito desde entonces. Casi nunca hacen falta; si el hub
 de antes no arranca con la base como quedó, cómo usarlas está en `INSTALAR.md`,
-«Volver a la versión anterior».
+«Volver a la versión anterior». Si vas a la 0.31.0 o a una anterior, hay ahí un paso
+previo: quitar el tope de tus sesiones y lo que el hub añadió a tu Claude Code.
 
 ## Dónde está «la carpeta del hub»
 

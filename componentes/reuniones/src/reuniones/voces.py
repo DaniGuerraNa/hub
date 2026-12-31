@@ -64,6 +64,20 @@ def _tuberia():
     return tuberia
 
 
+def soltar() -> None:
+    """Libera la GPU: el modelo local que resume la quiere entera."""
+    global _TUBERIA
+    if _TUBERIA is None:
+        return
+    _TUBERIA = None
+    import gc
+
+    import torch
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()      # si no, torch se la guarda para él
+
+
 def _onda(audio: Path):
     """El audio en memoria, mono y a 16 kHz, decodificado con `av` (lee WAV y Opus).
 
@@ -88,9 +102,21 @@ def _onda(audio: Path):
     return {"waveform": torch.from_numpy(onda).unsqueeze(0), "sample_rate": 16000}
 
 
-def turnos(audio: Path) -> list[dict]:
+def _onda_unida(tomas_: list[tuple[Path, float]]):
+    """Varias tomas en una sola onda, cada una en su segundo y silencio entre
+    medias: separadas a la vez, la misma persona es la misma voz en todas."""
+    import torch
+
+    ondas = [(round(desfase * 16000), _onda(ruta)["waveform"]) for ruta, desfase in tomas_]
+    entera = torch.zeros(1, max(d + o.shape[1] for d, o in ondas))
+    for d, o in ondas:
+        entera[:, d:d + o.shape[1]] = o
+    return {"waveform": entera, "sample_rate": 16000}
+
+
+def turnos(audio: "Path | list[tuple[Path, float]]") -> list[dict]:
     """Quién habla y cuándo: `[{ini, fin, voz}]`, con la etiqueta cruda del modelo."""
-    salida = _tuberia()(_onda(audio))
+    salida = _tuberia()(_onda_unida(audio) if isinstance(audio, list) else _onda(audio))
     # pyannote 4 devuelve un objeto con `.speaker_diarization`; el 3, la anotación.
     anotacion = getattr(salida, "exclusive_speaker_diarization", None) \
         or getattr(salida, "speaker_diarization", None) or salida
@@ -125,11 +151,12 @@ def asignar(segs: list[dict], turnos_: list[dict]) -> list[dict]:
 
 def separar(c: Path) -> list[dict]:
     """Separa las voces de una reunión ya transcrita y reescribe su transcripción."""
-    from .comprimir import audio
+    from . import tomas
 
-    pista = audio(c, "reunion")
-    if not pista:
+    pistas = tomas.de(c, "reunion")
+    if not pistas:
         raise SinSeparar("no hay pista de la reunión")
+    pista = pistas[0][0] if len(pistas) == 1 else pistas
     segs = carpeta.leer(c / "transcripcion.json") or []
     nuevos = asignar([{**s, "quien": "Yo" if s.get("quien") == "Yo" else "Reunión"} for s in segs],
                      turnos(pista))

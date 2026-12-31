@@ -27,6 +27,15 @@ Restart=always
 # Más que los otros: si Telegram no responde, reintentar cada diez segundos no lo
 # trae antes y sólo llena el registro de ruido.
 RestartSec=30
+# Un tope de memoria, para que una fuga no se lleve la de toda la máquina
+# (C-0637, decisión 546). Proporcional a la que haya. Sin `MemoryHigh`: frena en
+# vez de matar y deja el servicio vivo y sordo. Al llegar al tope muere sólo el
+# proceso que se pasó: si es un hijo, el servicio sigue (`continue`; con el
+# `stop` de omisión caería entero), y si es éste, `Restart` lo levanta. Se
+# cambia sin tocar este archivo: conocimiento/06-problemas.md.
+MemoryMax=25%
+MemorySwapMax=0
+OOMPolicy=continue
 
 [Install]
 WantedBy=default.target
