@@ -234,13 +234,67 @@ _ANCHO_MINIMO_REGLA = 10
 # La 2.1.354 lo escribe de otra forma (C-0596, medido el 21-dic): «Trust this
 # repository…?», «Yes, I trust this repository…» y el pie en minúsculas. Por
 # eso se compara sin mayúsculas: pasar un menú por alto es pulsar «No, exit».
-_MARCAS_MENU = ("enter to confirm", "esc to cancel", "yes, i trust this ")
+#
+# «esc to exit» es el pie de /rewind, medido en 2.1.354 (C-0639).
+_MARCAS_MENU = ("enter to confirm", "esc to cancel", "esc to exit", "yes, i trust this ")
+_OPCION_MARCADA = re.compile(r"^\s*❯\s*(\d+)\.\s")
+
+
+def _de_corrido(pantalla: str) -> str:
+    """La pantalla en una sola línea, para buscar en ella frases enteras.
+
+    🔴 A ancho de teléfono Claude Code parte el pie de sus menús. Medido a 40 y a
+    44 columnas con la 2.1.354 (C-0639): el de una pregunta con opciones queda
+    «… · Esc» y, debajo, «to cancel». Buscando línea a línea no había menú, el
+    panel pasaba por listo y un Enter habría elegido la primera opción.
+    """
+    return " ".join(pantalla.split())
+
+
+def _donde_cabe_un_menu(pantalla: str) -> str:
+    """La parte de la pantalla en la que un menú puede estar abierto.
+
+    Claude Code pinta sus menús EN LUGAR del cuadro de escribir, no encima. Así
+    que con el cuadro a la vista —su borde, un «❯» justo debajo y otro borde
+    cerrándolo— lo de arriba es la conversación y lo de dentro lo ha escrito una
+    persona: ahí «esc to cancel» es una cita. Sólo queda lo que haya debajo.
+    Medido en 2.1.354 con las dos vistas, con y sin barra de estado, de 34 a 100
+    columnas (C-0639): permiso, pregunta, /model, /rewind, /resume y confianza.
+
+    🔴 Si no se reconoce el cuadro, vale la pantalla entera: ante la duda es un
+    menú, porque lo contrario es pulsar la primera opción de una pregunta. Y es
+    duda un «❯ 4. …» entre dos rayas: puede ser la opción marcada de un menú
+    cerrado por debajo con otra raya, y ahí cuenta también lo de dentro.
+    """
+    lineas = pantalla.splitlines()
+    fin = max((i for i, l in enumerate(lineas) if _es_regla(l)), default=0)
+    inicio = next((i for i in range(fin - 1, 0, -1)
+                   if lineas[i].strip().startswith(MARCA_LISTO)), None)
+    if inicio is None or not _es_borde_superior(lineas[inicio - 1]):
+        return pantalla
+    if _OPCION_MARCADA.match(lineas[inicio]):
+        return "\n".join(lineas[inicio:])
+    return "\n".join(lineas[fin + 1:])
 
 
 def menu_abierto(pantalla: str) -> bool:
-    """Si Claude Code enseña un menú en vez del cuadro de entrada."""
-    pantalla = pantalla.lower()
-    return any(m in pantalla for m in _MARCAS_MENU)
+    """Si Claude Code enseña un menú en vez del cuadro de entrada.
+
+    No todos llevan pie: «Switch model?», medido en 2.1.354, son sólo sus dos
+    opciones, y el panel pasaba por listo. Sin el cuadro de escribir a la vista,
+    una opción numerada con el «❯» y la siguiente debajo también son un menú."""
+    donde = _donde_cabe_un_menu(pantalla)
+    seguido = _de_corrido(donde).lower()
+    return any(m in seguido for m in _MARCAS_MENU) or (donde == pantalla and _opciones_con_marca(donde))
+
+
+def _opciones_con_marca(pantalla: str) -> bool:
+    lineas = pantalla.splitlines()
+    for i, linea in enumerate(lineas):
+        if (marca := _OPCION_MARCADA.match(linea)) and any(
+                re.match(rf"\s*{int(marca[1]) + 1}\.\s", x) for x in lineas[i + 1:i + 8]):
+            return True
+    return False
 
 
 def que_pregunta(pantalla: str) -> str:
@@ -251,6 +305,7 @@ def que_pregunta(pantalla: str) -> str:
     primera sesión que lo pide —en la del autor se aceptó hace meses y nunca se
     vio—, y aceptarlo es una decisión de la persona: el hub no lo contesta.
     """
+    pantalla = _de_corrido(pantalla)
     if "Bypass Permissions mode" in pantalla:
         return ("pide aceptar el modo sin permisos (sale una sola vez por máquina): "
                 "acéptalo en su terminal si estás de acuerdo")

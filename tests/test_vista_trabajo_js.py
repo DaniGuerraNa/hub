@@ -1315,6 +1315,24 @@ def test_una_ventana_del_arbol_de_la_misma_sesion_cambia_sin_recargar(tmp_path):
     assert '{"accion":"ventana","indice":2}' in r["tecleado"]
 
 
+@pytest.mark.parametrize("cortada_antes", [False, True], ids=["cambia y se corta", "se corta y cambia"])
+def test_al_reconectar_vuelve_a_la_ventana_que_se_estaba_viendo(tmp_path, cortada_antes):
+    """Volvía a la de la carga: la pestaña decía una y se escribía en otra."""
+    cambiar = "PROPIA.disparar('click', { preventDefault(){} });"
+    cortar = "__sockets[0].readyState = 3; __sockets[0].onclose({ code: 1006 });"
+    r = ejecutar(script_de("trabajo.html", CONTEXTO), tmp_path, {**PULSO, "/ventanas": DOS_VENTANAS}, previo="""
+      const [propia] = document.querySelectorAll('.ventana-item');
+      propia.dataset = { sesion: 'work', ventana: '2' };
+      globalThis.PROPIA = propia;
+    """, accion=f"""
+      const luego = setTimeout; globalThis.setTimeout = (f) => luego(f, 0);
+      __sockets[0].readyState = 1;
+      {cortar + cambiar if cortada_antes else cambiar + cortar}
+    """)
+    assert r["errores"] == []
+    assert r["sockets"] == ["ws://localhost/ws/terminal/work?ventana=1", "ws://localhost/ws/terminal/work?ventana=2"]
+
+
 def test_dictar_graba_transcribe_y_pega_sin_enter(tmp_path_factory):
     """Decisión 295: la voz va al cuadro de Claude Code como un pegado, y el
     Enter lo pone la persona después de leerlo."""

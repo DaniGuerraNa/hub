@@ -12,6 +12,7 @@ import re
 import shlex
 import socket
 import subprocess
+import termios
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -960,6 +961,12 @@ def _panel_activo_de(session: str) -> str | None:
     return primero[0].strip() if primero else None
 
 
+def panel_a_la_vista(session: str) -> str | None:
+    """El panel que enseña ahora mismo esa sesión, o `None` si no se puede saber."""
+    validar_sesion(session)
+    return _panel_activo_de(session)
+
+
 def titulo_panel(pane_id: str) -> str | None:
     """El `pane_title` crudo, con su glifo de estado. None si el panel murió.
 
@@ -999,6 +1006,58 @@ def comando_de_panel(pane_id: str) -> str:
         ).strip()
     except (TmuxNoDisponible, RuntimeError):
         return ""
+
+
+def modo_de_entrada(pane_id: str) -> dict | None:
+    """Cómo lee ahora lo que se teclea el programa de ese panel. Sólo lee.
+
+    `None` si no se puede saber, que no es lo mismo que «no hay nada raro».
+
+    🔴 Se le pregunta al terminal (`tcgetattr` de su tty), no a tmux ni a xterm.
+    La señal que parecía obvia, si el programa pidió el pegado con marcas, no
+    distingue nada: tmux 3.4 se lo declara al navegador siempre y
+    `#{bracket_paste_flag}` sale vacío. Medido el 30-dic con programas reales
+    (C-0639):
+
+        cat, input() de python, una shell que arranca   canónico, con eco
+        read -s, sudo, getpass, ssh-keygen              canónico, SIN eco: una clave
+        bash en su prompt, python, vim, less            ni canónico ni eco
+
+    En modo canónico el terminal de Linux junta el renglón él mismo y tira lo
+    que pase de 4.095 bytes. Dentro de un `ssh` el tty de aquí está siempre en
+    crudo: una clave que pida la otra máquina no se ve.
+
+    `historial`: líneas que se ha subido en el modo de copia de tmux, o `None` si
+    no está abierto. Con él abierto, lo tecleado no llega al programa.
+    `pid`: el del panel.
+    """
+    validar_panel(pane_id)
+    try:
+        crudo = _correr(["display-message", "-p", "-t", pane_id,
+                         "#{pane_id}\t#{pane_tty}\t#{alternate_on}\t#{pane_in_mode}\t#{scroll_position}\t#{pane_pid}"])
+    except (TmuxNoDisponible, RuntimeError):
+        return None
+    # `rstrip` sólo del salto: los últimos campos pueden venir vacíos.
+    visto, tty, alterna, en_modo, subido, pid = (crudo.rstrip("\n").split("\t") + [""] * 6)[:6]
+    if visto != pane_id or not tty.startswith("/dev/"):
+        return None
+    try:
+        # `O_NOCTTY`: `hub-web` corre sin terminal propio, y abrir uno sin esto
+        # se lo daría. `O_NONBLOCK`: no quedarse esperando a nadie.
+        fd = os.open(tty, os.O_RDONLY | os.O_NOCTTY | os.O_NONBLOCK)
+        try:
+            locales = termios.tcgetattr(fd)[3]
+        finally:
+            os.close(fd)
+    except (OSError, termios.error):
+        return None
+    return {
+        "canonico": bool(locales & termios.ICANON),
+        "eco": bool(locales & termios.ECHO),
+        "pantalla_completa": alterna == "1",
+        "historial": (int(subido) if subido.isdigit() else 0) if en_modo not in ("", "0") else None,
+        "pid": int(pid) if pid.isdigit() else None,
+    }
 
 
 def panel_muerto(pane_id: str) -> bool:

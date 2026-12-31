@@ -36,6 +36,7 @@ carga nada de fuera.
 | `/api/paneles` | Los paneles de tmux del último muestreo |
 | `/api/buscar?q=` | Búsqueda sobre todo lo indexado |
 | `/api/sesiones` · `/api/sesion/<id>` | Sesiones de Claude Code y su contenido, ya filtrado |
+| `/api/sesion/<sesión de tmux>/ventana/<n>/entrada` | Qué acepta ahora esa ventana: si hay un agente listo, si pregunta algo, si piden una contraseña, si es un programa donde lo escrito es un texto. Sólo eso, nunca lo que hay en pantalla |
 | `/api/componentes` | Qué les falta a Navegante y Reuniones, paso a paso |
 
 ```bash

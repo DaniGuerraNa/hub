@@ -26,9 +26,11 @@ unas inventadas sería peor que no tenerlas: parecería que se comprueban.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
+from pathlib import Path
 
-from . import asistente, tmux
+from . import asistente, procesos, tmux
 
 
 @dataclass(frozen=True)
@@ -141,6 +143,17 @@ def cuadro(agente: Agente, pane_id: str) -> str:
     return ""
 
 
+# Lo que enseñan en el cuadro en vez de un pegado largo. Medido el 30-dic (C-0639):
+# Claude Code 2.1.354, «[Pasted text #1 +7 lines]» y «[Pasted text #2]»; Codex
+# 0.160.0, «[Pasted Content 1443 chars]».
+_PEGADO_RESUMIDO = re.compile(r"\[Pasted (?:text|Content)\b")
+
+
+def pegado_resumido(agente: Agente, pane_id: str) -> bool:
+    """Si el cuadro enseña un pegado resumido y no su texto."""
+    return bool(_PEGADO_RESUMIDO.search(" ".join(cuadro(agente, pane_id).split())))
+
+
 def listo(agente: Agente, pane_id: str) -> bool:
     """Si el cuadro de entrada está pintado y acepta texto."""
     if agente is CLAUDE:
@@ -160,3 +173,46 @@ def ocupado(agente: Agente, pane_id: str) -> bool:
     if not agente.marca_ocupado:
         return False
     return agente.marca_ocupado in tmux.capturar_panel(pane_id)
+
+
+# Dónde es un texto lo que se escribe, además de en un agente (C-0639, 551). Es
+# una lista CERRADA: en lo demás —`less`, `git log`, un menú de teclas— cada
+# letra es una orden, y desde fuera se parece a una shell: mismo modo del tty y
+# ni siquiera ocupa la pantalla entera (`less -X`).
+#
+# Medidos el 30-dic, con un texto pegado de verdad: bash, python, ipython, node,
+# psql, sqlite3, ssh y sftp, y mariadb sólo al otro lado de un ssh. 🔴 Sin medir,
+# por no estar instalados: zsh, fish, mosh, y mysql y mariadb en esta máquina.
+_DE_RENGLONES = frozenset({"psql", "mysql", "mariadb", "sqlite3"})
+# Lo que corra al otro lado no se ve desde aquí. Y pueden llevar un hijo suyo
+# delante (`ProxyCommand`) sin que sea un paginador.
+_CONEXIONES = frozenset({"ssh", "sftp", "mosh-client"})
+_INTERPRETE = re.compile(r"^(?:python[\d.]*|node|nodejs)$")
+# Con lo que un intérprete sigue esperando renglones. Cerrada también: `-c'…'` y
+# `--eval=…` llevan el programa pegado, y ése puede leer tecla a tecla.
+_SUELTAS = re.compile(r"^(?:-[iquBEIsSOPdvb]+|--interactive)$")
+
+
+def recibe_texto(modo: dict) -> bool:
+    """Si lo que corre ahí es de los sitios donde lo escrito es un texto.
+
+    `modo`: lo de `tmux.modo_de_entrada`. Lo que no se reconoce, no."""
+    if modo["canonico"]:
+        return modo["eco"]                # el terminal junta el renglón él mismo
+    if modo["eco"] or not modo["pid"]:
+        return False                      # `read -n1`: se queda con la primera letra
+    delante = procesos.en_primer_plano(modo["pid"])
+    if not delante:
+        return False
+    argv, solo = delante
+    nombre, resto = Path(argv[0]).name, argv[1:]
+    if nombre in _CONEXIONES:
+        return True
+    if not solo:
+        return False                      # `psql` con su paginador
+    if procesos.es_shell_a_secas(argv, tmux.SHELLS) or nombre in _DE_RENGLONES:
+        return True
+    # Un intérprete sin guion que correr. Con guion puede ser cualquier cosa.
+    if resto and Path(resto[0]).name in ("ipython", "ipython3"):
+        return nombre.startswith("python")
+    return bool(_INTERPRETE.match(nombre)) and all(_SUELTAS.match(a) for a in resto)

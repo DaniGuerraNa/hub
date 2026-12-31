@@ -42,6 +42,8 @@ pytestmark = pytest.mark.navegador
 SIN_ENLACE = {
     "/api/pregunta/{pregunta_id}": "la pide el relé, no una pantalla",
     "/api/sesion/{session_id}": "la pide el asistente con el id de un transcript",
+    "/api/sesion/{session}/ventana/{indice}/entrada":
+        "sólo al pulsar «Enviar» en el cuadro de texto de la terminal, que viene apagado (551)",
     "/reuniones/miniatura/{n}": "sólo se enseña con el agente de Windows latiendo hace segundos",
     "/archivos/abrir": "sólo existe con «Editar archivos» encendido, que viene apagado (489)",
     "/archivos/ver": "sólo existe con «Editar archivos» encendido, que viene apagado (489)",

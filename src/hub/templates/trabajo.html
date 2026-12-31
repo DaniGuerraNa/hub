@@ -157,7 +157,18 @@
   .teclas > button.mic { width:auto; }
   .teclas > .mic > .mic-seg { position:static; transform:none; padding:0; background:none; min-width:4ch; }
   @media (pointer: coarse) { .teclas { display:flex; } }
-  #lienzo-terminal:fullscreen > .teclas { position:absolute; left:0; right:0; }
+  /* El cuadro de texto y las teclas, en un mismo pie: a pantalla completa va
+     encima del teclado, y sueltos uno taparía al otro. */
+  .pie-term { flex-shrink:0; min-width:0; }
+  #lienzo-terminal:fullscreen > .pie-term { position:absolute; left:0; right:0; }
+  /* El cuadro de texto (551): sólo con el dedo, y si se enciende en el «⋯». */
+  .cuadro-term { display:flex; align-items:flex-end; gap:6px; padding:6px;
+                 background:var(--superficie); border-top:1px solid var(--borde); }
+  .cuadro-term > textarea { flex:1; min-width:0; min-height:44px; resize:none; }
+  .cuadro-term > button { flex:none; min-height:44px; }
+  .cuadro-term:not([hidden]) + .teclas { padding-top:0; border-top:0; }
+  .cuadro-term[hidden], .teclas > button[hidden] { display:none; }
+  @media not all and (pointer: coarse) { .menu-sesion .solo-dedo { display:none; } }
   /* Mientras se arrastra un archivo encima: que se vea dónde va a caer. */
   #lienzo-terminal.soltando { outline:2px dashed var(--acento); outline-offset:-4px; }
   #lienzo-terminal > #marco { flex:1; min-height:0; }
@@ -412,7 +423,9 @@
                        padding:3px 10px; border-radius:var(--r-nav); background:var(--elevado);
                        color:var(--texto-2); font-size:var(--letra-1); }
   #estado { cursor:pointer; }
-  #estado:empty, #aviso-cols[hidden] { display:none; }
+  #estado:empty, #aviso-cols[hidden], #aviso-cuadro[hidden] { display:none; }
+  #aviso-cuadro { color:var(--espera); padding-right:3px; }
+  #aviso-cuadro > button { flex:none; padding:2px 8px; font-size:var(--letra-1); color:var(--acento); }
   #aviso-cols { color:var(--espera); padding-right:3px; }
   #aviso-cols > button { padding:2px 8px; font-size:var(--letra-1); }
   /* A− 14 A+ como un solo control: los tres pertenecen a la misma decisión y
@@ -1077,6 +1090,10 @@ if (document.documentElement.dataset.barra === 'plegada') document.getElementByI
             <button type="button" class="sutil" data-fuente-paso="1" title="Aumentar la letra" aria-label="Aumentar la letra">A+</button>
           </div>
         </div>
+        {# El cuadro de texto de la terminal (551): por aparato, apagado de
+           fábrica y sólo donde se escribe con el dedo. #}
+        <button type="button" id="cuadro-interruptor" class="solo-dedo" role="switch" aria-checked="false"
+                title="Escribe tu mensaje en un cuadro, revísalo entero y mándalo con «Enviar»">{{ ui.icono('teclado', 15) }}Escribir en un cuadro<span class="interruptor" aria-hidden="true"></span></button>
         <button type="button" class="solo-tel" data-alternar-nota aria-pressed="true"
                 title="Mostrar u ocultar la nota del slot">{{ ui.icono('nota', 15) }}Nota del slot</button>
         {% if slot %}
@@ -1155,12 +1172,24 @@ if (document.documentElement.dataset.barra === 'plegada') document.getElementByI
         <div id="aviso-cols" role="status" hidden>{{ ui.icono('aviso', 14) }}<span data-aviso-cols></span>
           <button type="button" class="sutil" data-ajustar-cols
                   title="Bajar la letra hasta ver todas las columnas de tmux">Ajustar</button></div>
+        <div id="aviso-cuadro" role="status" hidden><span data-aviso-cuadro></span>
+          <button type="button" class="sutil" data-teclado-directo>Teclado directo</button></div>
       </div>
+      <div class="pie-term" id="pie-term">
+        {# Sin `name` ni formulario: nada de lo que se escriba aquí queda en el
+           historial del navegador. Puede ser una contraseña. #}
+        <div class="cuadro-term" id="cuadro-term" hidden>
+          <textarea id="cuadro-texto" rows="1" autocomplete="off" aria-label="Mensaje para la terminal"
+                    placeholder="Escribe tu mensaje…"></textarea>
+          <button type="button" class="cta" id="cuadro-enviar">Enviar</button>
+        </div>
       {# Las teclas que un teclado de móvil no tiene, y lo que en el
          escritorio se hace arrastrando: adjuntar una imagen. Dentro del
          envoltorio para que siga ahí a pantalla completa. Sólo en pantallas
          táctiles (CSS). #}
       <div class="teclas" id="teclas" role="toolbar" aria-label="Teclas especiales">
+        <button type="button" id="teclado-directo" aria-pressed="false" hidden
+                title="Escribir en la propia terminal: para contraseñas y programas a pantalla completa">{{ ui.icono('teclado', 15) }}<span data-teclado-texto>Teclado directo</span></button>
         <button type="button" data-tecla="esc">Esc</button>
         <button type="button" data-tecla="ctrl-c" title="Interrumpir">Ctrl+C</button>
         <button type="button" data-tecla="tab">Tab</button>
@@ -1173,6 +1202,7 @@ if (document.documentElement.dataset.barra === 'plegada') document.getElementByI
         <button type="button" id="adjuntar" title="Adjuntar una imagen: se escribe su ruta">{{ ui.icono('imagen', 15) }}Imagen</button>
         {{ ui.microfono(datos={'dictar': ''}, clase='', pista='Dictar: se escribe en la terminal sin enviarlo') }}
         <input type="file" id="adjuntar-archivo" accept="image/*" hidden>
+      </div>
       </div>
     </div>
     {# Confirmación de que el texto salió al portapapeles. Sin ella, copiar y no
@@ -1439,12 +1469,15 @@ if (document.documentElement.dataset.barra === 'plegada') document.getElementByI
 
 <script src="/static/xterm.js"></script>
 <script src="/static/addon-fit.js"></script>
+<script src="/static/cuadro-terminal.js"></script>
 <script>
 (function () {
   const SESION = {{ (session or '') | tojson }};
   // El servidor de tmux del muestreo con el que se pintó la página (396).
   const SERVIDOR = {{ (servidor if servidor is defined else none) | tojson }};
   const VENTANA = {{ ventana | tojson }};
+  // La que se está viendo. Aquí arriba porque `conectar()` la usa al arrancar.
+  let activa = VENTANA;
   // El slot que la cabecera está anunciando. Las pestañas lo necesitan
   // para poder decir cuáles NO son suyas.
   const SLOT = {{ (slot.id if slot else none) | tojson }};
@@ -1600,6 +1633,19 @@ if (document.documentElement.dataset.barra === 'plegada') document.getElementByI
   // marcado. Al elemento a pantalla completa no se le puede cambiar el tamaño.
   const lienzoTerm = document.getElementById('lienzo-terminal');
   const barraTeclas = document.getElementById('teclas');
+  const pieTerm = document.getElementById('pie-term');
+  const avisosTerm = document.querySelector('.avisos-term');
+  /* El cuadro de texto (551). `null` hasta que se monta, más abajo. Sin
+   * encenderlo, y siempre en una PC con ratón, `conCuadro()` dice que no y la
+   * terminal es la de antes, byte a byte. */
+  let cuadro = null, tecladoDirecto = false;
+  const conDedo = window.matchMedia('(pointer: coarse)');
+  const cuadroEncendido = () => !!cuadro && conDedo.matches && guardado.get('cuadroTexto', false) === true;
+  // Si es ahí donde se escribe ahora: con «Teclado directo» puesto, no.
+  const conCuadro = () => cuadroEncendido() && !tecladoDirecto;
+  // El foco, a la terminal; con el cuadro puesto se queda donde está, que
+  // quitárselo a media frase cerraría el teclado.
+  const enfocarTerminal = () => { if (!conCuadro()) term.focus(); };
   let dedoY = null, arrastre = 0;
 
   marcoTerm.addEventListener('touchstart', (e) => {
@@ -1881,6 +1927,7 @@ if (document.documentElement.dataset.barra === 'plegada') document.getElementByI
    * también encoge el viewport visual pero mucho menos. Sin él, desplazarse por
    * la página escondería el raíl a cada momento. */
   const vista = window.visualViewport;
+  let recolocarPie = () => {};
   if (vista) {
     let tecladoAbierto = false;
     const mirarTeclado = () => {
@@ -1910,18 +1957,21 @@ if (document.documentElement.dataset.barra === 'plegada') document.getElementByI
          * 257 px por encima de lo que se ve. Con el alto bien puesto y sin esto,
          * media terminal cae fuera de pantalla por arriba — que es justo lo que
          * él veía: «sí hace el resize al escribir pero no al abrir el teclado». */
-        /* La barra de teclas va justo encima del teclado, y el marco se
-         * queda con lo que sobra: si no, la taparía o ella al prompt. */
-        const barra = barraTeclas.offsetHeight || 0;
+        /* El pie —el cuadro y la barra de teclas— va justo encima del teclado,
+         * y el marco se queda con lo que sobra: si no, lo taparía o él al prompt. */
+        const barra = pieTerm.offsetHeight || 0;
         marcoTerm.style.setProperty('top', Math.round(vista.offsetTop) + 'px');
         marcoTerm.style.setProperty('bottom', 'auto');
         marcoTerm.style.setProperty('height', (util - barra) + 'px');
-        barraTeclas.style.setProperty('top', Math.round(vista.offsetTop + util - barra) + 'px');
+        pieTerm.style.setProperty('top', Math.round(vista.offsetTop + util - barra) + 'px');
+        // Lo que diga «Enviar» tiene que verse: arriba de lo visible, no de la hoja.
+        if (conCuadro()) avisosTerm.style.setProperty('top', Math.round(vista.offsetTop) + 6 + 'px');
       } else {
         marcoTerm.style.removeProperty('top');
         marcoTerm.style.removeProperty('bottom');
         marcoTerm.style.removeProperty('height');
-        barraTeclas.style.removeProperty('top');
+        pieTerm.style.removeProperty('top');
+        if (cuadroEncendido()) avisosTerm.style.removeProperty('top');
       }
       reajustar();
     };
@@ -1930,6 +1980,7 @@ if (document.documentElement.dataset.barra === 'plegada') document.getElementByI
      * viewport visual sin cambiar su alto, y sin esto el terminal se queda
      * dibujado donde estaba. */
     vista.addEventListener('scroll', mirarTeclado);
+    recolocarPie = mirarTeclado;
   }
 
   function reajustar() {
@@ -2225,16 +2276,48 @@ if (document.documentElement.dataset.barra === 'plegada') document.getElementByI
   const REMOTA_CERRADA = 'la terminal desde fuera está <strong>cerrada</strong> — '
     + '<a href="/acceso">ábrela en Acceso</a>';
   const SIN_APARATO = 'este aparato ya no está dado de alta en el hub · dalo de alta otra vez desde la PC';
+  /* Qué panel enseña ESTA terminal (C-0639). Lo sabe sólo el servidor, y va por
+   * su socket para no poder preguntar por la de otro aparato. Sólo lo pregunta el
+   * cuadro de texto, al enviar. */
+  const esperandoPanel = new Map();
+  let preguntaDePanel = 0;
+  function contestado(crudo) {
+    let d = null;
+    try { d = JSON.parse(crudo); } catch (e) { return; }
+    const listo = d && esperandoPanel.get(d.pregunta);
+    if (listo) listo(d.panel || null);
+  }
+  function panelALaVista() {
+    if (!ws || ws.readyState !== WebSocket.OPEN) return Promise.resolve(null);
+    const pregunta = ++preguntaDePanel;
+    ws.send(JSON.stringify({ accion: 'panel', pregunta }));
+    return new Promise(listo => {
+      const fin = (panel) => { clearTimeout(tarde); esperandoPanel.delete(pregunta); listo(panel); };
+      const tarde = setTimeout(fin, 4000, null);
+      esperandoPanel.set(pregunta, fin);
+    });
+  }
   function conectar() {
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
     let url = `${proto}://${location.host}/ws/terminal/${encodeURIComponent(SESION)}`;
-    if (VENTANA !== null) url += `?ventana=${VENTANA}`;
+    // La que se ve ahora, no la de la carga: al reconectar se volvía a aquélla con
+    // la pestaña diciendo otra, y se escribía donde no era.
+    const pedida = activa;
+    if (pedida !== null) url += `?ventana=${pedida}`;
     estado.textContent = intentos ? `reconectando (${intentos})…` : 'conectando…';
     ws = new WebSocket(url);
     ws.binaryType = 'arraybuffer';
 
-    ws.onopen = () => { intentos = 0; estado.textContent = ''; reajustar(); term.focus(); };
-    ws.onmessage = e => term.write(new Uint8Array(e.data));
+    ws.onopen = () => {
+      intentos = 0;
+      estado.textContent = '';
+      // Si tocaron otra pestaña mientras conectaba, `irA` no tenía a quién decírselo.
+      if (activa !== null && activa !== pedida) ws.send(JSON.stringify({ accion: 'ventana', indice: activa }));
+      reajustar();
+      enfocarTerminal();
+    };
+    // Bytes, la terminal; texto, lo que contesta el hub por este mismo socket.
+    ws.onmessage = e => (typeof e.data === 'string' ? contestado(e.data) : term.write(new Uint8Array(e.data)));
     ws.onerror = () => { estado.textContent = 'error de conexión'; };
     ws.onclose = async ev => {
       if (cerradoAposta) return;
@@ -2293,11 +2376,51 @@ if (document.documentElement.dataset.barra === 'plegada') document.getElementByI
   const teclear = (texto) => {
     if (ws && ws.readyState === WebSocket.OPEN) ws.send(codificador.encode(texto));
   };
+  /* La palabra a medias, antes que la tecla de la barra (C-0640).
+   *
+   * 🔴 El teclado del teléfono no manda teclas: va cambiando la caja de xterm, y
+   * la palabra sale al darla por acabada. Con ella a medias, el Enter de la barra
+   * salía ANTES y la palabra caía en la línea siguiente. Y la caja se quedaba con
+   * lo escrito, así que una corrección posterior arrastraba la línea anterior.
+   *
+   * Quitarle el foco a la caja es lo que hace que el navegador dé la palabra por
+   * acabada, pero xterm la vacía en su `blur` y manda la palabra una tarea
+   * después: ya no la encontraba y se perdía (medido en Chromium). Por eso esos
+   * dos eventos no le llegan; así tampoco avisa al programa de un foco que en
+   * realidad no se ha ido. */
+  let componiendo = false, turnoDeTecla = Promise.resolve();
+  marcoTerm.addEventListener('compositionstart', () => { componiendo = true; }, true);
+  marcoTerm.addEventListener('compositionend', () => { componiendo = false; }, true);
+  async function cerrarPalabra() {
+    const caja = term.textarea;
+    if (!caja) return;
+    if (componiendo) {
+      const callar = (e) => e.stopImmediatePropagation();
+      marcoTerm.addEventListener('blur', callar, true);
+      marcoTerm.addEventListener('focus', callar, true);
+      caja.blur();
+      caja.focus();
+      marcoTerm.removeEventListener('blur', callar, true);
+      marcoTerm.removeEventListener('focus', callar, true);
+    }
+    // xterm manda la palabra en la tarea siguiente a cerrarse. Con tope: una
+    // tecla que no sale nunca es peor que una que se adelanta.
+    const tope = Date.now() + 300;
+    do await new Promise(r => setTimeout(r, 0)); while (componiendo && Date.now() < tope);
+    // Vaciarla a media palabra se la come: sólo con todo ya fuera.
+    if (!componiendo) caja.value = '';
+  }
   barraTeclas.querySelectorAll('[data-tecla]').forEach(b => {
     // `pointerdown` con preventDefault: un botón que roba el foco cierra el
     // teclado del móvil a cada pulsación.
     b.addEventListener('pointerdown', e => e.preventDefault());
-    b.addEventListener('click', () => { teclear(SECUENCIAS[b.dataset.tecla] || ''); term.focus(); });
+    b.addEventListener('click', () => {
+      // En fila: dos toques seguidos no se adelantan uno a otro.
+      // Y si cerrar la palabra falla, la tecla sale igual, como siempre.
+      turnoDeTecla = turnoDeTecla.then(cerrarPalabra).catch(e => console.warn('barra de teclas:', e))
+        .then(() => teclear(SECUENCIAS[b.dataset.tecla] || ''));
+      enfocarTerminal();
+    });
   });
 
   /* Dictar (decisión 295): se graba en el navegador, se transcribe EN CASA
@@ -2323,11 +2446,14 @@ if (document.documentElement.dataset.barra === 'plegada') document.getElementByI
     } else if (!d.ok) {
       estado.textContent = `no se transcribió: ${d.error}`;
       return;
+    } else if (conCuadro()) {
+      cuadro.insertar(d.texto);
+      estado.textContent = 'dictado escrito: revísalo y pulsa Enviar';
     } else {
       term.paste(d.texto);
       estado.textContent = 'dictado escrito: revísalo y pulsa Enter';
     }
-    term.focus();
+    enfocarTerminal();
   }
   /* `abriendo`: el segundo clic de un doble clic llega mientras el micrófono
    * se abre, con `toma` aún vacía, y abría otro; «Parar» cerraba uno y el otro
@@ -2403,7 +2529,7 @@ if (document.documentElement.dataset.barra === 'plegada') document.getElementByI
       estado.textContent = `no se adjuntó ${noCaben.map(a => a.name || 'la imagen').join(', ')}: `
         + `pasa del límite de ${LIMITE_SUBIDA >> 20} MB`;
     }
-    term.focus();
+    enfocarTerminal();
   }
   // En fase de captura: el `paste` de xterm vive dentro y, con una imagen,
   // pegaría una cadena vacía. Con texto no se toca nada y lo maneja él.
@@ -2548,7 +2674,7 @@ if (document.documentElement.dataset.barra === 'plegada') document.getElementByI
   // ── ventanas de la sesión ─────────────────────────────────────────────────
   const RUTA_BASE = {{ (slot.ruta if slot else '') | tojson }};
   const cajaVentanas = document.getElementById('ventanas');
-  let ventanas = [], activa = VENTANA;
+  let ventanas = [];
 
   // El panel derecho tiene que seguir a la pestaña. Si no, escribirías en la
   // nota del slot con el que entraste mientras miras otra ventana, y nada en
@@ -2722,6 +2848,7 @@ if (document.documentElement.dataset.barra === 'plegada') document.getElementByI
         const marcada = ventanas.find(v => v.activa) || ventanas[0];
         activa = marcada.indice;
       }
+      if (cuadro) cuadro.seguirVentana();
       pintarVentanas();
       mostrarPanelDe(activa);
       medirDesfase();
@@ -2745,6 +2872,7 @@ if (document.documentElement.dataset.barra === 'plegada') document.getElementByI
   enfocar(VENTANA);
   function irA(indice) {
     activa = indice;
+    if (cuadro) cuadro.seguirVentana();
     enfocar(indice);
     pintarVentanas();
     marcarEnRail(indice);
@@ -2762,6 +2890,87 @@ if (document.documentElement.dataset.barra === 'plegada') document.getElementByI
       u.searchParams.set('ventana', indice);
       history.replaceState(null, '', u);
     } catch (e) {}
+  }
+
+  /* ── el cuadro de texto, para escribir con el dedo (C-0639, 551) ─────────
+   *
+   * Preferencia de este aparato, apagada de fábrica. Se monta aquí, con las
+   * ventanas ya declaradas; si `cuadro-terminal.js` no llega, no hay cuadro y la
+   * terminal sigue como siempre. Lo que manda sale por el MISMO socket que el
+   * tecleo: es la persona escribiendo (regla dura 6). Al servidor sólo se le
+   * pregunta qué hay dentro. */
+  const cajaCuadro = document.getElementById('cuadro-term');
+  const botonDirecto = document.getElementById('teclado-directo');
+  const interruptorCuadro = document.getElementById('cuadro-interruptor');
+  const avisoCuadro = document.getElementById('aviso-cuadro');
+  const directoDelAviso = avisoCuadro.querySelector('[data-teclado-directo]');
+  function avisarDelCuadro(texto, ofrecerDirecto) {
+    avisoCuadro.querySelector('[data-aviso-cuadro]').textContent = texto;
+    directoDelAviso.hidden = !ofrecerDirecto;
+    avisoCuadro.hidden = !texto;
+  }
+  if (window.HubCuadroTerminal) {
+    cuadro = HubCuadroTerminal({
+      term, texto: document.getElementById('cuadro-texto'), boton: document.getElementById('cuadro-enviar'),
+      // Por el panel, no por el índice: si tmux renumera, ese índice es ya otra.
+      ventana: () => (ventanas.find(v => String(v.indice) === String(activa)) || {}).pane_id || null,
+      preguntar: async () => {
+        const r = await fetch(`/api/sesion/${encodeURIComponent(SESION)}/ventana/${activa}/entrada`,
+          { signal: AbortSignal.timeout ? AbortSignal.timeout(4000) : undefined });
+        const d = r.ok ? await r.json() : null;
+        return d && d.ok ? d : null;
+      },
+      aLaVista: panelALaVista,
+      conexion: () => (ws && ws.readyState === WebSocket.OPEN ? ws : null),
+      mandar: teclear,
+      // La rueda, como con el dedo: tmux baja cinco líneas en cada paso y al
+      // llegar al final cierra su historial.
+      bajar: (lineas) => {
+        const destino = document.querySelector('.xterm') || marcoTerm;
+        for (let n = Math.min(Math.ceil(lineas / 5) + 2, 2000); n > 0; n--) {
+          destino.dispatchEvent(new WheelEvent('wheel', { deltaY: PASO_RUEDA, deltaMode: 0, bubbles: true, cancelable: true }));
+        }
+      },
+      avisar: avisarDelCuadro,
+    });
+    const aplicarCuadro = () => {
+      const encendido = cuadroEncendido(), aqui = conCuadro();
+      interruptorCuadro.setAttribute('aria-checked', String(encendido));
+      cajaCuadro.hidden = !aqui;
+      botonDirecto.hidden = !encendido;
+      botonDirecto.setAttribute('aria-pressed', String(encendido && tecladoDirecto));
+      botonDirecto.querySelector('[data-teclado-texto]').textContent = tecladoDirecto ? 'Volver al cuadro' : 'Teclado directo';
+      // Con el cuadro, tocar la terminal no saca el teclado del teléfono; uno de
+      // verdad (Bluetooth) sigue escribiendo en ella.
+      term.textarea.inputMode = aqui ? 'none' : '';
+      avisarDelCuadro('');
+      if (aqui) cuadro.medir();
+      reajustar();
+    };
+    const ponerDirecto = (si) => {
+      tecladoDirecto = si;
+      aplicarCuadro();
+      if (si) term.focus(); else document.getElementById('cuadro-texto').focus();
+    };
+    interruptorCuadro.addEventListener('click', () => {
+      guardado.set('cuadroTexto', !cuadroEncendido());
+      tecladoDirecto = false;
+      cerrarMenus();
+      aplicarCuadro();
+    });
+    for (const b of [botonDirecto, directoDelAviso]) b.addEventListener('pointerdown', e => e.preventDefault());
+    botonDirecto.addEventListener('click', () => ponerDirecto(!tecladoDirecto));
+    directoDelAviso.addEventListener('click', () => ponerDirecto(true));
+    // Lo ya leído se quita tocándolo, como `#estado`.
+    avisoCuadro.addEventListener('click', (e) => { if (e.target !== directoDelAviso) avisarDelCuadro(''); });
+    // A pantalla completa el sitio del pie se calcula a mano: si el cuadro crece
+    // un renglón, hay que volver a colocarlo.
+    if (window.ResizeObserver) {
+      new ResizeObserver(() => { if (cuadroEncendido() && document.fullscreenElement === lienzoTerm) recolocarPie(); }).observe(pieTerm);
+    }
+    if (conDedo.addEventListener) conDedo.addEventListener('change', () => { if (cuadroEncendido() || !cajaCuadro.hidden) aplicarCuadro(); });
+    // Apagado no se toca nada: ni la caja de xterm, ni el tamaño, ni el foco.
+    if (cuadroEncendido()) aplicarCuadro();
   }
 
   /* Las filas del raíl y de la bandeja llevan los paneles de su ventana

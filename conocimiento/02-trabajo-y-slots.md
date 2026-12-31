@@ -360,6 +360,35 @@ que Claude Code la lea. Es de paso: se borra sola a los 10 días. En el
 móvil, debajo de la terminal hay una barra con Esc, Ctrl+C, Tab, ⇧Tab, las
 flechas, Enter e «Imagen», para adjuntar una foto del teléfono.
 
+**Escribir en un cuadro, desde el teléfono.** Si al escribir en la terminal te
+cambia o te repite palabras, enciende **«Escribir en un cuadro»** en el «⋯». Viene
+apagado, se guarda sólo en ese aparato y no sale en una PC con ratón. Debajo de la
+terminal aparece un cuadro normal, con tu corrector y viendo el mensaje entero:
+
+- **«Enviar»** lo manda de una vez, con su Enter. Si no sale, el mensaje se queda
+  en el cuadro y un aviso te dice por qué.
+- Con **Claude o Codex** puedes mandar varios renglones, también mientras trabajan.
+  En una línea de comandos, uno cada vez: si no, se ejecutaría cada uno.
+- Si **Claude te está preguntando algo**, contesta con las flechas y Enter de la
+  barra, o manda sólo el número de la opción. Si el menú no cambia con ese número,
+  se queda en el cuadro y te lo dice.
+- Aparte de eso, sólo manda **donde lo que escribes es un texto**: una línea de
+  comandos, un programa que te pide un renglón, `python`, `node`, `psql`, `mysql`,
+  `sqlite3` y las conexiones (`ssh`, `sftp`, `mosh`). En cualquier otro —`git log`,
+  `less`, `vim`, `docker exec`— tus letras podrían ser órdenes, y no manda nada.
+- Para eso y para una **contraseña**, pulsa **«Teclado directo»** en la barra:
+  escribes en la propia terminal. «Volver al cuadro» lo devuelve. Dentro de un
+  `ssh` el hub no ve qué hay al otro lado, ni una contraseña ni un `less`: usa ahí
+  el teclado directo.
+- Si un mensaje **se quedó escrito en la terminal sin salir** y lo cambias en el
+  cuadro, no lo pega detrás: borra antes el primero con «Teclado directo».
+- Si la terminal **enseña otra ventana** que la de la pestaña —pasa al tocar la
+  barra de abajo de tmux—, no manda nada. Toca la pestaña de la tuya.
+- Las teclas de la barra y las imágenes van siempre a la terminal. Lo que
+  **dictas** entra en el cuadro.
+- Cada ventana guarda su borrador mientras no cierres ni recargues la página. **Si
+  cierras la ventana, su borrador se pierde.** No se apunta en ningún sitio.
+
 El **clic derecho** dentro de la terminal abre el menú de tu navegador, como en
 cualquier página. «Pegar» escribe lo que tengas copiado; «Copiar» se lleva lo
 último que seleccionaste, también lo que seleccionas con Claude Code a pantalla

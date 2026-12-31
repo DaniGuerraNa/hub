@@ -13,6 +13,41 @@ bash scripts/actualizar.sh
 Al terminar te enseña esta misma lista, sólo con las versiones que acabas de
 cruzar.
 
+## 0.33.0 — 2026-12-31
+
+### Qué tienes que hacer
+
+- **Nada.** Lo nuevo viene apagado.
+
+### Nuevo
+
+- **Escribir en un cuadro, en la terminal del teléfono.** Si al escribir te cambia
+  o te repite palabras, enciéndelo en Trabajo → «⋯» → «Escribir en un cuadro».
+  Ves el mensaje entero, con tu corrector, y «Enviar» lo manda de una vez. Si no
+  es momento —te piden una contraseña, Claude te está preguntando algo, o hay
+  abierto un programa que tomaría tu texto como órdenes—, no lo manda y te dice
+  por qué. «Teclado directo» vuelve a la terminal cuando haga
+  falta. Se guarda sólo en ese aparato, y en una PC con ratón no cambia nada.
+  **Es nuevo:** se ha probado imitando un teléfono, no en uno de verdad. Si algo te
+  falla, cuéntalo en Ajustes → «Contar un fallo o una idea», con tu teléfono y tu
+  teclado.
+
+### Qué cambia en lo que ya usabas
+
+- **En el teléfono, las teclas de debajo de la terminal ya no se adelantan a la
+  palabra que estás escribiendo.** Si pulsabas Enter en la barra a media palabra,
+  salía primero el Enter y la palabra caía en la línea siguiente.
+- **Si la terminal se corta y vuelve sola, sigue en la ventana que estabas
+  viendo.** Volvía a la primera que abriste aunque la pestaña marcara otra, y lo
+  que escribías iba a parar allí. También si tocas otra pestaña mientras conecta.
+- **El hub ya ve los menús de Claude en una ventana estrecha**, como la del
+  teléfono. No los reconocía, y un mensaje programado o una respuesta que
+  llegara en ese momento podía elegir la primera opción. Y ya ve también la
+  pregunta de cambiar de modelo a media conversación, a cualquier ancho.
+- **Una respuesta de Claude que cite «Esc to cancel» ya no se confunde con un
+  menú.** Mientras se viera en pantalla, a esa sesión no le llegaba lo que le
+  mandaras desde el hub.
+
 ## 0.32.0 — 2026-12-30
 
 ### Qué tienes que hacer

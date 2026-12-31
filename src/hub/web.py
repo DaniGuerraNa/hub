@@ -4855,6 +4855,19 @@ async def api_editar_ventana(session: str, indice: int, request: Request):
     return {"ok": True}
 
 
+@app.get("/api/sesion/{session}/ventana/{indice}/entrada")
+def api_entrada_de_ventana(session: str, indice: int):
+    """Qué acepta ahora esa ventana, antes de mandarle lo del cuadro de texto
+    (551). Sólo banderas: contesta también con la terminal remota cerrada."""
+    try:
+        entrada = api.entrada_de_ventana(session, indice)
+    except tmux.DestinoInvalido as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    if entrada is None:
+        return {"ok": False, "error": "no se pudo mirar esa ventana"}
+    return {"ok": True, **entrada}
+
+
 def _renombrar(session: str, indice: int, nombre: str) -> None:
     """La ventana y, si es de un Claude, su sesión (534). Y vuelve a mirar tmux,
     para que el árbol no siga con el de antes hasta el siguiente latido."""
@@ -4890,13 +4903,19 @@ CIERRE_TERMINAL_CERRADA = 4410
 VIGILAR_TERMINAL_S = 2.0
 
 
-def _control_de_terminal(adjunto, espejo: str, texto: str) -> None:
+def _control_de_terminal(adjunto, espejo: str, texto: str) -> dict | None:
     """Canal de control: el texto es JSON, los bytes son tecleo.
 
     Separarlos evita tener que adivinar si escribiste JSON a mano. Un mensaje
     mal formado se ignora; un fallo de tmux se dice en el registro (regla dura
     21, C-0107): callado, el síntoma era «la pestaña no cambia» y nada más.
-    El cliente no pinta mensajes de control, así que no viaja por el socket."""
+    El cliente no pinta mensajes de control, así que no viaja por el socket.
+
+    `{"accion": "panel", "pregunta": n}` es lo único que se contesta: qué panel
+    enseña AHORA esta terminal (C-0639, 551). Va por su propio socket y no por
+    una ruta para que nadie pueda preguntar por la de otro aparato, y porque sólo
+    el servidor lo sabe: tocar la barra de tmux cambia de ventana sin que la
+    página se entere. `null`, si no se pudo saber."""
     try:
         control = json.loads(texto)
         if "columnas" in control:
@@ -4908,10 +4927,13 @@ def _control_de_terminal(adjunto, espejo: str, texto: str) -> None:
             # automático de tamaño, y ahí es donde se pierde texto sin avisar.
             # Es idempotente y cuesta una llamada.
             terminal.dimensionar_al_espectador(espejo)
-    except (ValueError, KeyError, TypeError, AttributeError):
+        elif control.get("accion") == "panel":
+            return {"pregunta": int(control["pregunta"]), "panel": tmux.panel_a_la_vista(espejo)}
+    except (ValueError, KeyError, TypeError, AttributeError, OverflowError):
         pass
     except RuntimeError as exc:
         print(f"[terminal] {espejo}: no se pudo cambiar de ventana: {exc}", flush=True)
+    return None
 
 
 @app.websocket("/ws/terminal/{session}")
@@ -5043,7 +5065,9 @@ async def _teclear(ws: WebSocket, adjunto, espejo: str) -> None:
         if mensaje.get("bytes") is not None:
             adjunto.escribir(mensaje["bytes"])
         elif mensaje.get("text"):
-            _control_de_terminal(adjunto, espejo, mensaje["text"])
+            contesta = _control_de_terminal(adjunto, espejo, mensaje["text"])
+            if contesta is not None:
+                await ws.send_text(json.dumps(contesta))
 
 
 # ───────────────────────── canal de encargos ─────────────────────────

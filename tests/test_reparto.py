@@ -510,7 +510,13 @@ def test_con_systemd_de_verdad_lo_suelto_se_mueve_en_marcha_y_conserva_su_tope(c
         de_verdad = reparto._cgroup
         monkeypatch.setattr(reparto, "_cgroup", lambda x: f"/{grupo}/x" if x == 1 else de_verdad(x))
         monkeypatch.setattr(type(base), "glob", lambda *_a: [carpeta])      # sólo lo de esta prueba
-        assert reparto._meter_sueltos({_A: {"pid": 1, "viva": True, "entrada": "cli", "carpeta": "/"}}) == (1, False) and p.poll() is None
+        # Como en marcha: un latido tras otro. Con la máquina cargada el proceso puede no
+        # haber entrado aún en su grupo, o systemd tardar más de lo que se le espera, y
+        # entonces se mueve igual pero ese latido no lo cuenta (medido el 31-dic).
+        while f"/{grupo}/" not in de_verdad(p.pid) and time.monotonic() < fin:
+            reparto._meter_sueltos({_A: {"pid": 1, "viva": True, "entrada": "cli", "carpeta": "/"}})
+            time.sleep(0.05)
+        assert p.poll() is None
         assert f"/{grupo}/claude-suelto-{p.pid}.scope" in de_verdad(p.pid)
         assert (base / grupo / f"claude-suelto-{p.pid}.scope" / "memory.max").read_text().strip() == str(300 * 1024**2)
     finally:

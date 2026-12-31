@@ -920,6 +920,60 @@ def ventanas_de_sesion(
     return ventanas
 
 
+# Lo que el terminal de Linux admite en un renglón cuando los junta él (modo
+# canónico): 4.096 con su salto. En bytes, no en letras: una «ñ» son dos.
+RENGLON_MAX = 4095
+
+
+def entrada_de_ventana(session: str, indice: int) -> dict[str, Any] | None:
+    """Qué acepta AHORA lo que corre en una ventana, para el cuadro de texto de
+    /trabajo (C-0639, decisión 551). `None` si la ventana no está o no se puede
+    leer: entonces no se manda nada.
+
+    Quien escribe es la persona, por su terminal; el hub sólo mira (regla 15). Es
+    del panel activo de la ventana, que es donde cae lo que se teclea.
+
+    🔴 **Sólo banderas, nunca texto de la pantalla.** Se contesta también a un
+    aparato que tiene la terminal remota cerrada: con texto dentro, sería la
+    terminal por otra puerta.
+
+    - `panel`: su id, para saber si entre dos preguntas cambió.
+    - `agente`: «claude», «codex» o nadie. `listo`, si tiene su cuadro puesto;
+      `pregunta`, si hay un menú o un permiso delante; `resumido`, si enseña lo
+      pegado resumido y no su texto.
+    - `conocido`: si es un agente o de los sitios donde lo escrito es un texto
+      (`tui.recibe_texto`). En cualquier otro podrían ser órdenes.
+    - `clave`: están pidiendo algo que no se ve al escribirlo.
+    - `pantalla_completa`: un programa que no es un agente y ocupa la pantalla
+      (vim, less): lo que se le mande son órdenes suyas.
+    - `historial`: ver `tmux.modo_de_entrada`.
+    - `renglon_max`: bytes que caben en un renglón, si hay límite.
+    """
+    from . import asistente, tui
+    panel = next((v["pane_id"] for v in tmux.listar_ventanas(session)
+                  if v["indice"] == indice and v["pane_id"]), None)
+    modo = tmux.modo_de_entrada(panel) if panel else None
+    if modo is None:
+        return None
+    agente = tui.detectar(panel)
+    # Sólo de Claude Code se han medido los menús (200). En Codex, uno abierto se
+    # nota en que lo pegado no aparece, y sin verlo no hay Enter.
+    pregunta = agente is tui.CLAUDE and (
+        asistente.menu_abierto(tmux.capturar_panel(panel)) or asistente.esperando_confirmacion(panel))
+    return {
+        "panel": panel,
+        "agente": agente.id if agente else None,
+        "listo": bool(agente) and tui.listo(agente, panel),
+        "pregunta": pregunta,
+        "resumido": bool(agente) and tui.pegado_resumido(agente, panel),
+        "conocido": bool(agente) or tui.recibe_texto(modo),
+        "clave": modo["canonico"] and not modo["eco"],
+        "pantalla_completa": modo["pantalla_completa"] and not agente,
+        "historial": modo["historial"],
+        "renglon_max": RENGLON_MAX if modo["canonico"] else None,
+    }
+
+
 def _estado_por_ventana(
     con: sqlite3.Connection, paneles: list[dict], session: str | None
 ) -> list[dict]:

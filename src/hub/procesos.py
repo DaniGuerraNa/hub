@@ -332,8 +332,7 @@ def shell_en_reposo(pid: int, shells: frozenset[str] | set[str]) -> bool:
         return False
     if not argv or not hilos:
         return False
-    return (Path(argv[0]).name.lstrip("-") in shells
-            and all(a in _OPCIONES_DE_SHELL for a in argv[1:]))
+    return es_shell_a_secas(argv, shells)
 
 
 def hijos(pid: int) -> list[int] | None:
@@ -361,6 +360,40 @@ def desciende_de(pid: int, raiz: int, *, hasta: int = 8) -> bool:
             return False
         actual = int(campos[1])
     return False
+
+
+def en_primer_plano(pid: int) -> tuple[list[str], bool] | None:
+    """La línea de órdenes de lo que tiene el terminal de `pid`, y si está solo:
+    sin ningún hijo suyo delante (un paginador). `None` si no se puede saber, y
+    una tubería es eso: en `ssh … | less` manda `ssh` y quien lee es `less`.
+
+    🔴 `pane_current_command` no vale para afirmar que hay una shell: con
+    `git log | less`, cuando `git` acaba, tmux ya no encuentra a quien nombrar y
+    dice la orden con la que nació el panel. Medido el 30-dic (C-0639).
+    """
+    campos = _stat(pid)
+    if not campos or len(campos) < 6 or not campos[5].isdigit():
+        return None
+    grupo = campos[5]                     # el que manda en el tty (campo 8)
+    try:
+        argv = [a.decode(errors="replace")
+                for a in Path(f"/proc/{grupo}/cmdline").read_bytes().split(b"\0") if a]
+    except OSError:
+        return None
+    suyos = hijos(int(grupo))
+    lider = _stat(int(grupo))
+    al_lado = hijos(int(lider[1])) if lider and lider[1].isdigit() else None
+    if not argv or suyos is None or al_lado is None:
+        return None
+    delante = lambda pid: (_stat(pid) or [""] * 3)[2] == grupo  # noqa: E731
+    if any(delante(h) for h in al_lado if h != int(grupo)):
+        return None
+    return argv, not any(delante(h) for h in suyos)
+
+
+def es_shell_a_secas(argv: list[str], shells: frozenset[str] | set[str]) -> bool:
+    """Si esa línea de órdenes es una shell interactiva y no un guion suyo."""
+    return bool(argv) and Path(argv[0]).name.lstrip("-") in shells and all(a in _OPCIONES_DE_SHELL for a in argv[1:])
 
 
 def _stat(pid: int) -> list[str] | None:
